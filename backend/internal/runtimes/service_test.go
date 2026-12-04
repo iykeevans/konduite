@@ -27,6 +27,7 @@ type fakeRepo struct {
 	credentials map[uuid.UUID]runtimes.Credential
 	roles       map[[2]uuid.UUID]authz.Role
 	touched     []uuid.UUID
+	revocations []runtimes.Revocation
 	clock       time.Time
 }
 
@@ -131,11 +132,20 @@ func (f *fakeRepo) TouchCredential(_ context.Context, id uuid.UUID) error {
 	return nil
 }
 
-func (f *fakeRepo) DeleteCredential(_ context.Context, id uuid.UUID) error {
+func (f *fakeRepo) Revoke(_ context.Context, r runtimes.Revocation) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	delete(f.credentials, id)
-	return nil
+	revoked := false
+	for id, c := range f.credentials {
+		if c.RuntimeID == r.RuntimeID {
+			delete(f.credentials, id)
+			revoked = true
+		}
+	}
+	if revoked {
+		f.revocations = append(f.revocations, r)
+	}
+	return revoked, nil
 }
 
 type fixture struct {
@@ -528,4 +538,142 @@ func TestSelfRejectsATokenForADeletedRuntime(t *testing.T) {
 
 	_, err = f.svc.Self(t.Context(), tok.Token)
 	wantKind(t, err, errs.KindUnauthenticated)
+}
+
+func TestRevokeRuntimeByUser(t *testing.T) {
+	const (
+		admin   = "admin"
+		own     = "own developer"
+		other   = "other developer"
+		manager = "project manager"
+		outside = "non-member"
+	)
+	tests := []struct {
+		name     string
+		caller   string
+		role     authz.Role
+		wantKind errs.Kind
+	}{
+		{"owner revokes any runtime", "owner", authz.RoleOwner, ""},
+		{admin + " revokes any runtime", admin, authz.RoleAdmin, ""},
+		{own + " revokes their own", own, authz.RoleDeveloper, ""},
+		{other + " cannot revoke someone else's", other, authz.RoleDeveloper, errs.KindForbidden},
+		{manager + " cannot revoke", manager, authz.RoleProjectManager, errs.KindForbidden},
+		{outside + " gets 404", outside, "", errs.KindNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			reg, err := f.svc.Register(t.Context(), f.user, runtimes.RegisterInput{WorkspaceID: f.workspace, Name: "laptop"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			caller := f.user
+			if tt.caller != own {
+				caller = auth.Principal{Kind: auth.KindUser, ID: uuid.New()}
+				if tt.role != "" {
+					f.repo.roles[[2]uuid.UUID{f.workspace, caller.ID}] = tt.role
+				}
+			}
+
+			err = f.svc.RevokeRuntime(t.Context(), caller, reg.RuntimeID)
+
+			if tt.wantKind != "" {
+				wantKind(t, err, tt.wantKind)
+				if len(f.repo.credentials) != 1 || len(f.repo.revocations) != 0 {
+					t.Errorf("a denied revoke changed state: %d credentials, %d revocations", len(f.repo.credentials), len(f.repo.revocations))
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(f.repo.credentials) != 0 {
+				t.Errorf("%d credentials left, want 0", len(f.repo.credentials))
+			}
+			want := runtimes.Revocation{RuntimeID: reg.RuntimeID, WorkspaceID: f.workspace, ActorType: "user", ActorID: caller.ID}
+			if len(f.repo.revocations) != 1 || f.repo.revocations[0] != want {
+				t.Errorf("revocations = %+v, want [%+v]", f.repo.revocations, want)
+			}
+		})
+	}
+}
+
+func TestRevokeRuntimeUnknownRuntimeIsNotFound(t *testing.T) {
+	f := newFixture(t)
+	wantKind(t, f.svc.RevokeRuntime(t.Context(), f.user, uuid.New()), errs.KindNotFound)
+}
+
+func TestRevokeRuntimeRepeatIsQuiet(t *testing.T) {
+	f := newFixture(t)
+	reg, err := f.svc.Register(t.Context(), f.user, runtimes.RegisterInput{WorkspaceID: f.workspace, Name: "laptop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := f.svc.RevokeRuntime(t.Context(), f.user, reg.RuntimeID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(f.repo.revocations) != 1 {
+		t.Errorf("%d revocations after a repeat, want 1", len(f.repo.revocations))
+	}
+}
+
+func TestRevokeByCredentialRecordsTheRuntimeAsActor(t *testing.T) {
+	f := newFixture(t)
+	reg, err := f.svc.Register(t.Context(), f.user, runtimes.RegisterInput{WorkspaceID: f.workspace, Name: "laptop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.Revoke(t.Context(), reg.RefreshCredential); err != nil {
+		t.Fatal(err)
+	}
+	want := runtimes.Revocation{RuntimeID: reg.RuntimeID, WorkspaceID: f.workspace, ActorType: "runtime", ActorID: reg.RuntimeID}
+	if len(f.repo.revocations) != 1 || f.repo.revocations[0] != want {
+		t.Errorf("revocations = %+v, want [%+v]", f.repo.revocations, want)
+	}
+}
+
+func TestSelfRejectsTokensOfARevokedRuntime(t *testing.T) {
+	f := newFixture(t)
+	reg, err := f.svc.Register(t.Context(), f.user, runtimes.RegisterInput{WorkspaceID: f.workspace, Name: "laptop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, err := f.svc.Exchange(t.Context(), reg.RefreshCredential)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Self(t.Context(), tok.Token); err != nil {
+		t.Fatalf("self before revoke: %v", err)
+	}
+	if err := f.svc.RevokeRuntime(t.Context(), f.user, reg.RuntimeID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.svc.Self(t.Context(), tok.Token)
+	wantKind(t, err, errs.KindUnauthenticated)
+	_, err = f.svc.Exchange(t.Context(), reg.RefreshCredential)
+	wantKind(t, err, errs.KindUnauthenticated)
+}
+
+func TestCredentialActive(t *testing.T) {
+	f := newFixture(t)
+	reg, err := f.svc.Register(t.Context(), f.user, runtimes.RegisterInput{WorkspaceID: f.workspace, Name: "laptop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	active, err := f.svc.Active(t.Context(), reg.RuntimeID)
+	if err != nil || !active {
+		t.Fatalf("Active before revoke = %v, %v, want true", active, err)
+	}
+	if err := f.svc.RevokeRuntime(t.Context(), f.user, reg.RuntimeID); err != nil {
+		t.Fatal(err)
+	}
+	if active, err = f.svc.Active(t.Context(), reg.RuntimeID); err != nil || active {
+		t.Errorf("Active after revoke = %v, %v, want false", active, err)
+	}
+	if active, err = f.svc.Active(t.Context(), uuid.New()); err != nil || active {
+		t.Errorf("Active for an unknown runtime = %v, %v, want false", active, err)
+	}
 }

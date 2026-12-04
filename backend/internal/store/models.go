@@ -152,6 +152,20 @@ type Integration struct {
 	UpdatedAt       time.Time
 }
 
+type IntegrationMapping struct {
+	ID             uuid.UUID
+	IntegrationID  uuid.UUID
+	WorkspaceID    uuid.UUID
+	Kind           string
+	ExternalID     string
+	ConversationID *uuid.UUID
+	UserID         *uuid.UUID
+	Mode           *string
+	CreatedBy      uuid.UUID
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
 type IntegrationOauthState struct {
 	StateHash   []byte
 	WorkspaceID uuid.UUID

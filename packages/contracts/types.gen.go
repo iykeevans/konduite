@@ -394,6 +394,13 @@ type RuntimeHello struct {
 	RuntimeVersion string `json:"runtime_version"`
 }
 
+// A runtime's refresh credential was revoked. A connected runtime is disconnected
+// with close code 4004.
+type RuntimeRevoked struct {
+	// RuntimeID corresponds to the JSON schema field "runtime_id".
+	RuntimeID string `json:"runtime_id"`
+}
+
 // A task was assigned to a user or an agent, at creation or by a later change.
 // Carries ids only: consumers read the task by id. Unassigning emits task.updated
 // but not this event.

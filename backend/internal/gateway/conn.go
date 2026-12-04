@@ -149,6 +149,10 @@ func (g *Gateway) session(c *Conn, frames <-chan []byte, readErr <-chan error) c
 	g.metrics.active.Add(c.ctx, 1)
 	defer g.metrics.active.Add(c.ctx, -1)
 	unsubscribe, err := g.cfg.Subscriber.Subscribe(Subject(c.RuntimeID), func(m nats.Msg) {
+		if m.Subject == runtimes.RevokedSubject(c.RuntimeID) {
+			c.Close(StatusRevoked, "runtime credential revoked")
+			return
+		}
 		g.cfg.Deliverer.Notify(c.ctx, c, m)
 	})
 	if err != nil {
@@ -159,6 +163,15 @@ func (g *Gateway) session(c *Conn, frames <-chan []byte, readErr <-chan error) c
 			slog.WarnContext(c.ctx, "runtime unsubscribe failed", "runtime_id", c.RuntimeID, "error", err)
 		}
 	}()
+	if g.cfg.Credentials != nil {
+		active, err := g.cfg.Credentials.Active(c.ctx, c.RuntimeID)
+		if err != nil {
+			return closeDecision{code: websocket.StatusInternalError, reason: "internal error", err: err}
+		}
+		if !active {
+			return closeDecision{code: StatusRevoked, reason: "runtime credential revoked"}
+		}
+	}
 	c.pumps.Go(func() { c.writePump(g.cfg.WriteTimeout) })
 	c.pumps.Go(func() { c.pinger(g.cfg.PingInterval, g.cfg.PongTimeout) })
 	if o, ok := g.cfg.Deliverer.(ConnectionObserver); ok {

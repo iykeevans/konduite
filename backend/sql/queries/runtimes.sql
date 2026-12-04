@@ -17,8 +17,8 @@ WHERE c.id = $1;
 -- name: TouchRuntimeCredential :exec
 UPDATE runtime_credentials SET last_used_at = now() WHERE id = $1;
 
--- name: DeleteRuntimeCredential :exec
-DELETE FROM runtime_credentials WHERE id = $1;
+-- name: DeleteRuntimeCredentials :execrows
+DELETE FROM runtime_credentials WHERE runtime_id = $1;
 
 -- name: GetRuntime :one
 SELECT r.id, r.workspace_id, r.owner_id, r.name, r.created_at, r.updated_at,
