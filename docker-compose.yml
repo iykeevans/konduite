@@ -45,6 +45,16 @@ services:
     depends_on:
       - jaeger
 
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./infrastructure/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infrastructure/observability/alerts.yml:/etc/prometheus/alerts.yml:ro
+    depends_on:
+      - otel-collector
+
   jaeger:
     image: jaegertracing/jaeger:2.8.0
     ports:
