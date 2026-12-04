@@ -58,6 +58,34 @@ func (q *Queries) DeleteIntegration(ctx context.Context, id uuid.UUID) (DeleteIn
 	return i, err
 }
 
+const deleteIntegrationMapping = `-- name: DeleteIntegrationMapping :one
+DELETE FROM integration_mappings WHERE id = $1 AND integration_id = $2 RETURNING id, integration_id, workspace_id, kind, external_id, conversation_id, user_id, mode, created_by, created_at, updated_at
+`
+
+type DeleteIntegrationMappingParams struct {
+	ID            uuid.UUID
+	IntegrationID uuid.UUID
+}
+
+func (q *Queries) DeleteIntegrationMapping(ctx context.Context, arg DeleteIntegrationMappingParams) (IntegrationMapping, error) {
+	row := q.db.QueryRow(ctx, deleteIntegrationMapping, arg.ID, arg.IntegrationID)
+	var i IntegrationMapping
+	err := row.Scan(
+		&i.ID,
+		&i.IntegrationID,
+		&i.WorkspaceID,
+		&i.Kind,
+		&i.ExternalID,
+		&i.ConversationID,
+		&i.UserID,
+		&i.Mode,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getIntegration = `-- name: GetIntegration :one
 SELECT id, workspace_id, provider, external_id, external_name, bot_user_id, scopes, token_ciphertext, installed_by, created_at, updated_at FROM integrations WHERE id = $1
 `
@@ -75,6 +103,79 @@ func (q *Queries) GetIntegration(ctx context.Context, id uuid.UUID) (Integration
 		&i.Scopes,
 		&i.TokenCiphertext,
 		&i.InstalledBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getIntegrationMapping = `-- name: GetIntegrationMapping :one
+SELECT id, integration_id, workspace_id, kind, external_id, conversation_id, user_id, mode, created_by, created_at, updated_at FROM integration_mappings WHERE id = $1 AND integration_id = $2 FOR UPDATE
+`
+
+type GetIntegrationMappingParams struct {
+	ID            uuid.UUID
+	IntegrationID uuid.UUID
+}
+
+func (q *Queries) GetIntegrationMapping(ctx context.Context, arg GetIntegrationMappingParams) (IntegrationMapping, error) {
+	row := q.db.QueryRow(ctx, getIntegrationMapping, arg.ID, arg.IntegrationID)
+	var i IntegrationMapping
+	err := row.Scan(
+		&i.ID,
+		&i.IntegrationID,
+		&i.WorkspaceID,
+		&i.Kind,
+		&i.ExternalID,
+		&i.ConversationID,
+		&i.UserID,
+		&i.Mode,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const insertIntegrationMapping = `-- name: InsertIntegrationMapping :one
+INSERT INTO integration_mappings (integration_id, workspace_id, kind, external_id, conversation_id, user_id, mode, created_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+RETURNING id, integration_id, workspace_id, kind, external_id, conversation_id, user_id, mode, created_by, created_at, updated_at
+`
+
+type InsertIntegrationMappingParams struct {
+	IntegrationID  uuid.UUID
+	WorkspaceID    uuid.UUID
+	Kind           string
+	ExternalID     string
+	ConversationID *uuid.UUID
+	UserID         *uuid.UUID
+	Mode           *string
+	CreatedBy      uuid.UUID
+}
+
+func (q *Queries) InsertIntegrationMapping(ctx context.Context, arg InsertIntegrationMappingParams) (IntegrationMapping, error) {
+	row := q.db.QueryRow(ctx, insertIntegrationMapping,
+		arg.IntegrationID,
+		arg.WorkspaceID,
+		arg.Kind,
+		arg.ExternalID,
+		arg.ConversationID,
+		arg.UserID,
+		arg.Mode,
+		arg.CreatedBy,
+	)
+	var i IntegrationMapping
+	err := row.Scan(
+		&i.ID,
+		&i.IntegrationID,
+		&i.WorkspaceID,
+		&i.Kind,
+		&i.ExternalID,
+		&i.ConversationID,
+		&i.UserID,
+		&i.Mode,
+		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -105,6 +206,42 @@ func (q *Queries) InsertOAuthState(ctx context.Context, arg InsertOAuthStatePara
 	return err
 }
 
+const listIntegrationMappings = `-- name: ListIntegrationMappings :many
+SELECT id, integration_id, workspace_id, kind, external_id, conversation_id, user_id, mode, created_by, created_at, updated_at FROM integration_mappings WHERE integration_id = $1 ORDER BY kind, external_id
+`
+
+func (q *Queries) ListIntegrationMappings(ctx context.Context, integrationID uuid.UUID) ([]IntegrationMapping, error) {
+	rows, err := q.db.Query(ctx, listIntegrationMappings, integrationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []IntegrationMapping{}
+	for rows.Next() {
+		var i IntegrationMapping
+		if err := rows.Scan(
+			&i.ID,
+			&i.IntegrationID,
+			&i.WorkspaceID,
+			&i.Kind,
+			&i.ExternalID,
+			&i.ConversationID,
+			&i.UserID,
+			&i.Mode,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const purgeExpiredOAuthStates = `-- name: PurgeExpiredOAuthStates :exec
 DELETE FROM integration_oauth_states WHERE expires_at <= now()
 `
@@ -112,6 +249,38 @@ DELETE FROM integration_oauth_states WHERE expires_at <= now()
 func (q *Queries) PurgeExpiredOAuthStates(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, purgeExpiredOAuthStates)
 	return err
+}
+
+const updateIntegrationMappingMode = `-- name: UpdateIntegrationMappingMode :one
+UPDATE integration_mappings
+SET mode = $1, updated_at = now()
+WHERE id = $2 AND integration_id = $3 AND kind = 'channel'
+RETURNING id, integration_id, workspace_id, kind, external_id, conversation_id, user_id, mode, created_by, created_at, updated_at
+`
+
+type UpdateIntegrationMappingModeParams struct {
+	Mode          *string
+	ID            uuid.UUID
+	IntegrationID uuid.UUID
+}
+
+func (q *Queries) UpdateIntegrationMappingMode(ctx context.Context, arg UpdateIntegrationMappingModeParams) (IntegrationMapping, error) {
+	row := q.db.QueryRow(ctx, updateIntegrationMappingMode, arg.Mode, arg.ID, arg.IntegrationID)
+	var i IntegrationMapping
+	err := row.Scan(
+		&i.ID,
+		&i.IntegrationID,
+		&i.WorkspaceID,
+		&i.Kind,
+		&i.ExternalID,
+		&i.ConversationID,
+		&i.UserID,
+		&i.Mode,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const upsertIntegration = `-- name: UpsertIntegration :one
