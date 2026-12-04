@@ -3,6 +3,8 @@
 export type * from "./envelope";
 export type * from "./events.blocker.created.v1";
 export type * from "./events.blocker.resolved.v1";
+export type * from "./events.decision.created.v1";
+export type * from "./events.decision.resolved.v1";
 export type * from "./events.message.created.v1";
 export type * from "./events.runtime.connected.v1";
 export type * from "./events.runtime.deliver.v1";

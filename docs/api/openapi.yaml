@@ -1914,6 +1914,200 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "422":
           $ref: "#/components/responses/Invalid"
+  /api/v1/projects/{projectId}/decisions:
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      summary: Open a decision in a project.
+      description: |
+        Needs `project.contribute` (workspace owner/admin, or project
+        maintainer/contributor). The decision starts `open`. The decision, a
+        `created` history entry and a `decision.created` outbox event are
+        written in one transaction. Callers who cannot view the project get
+        404; viewers get 403.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title: { type: string, minLength: 1, maxLength: 200 }
+                description: { type: string, maxLength: 4000 }
+      responses:
+        "201":
+          description: The decision.
+          headers:
+            Location:
+              schema: { type: string, example: /api/v1/decisions/0b6f3c2a-1d4e-4f6b-8a9c-3e2d1f0a9b8c }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/Decision" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ProjectNotFound"
+        "422":
+          $ref: "#/components/responses/Invalid"
+    get:
+      summary: List a project's decisions, newest first.
+      description: Anyone who can view the project may list its decisions.
+      parameters:
+        - name: status
+          in: query
+          description: Only decisions with this status.
+          schema: { $ref: "#/components/schemas/DecisionStatus" }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of decisions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Decision" }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/ProjectNotFound"
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /api/v1/decisions/{decisionId}:
+    parameters:
+      - name: decisionId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      summary: Get a decision with its proposals and history.
+      description: |
+        Proposals are oldest first. History is the append-only record of
+        changes, oldest first: `created`, `proposal_added` and the final
+        `accepted`, `rejected` or `withdrawn`.
+      responses:
+        "200":
+          description: The decision.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/DecisionDetail" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/DecisionNotFound"
+  /api/v1/decisions/{decisionId}/proposals:
+    parameters:
+      - name: decisionId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      summary: Put an option forward for an open decision.
+      description: |
+        Needs `project.contribute` on the decision's project. Proposing to a
+        resolved decision is 409. A `proposal_added` history entry is written
+        in the same transaction.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title: { type: string, minLength: 1, maxLength: 200 }
+                body: { type: string, maxLength: 4000 }
+      responses:
+        "201":
+          description: The proposal.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/DecisionProposal" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/DecisionNotFound"
+        "409":
+          description: The decision is already resolved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /api/v1/decisions/{decisionId}/resolution:
+    parameters:
+      - name: decisionId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      summary: Accept a proposal, reject the decision or withdraw it.
+      description: |
+        Needs `project.contribute` on the decision's project. `accepted`
+        needs a `proposal_id` of one of this decision's proposals and an
+        `outcome`; `rejected` needs an `outcome` and no `proposal_id`;
+        `withdrawn` needs neither. A resolved decision is final: resolving
+        again is 409. The status change, the history entry and a
+        `decision.resolved` outbox event are written in one transaction.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [accepted, rejected, withdrawn] }
+                proposal_id: { type: string, format: uuid }
+                outcome: { type: string, maxLength: 2000 }
+      responses:
+        "200":
+          description: The resolved decision.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/Decision" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/DecisionNotFound"
+        "409":
+          description: The decision is already resolved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          $ref: "#/components/responses/Invalid"
 components:
   securitySchemes:
     bearerAuth:
@@ -1975,6 +2169,14 @@ components:
         The project does not exist, the caller cannot view it (not a member
         of its workspace, or a member with no role in it who is not an owner
         or admin), or the id is not a UUID. All look the same.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    DecisionNotFound:
+      description: |
+        The decision does not exist, the caller cannot view its project, or
+        the id is not a UUID. All look the same.
       content:
         application/json:
           schema:
@@ -2325,3 +2527,58 @@ components:
       required: [data]
       properties:
         data: { $ref: "#/components/schemas/Blocker" }
+
+    DecisionStatus:
+      type: string
+      enum: [open, accepted, rejected, withdrawn]
+    Decision:
+      type: object
+      required: [id, workspace_id, project_id, title, description, status, outcome, accepted_proposal_id, created_by, resolved_by, resolved_at, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        workspace_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        title: { type: string }
+        description: { type: string }
+        status: { $ref: "#/components/schemas/DecisionStatus" }
+        outcome: { type: string, description: Empty while open. }
+        accepted_proposal_id: { type: [string, "null"], format: uuid }
+        created_by: { type: string, format: uuid }
+        resolved_by: { type: [string, "null"], format: uuid }
+        resolved_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    DecisionProposal:
+      type: object
+      required: [id, decision_id, title, body, proposed_by, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        decision_id: { type: string, format: uuid }
+        title: { type: string }
+        body: { type: string }
+        proposed_by: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+    DecisionHistoryEntry:
+      type: object
+      required: [action, actor_type, actor_id, details, created_at]
+      properties:
+        action: { type: string, enum: [created, proposal_added, accepted, rejected, withdrawn] }
+        actor_type: { type: string, example: user }
+        actor_id: { type: string, format: uuid }
+        details:
+          type: object
+          description: Ids only, such as `proposal_id`. Never free text.
+          additionalProperties: true
+        created_at: { type: string, format: date-time }
+    DecisionDetail:
+      allOf:
+        - $ref: "#/components/schemas/Decision"
+        - type: object
+          required: [proposals, history]
+          properties:
+            proposals:
+              type: array
+              items: { $ref: "#/components/schemas/DecisionProposal" }
+            history:
+              type: array
+              items: { $ref: "#/components/schemas/DecisionHistoryEntry" }

@@ -25,6 +25,7 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/blockers"
 	"github.com/iykeevans/konduite/backend/internal/conversations"
 	"github.com/iykeevans/konduite/backend/internal/deadletters"
+	"github.com/iykeevans/konduite/backend/internal/decisions"
 	"github.com/iykeevans/konduite/backend/internal/gateway"
 	"github.com/iykeevans/konduite/backend/internal/members"
 	"github.com/iykeevans/konduite/backend/internal/messages"
@@ -110,6 +111,7 @@ func run() error {
 	dlqHandler := deadletters.NewHandler(deadletters.NewService(bus, admin.NewAllowlist(cfg.PlatformAdmins)))
 	memberHandler := members.NewHandler(members.NewService(members.NewPostgresRepository(pool), az))
 	blockerHandler := blockers.NewHandler(blockers.NewService(blockers.NewPostgresRepository(pool), az))
+	decisionHandler := decisions.NewHandler(decisions.NewService(decisions.NewPostgresRepository(pool), az))
 	projectMemberHandler := projectmembers.NewHandler(projectmembers.NewService(projectmembers.NewPostgresRepository(pool), az))
 	activityHandler := activity.NewHandler(activity.NewService(az, activity.DefaultSources(pool)...))
 	agentHandler := agents.NewHandler(agents.NewRegistry(agents.NewPostgresRegistryRepository(pool), az),
@@ -125,7 +127,7 @@ func run() error {
 		Handler: api.NewRouter(api.Deps{
 			ReadinessChecks: map[string]api.Check{"postgres": db.Check(pool)},
 			Authenticate:    auth.Middleware(auth.NewVerifier(auth.SupabaseOptions(cfg.SupabaseURL))),
-			Routes:          []func(chi.Router){runtimeHandler.Routes, workspaceHandler.Routes, projectHandler.Routes, taskHandler.Routes, conversationHandler.Routes, messageHandler.Routes, memberHandler.Routes, projectMemberHandler.Routes, activityHandler.Routes, dlqHandler.Routes, agentHandler.Routes, blockerHandler.Routes},
+			Routes:          []func(chi.Router){runtimeHandler.Routes, workspaceHandler.Routes, projectHandler.Routes, taskHandler.Routes, conversationHandler.Routes, messageHandler.Routes, memberHandler.Routes, projectMemberHandler.Routes, activityHandler.Routes, dlqHandler.Routes, agentHandler.Routes, blockerHandler.Routes, decisionHandler.Routes},
 			PublicRoutes:    []func(chi.Router){runtimeHandler.TokenRoutes, agentHandler.RuntimeRoutes, runtimeGateway.Routes},
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
