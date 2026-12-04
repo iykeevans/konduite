@@ -50,6 +50,7 @@ type Rule struct {
 // disconnects (RT-005), integration failures.
 var rules = map[string]Rule{
 	"message.created": {Resolve: resolveMessageCreated},
+	"task.assigned":   {Resolve: resolveTaskAssigned},
 }
 
 func ruleSubjects() []string {

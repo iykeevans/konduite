@@ -25,6 +25,7 @@ type fakeRepo struct {
 	wsMembers map[uuid.UUID]map[uuid.UUID]authz.Role
 	pMembers  map[uuid.UUID]map[uuid.UUID]authz.ProjectRole
 	badConv   map[uuid.UUID]bool
+	badAssign map[uuid.UUID]bool
 	updates   int
 }
 
@@ -35,6 +36,7 @@ func newFakeRepo() *fakeRepo {
 		wsMembers: map[uuid.UUID]map[uuid.UUID]authz.Role{},
 		pMembers:  map[uuid.UUID]map[uuid.UUID]authz.ProjectRole{},
 		badConv:   map[uuid.UUID]bool{},
+		badAssign: map[uuid.UUID]bool{},
 	}
 }
 
@@ -48,11 +50,14 @@ func (f *fakeRepo) Create(_ context.Context, n tasks.NewTask) (tasks.Task, error
 	if n.ConversationID != nil && f.badConv[*n.ConversationID] {
 		return tasks.Task{}, tasks.ErrConversationInvalid
 	}
+	if n.Assignee != nil && f.badAssign[n.Assignee.ID] {
+		return tasks.Task{}, tasks.ErrAssigneeInvalid
+	}
 	now := time.Now()
 	t := &tasks.Task{
 		ID: uuid.New(), WorkspaceID: ws, ProjectID: n.ProjectID, ConversationID: n.ConversationID,
 		Title: n.Title, Description: n.Description, Status: n.Status, CreatedBy: n.CreatorID,
-		CreatedAt: now, UpdatedAt: now,
+		Assignee: n.Assignee, CreatedAt: now, UpdatedAt: now,
 	}
 	f.rows[t.ID] = t
 	return *t, nil
@@ -96,6 +101,12 @@ func (f *fakeRepo) Update(_ context.Context, id, _ uuid.UUID, in tasks.UpdateInp
 	}
 	if in.ConversationID.Set && in.ConversationID.ID != nil && f.badConv[*in.ConversationID.ID] {
 		return tasks.Task{}, tasks.ErrConversationInvalid
+	}
+	if in.Assignee.Set && in.Assignee.Value != nil && f.badAssign[in.Assignee.Value.ID] {
+		return tasks.Task{}, tasks.ErrAssigneeInvalid
+	}
+	if in.Assignee.Set {
+		t.Assignee = in.Assignee.Value
 	}
 	if in.Title != nil {
 		t.Title = *in.Title
@@ -392,4 +403,67 @@ func TestUpdateAuthorization(t *testing.T) {
 	_ = asKind(t, err, errs.KindNotFound)
 	_, err = f.svc.Update(t.Context(), newUser(), uuid.New(), in)
 	_ = asKind(t, err, errs.KindNotFound)
+}
+
+func TestAssignment(t *testing.T) {
+	f := newFixture(t)
+	maint := f.projectMember(authz.ProjectRoleMaintainer)
+	user := &tasks.Assignee{Type: tasks.AssigneeUser, ID: uuid.New()}
+	agent := &tasks.Assignee{Type: tasks.AssigneeAgent, ID: uuid.New()}
+
+	got, err := f.svc.Create(t.Context(), maint, f.project, tasks.CreateInput{Title: "t", Assignee: user})
+	if err != nil || got.Assignee == nil || *got.Assignee != *user {
+		t.Fatalf("create with user: %v %+v", err, got)
+	}
+	got, err = f.svc.Update(t.Context(), maint, got.ID, tasks.UpdateInput{Assignee: tasks.OptionalAssignee{Set: true, Value: agent}})
+	if err != nil || got.Assignee == nil || *got.Assignee != *agent {
+		t.Fatalf("reassign to agent: %v %+v", err, got)
+	}
+	got, err = f.svc.Update(t.Context(), maint, got.ID, tasks.UpdateInput{Assignee: tasks.OptionalAssignee{Set: true}})
+	if err != nil || got.Assignee != nil {
+		t.Fatalf("unassign: %v %+v", err, got)
+	}
+}
+
+func TestAssigneeValidation(t *testing.T) {
+	f := newFixture(t)
+	maint := f.projectMember(authz.ProjectRoleMaintainer)
+	task := f.create(t, maint, "t")
+	ineligible := uuid.New()
+	f.repo.badAssign[ineligible] = true
+	tests := []struct {
+		name string
+		a    *tasks.Assignee
+	}{
+		{"unknown type", &tasks.Assignee{Type: "team", ID: uuid.New()}},
+		{"nil id", &tasks.Assignee{Type: tasks.AssigneeUser}},
+		{"not on the project", &tasks.Assignee{Type: tasks.AssigneeAgent, ID: ineligible}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := f.svc.Create(t.Context(), maint, f.project, tasks.CreateInput{Title: "t", Assignee: tt.a})
+			e := asKind(t, err, errs.KindInvalid)
+			if _, ok := e.Fields["assignee"]; !ok {
+				t.Fatalf("create fields = %v", e.Fields)
+			}
+			_, err = f.svc.Update(t.Context(), maint, task.ID, tasks.UpdateInput{Assignee: tasks.OptionalAssignee{Set: true, Value: tt.a}})
+			e = asKind(t, err, errs.KindInvalid)
+			if _, ok := e.Fields["assignee"]; !ok {
+				t.Fatalf("update fields = %v", e.Fields)
+			}
+		})
+	}
+}
+
+func TestAssignmentAuthorization(t *testing.T) {
+	f := newFixture(t)
+	task := f.create(t, f.projectMember(authz.ProjectRoleMaintainer), "t")
+	in := tasks.UpdateInput{Assignee: tasks.OptionalAssignee{Set: true, Value: &tasks.Assignee{Type: tasks.AssigneeUser, ID: uuid.New()}}}
+
+	_, err := f.svc.Update(t.Context(), f.projectMember(authz.ProjectRoleViewer), task.ID, in)
+	_ = asKind(t, err, errs.KindForbidden)
+	_, err = f.svc.Update(t.Context(), newUser(), task.ID, in)
+	_ = asKind(t, err, errs.KindNotFound)
+	_, err = f.svc.Create(t.Context(), f.projectMember(authz.ProjectRoleViewer), f.project, tasks.CreateInput{Title: "t", Assignee: in.Assignee.Value})
+	_ = asKind(t, err, errs.KindForbidden)
 }

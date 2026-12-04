@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/iykeevans/konduite/backend/internal/authz"
 	"github.com/iykeevans/konduite/backend/internal/events"
 	"github.com/iykeevans/konduite/backend/internal/platform/db"
 	"github.com/iykeevans/konduite/backend/internal/store"
@@ -40,9 +41,14 @@ func (r postgresRepository) Create(ctx context.Context, n NewTask) (Task, error)
 		if err := checkConversation(ctx, q, workspaceID, n.ProjectID, n.ConversationID); err != nil {
 			return err
 		}
+		if err := checkAssignee(ctx, q, n.ProjectID, n.Assignee); err != nil {
+			return err
+		}
+		typ, id := assigneeColumns(n.Assignee)
 		row, err := q.InsertTask(ctx, store.InsertTaskParams{
 			WorkspaceID: workspaceID, ProjectID: n.ProjectID, ConversationID: n.ConversationID,
 			Title: n.Title, Description: n.Description, Status: n.Status, CreatedBy: n.CreatorID,
+			AssigneeType: typ, AssigneeID: id,
 		})
 		if err != nil {
 			return err
@@ -51,7 +57,13 @@ func (r postgresRepository) Create(ctx context.Context, n NewTask) (Task, error)
 		if err := audit(ctx, q, task, n.CreatorID, actionCreated, map[string]string{"title": task.Title}); err != nil {
 			return err
 		}
-		_, err = events.Enqueue(ctx, q, CreatedEvent(task))
+		if _, err := events.Enqueue(ctx, q, CreatedEvent(task)); err != nil {
+			return err
+		}
+		if task.Assignee == nil {
+			return nil
+		}
+		_, err = events.Enqueue(ctx, q, AssignedEvent(task, n.CreatorID))
 		return err
 	})
 	return task, translate(err)
@@ -124,13 +136,22 @@ func (r postgresRepository) Update(ctx context.Context, id, actorID uuid.UUID, i
 			changed = append(changed, "conversation_id")
 			next.ConversationID = in.ConversationID.ID
 		}
+		if in.Assignee.Set && !sameAssignee(in.Assignee.Value, cur.Assignee) {
+			if err := checkAssignee(ctx, q, cur.ProjectID, in.Assignee.Value); err != nil {
+				return err
+			}
+			changes["assignee"] = change{From: assigneeString(cur.Assignee), To: assigneeString(in.Assignee.Value)}
+			changed = append(changed, "assignee")
+			next.Assignee = in.Assignee.Value
+		}
 		if len(changed) == 0 {
 			task = cur
 			return nil
 		}
+		typ, aid := assigneeColumns(next.Assignee)
 		row, err = q.UpdateTask(ctx, store.UpdateTaskParams{
 			ID: id, Title: next.Title, Description: next.Description, Status: next.Status,
-			ConversationID: next.ConversationID,
+			ConversationID: next.ConversationID, AssigneeType: typ, AssigneeID: aid,
 		})
 		if err != nil {
 			return err
@@ -139,7 +160,13 @@ func (r postgresRepository) Update(ctx context.Context, id, actorID uuid.UUID, i
 		if err := audit(ctx, q, task, actorID, actionUpdated, map[string]any{"changes": changes}); err != nil {
 			return err
 		}
-		_, err = events.Enqueue(ctx, q, UpdatedEvent(task, changed))
+		if _, err := events.Enqueue(ctx, q, UpdatedEvent(task, changed)); err != nil {
+			return err
+		}
+		if _, ok := changes["assignee"]; !ok || task.Assignee == nil {
+			return nil
+		}
+		_, err = events.Enqueue(ctx, q, AssignedEvent(task, actorID))
 		return err
 	})
 	return task, translate(err)
@@ -162,6 +189,58 @@ func checkConversation(ctx context.Context, q *store.Queries, workspaceID, proje
 		return ErrConversationInvalid
 	}
 	return nil
+}
+
+// checkAssignee allows a user who is a workspace owner or admin or has a
+// project role, and an agent granted the project. Both are scoped to the
+// project's own workspace by the queries.
+func checkAssignee(ctx context.Context, q *store.Queries, projectID uuid.UUID, a *Assignee) error {
+	if a == nil {
+		return nil
+	}
+	var ok bool
+	var err error
+	switch a.Type {
+	case AssigneeUser:
+		roles := authz.ImplicitMaintainers()
+		names := make([]string, len(roles))
+		for i, role := range roles {
+			names[i] = string(role)
+		}
+		ok, err = q.AssigneeUserCanWorkOnProject(ctx, store.AssigneeUserCanWorkOnProjectParams{
+			UserID: a.ID, ProjectID: projectID, ImplicitRoles: names,
+		})
+	case AssigneeAgent:
+		ok, err = q.AgentHasProjectAccess(ctx, store.AgentHasProjectAccessParams{AgentID: a.ID, ProjectID: projectID})
+	}
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrAssigneeInvalid
+	}
+	return nil
+}
+
+func assigneeColumns(a *Assignee) (*string, *uuid.UUID) {
+	if a == nil {
+		return nil, nil
+	}
+	return &a.Type, &a.ID
+}
+
+func sameAssignee(a, b *Assignee) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func assigneeString(a *Assignee) string {
+	if a == nil {
+		return ""
+	}
+	return a.Type + ":" + a.ID.String()
 }
 
 func audit(ctx context.Context, q *store.Queries, t Task, actorID uuid.UUID, action string, metadata any) error {
@@ -195,11 +274,15 @@ func idString(id *uuid.UUID) string {
 }
 
 func fromRow(row store.Task) Task {
-	return Task{
+	t := Task{
 		ID: row.ID, WorkspaceID: row.WorkspaceID, ProjectID: row.ProjectID, ConversationID: row.ConversationID,
 		Title: row.Title, Description: row.Description, Status: row.Status, CreatedBy: row.CreatedBy,
 		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
+	if row.AssigneeType != nil && row.AssigneeID != nil {
+		t.Assignee = &Assignee{Type: *row.AssigneeType, ID: *row.AssigneeID}
+	}
+	return t
 }
 
 func translate(err error) error {

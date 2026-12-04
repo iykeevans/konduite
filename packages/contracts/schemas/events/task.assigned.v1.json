@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/iykeevans/konduite/packages/contracts/schemas/events/task.assigned.v1.json",
+  "title": "TaskAssigned",
+  "description": "A task was assigned to a user or an agent, at creation or by a later change. Carries ids only: consumers read the task by id. Unassigning emits task.updated but not this event.",
+  "type": "object",
+  "required": ["task_id", "project_id", "assignee_type", "assignee_id", "assigned_by"],
+  "additionalProperties": false,
+  "properties": {
+    "task_id": { "type": "string", "format": "uuid" },
+    "project_id": { "type": "string", "format": "uuid" },
+    "assignee_type": { "type": "string", "enum": ["user", "agent"] },
+    "assignee_id": { "type": "string", "format": "uuid" },
+    "assigned_by": { "type": "string", "format": "uuid" }
+  }
+}

@@ -34,9 +34,12 @@ func TestEventsMatchTheirSchemas(t *testing.T) {
 	conv := uuid.New()
 	for _, c := range []*uuid.UUID{nil, &conv} {
 		task := sampleTask(c)
+		assigned := task
+		assigned.Assignee = &tasks.Assignee{Type: tasks.AssigneeAgent, ID: uuid.New()}
 		for _, ev := range []events.Event{
 			tasks.CreatedEvent(task),
-			tasks.UpdatedEvent(task, []string{"status", "title"}),
+			tasks.UpdatedEvent(task, []string{"status", "title", "assignee"}),
+			tasks.AssignedEvent(assigned, uuid.New()),
 		} {
 			out := &captureOutbox{}
 			if _, err := events.Enqueue(t.Context(), out, ev); err != nil {
@@ -56,7 +59,8 @@ func TestEventsCarryNoTaskText(t *testing.T) {
 	task := sampleTask(nil)
 	task.Title = "secret-title"
 	task.Description = "secret-description"
-	for _, ev := range []events.Event{tasks.CreatedEvent(task), tasks.UpdatedEvent(task, []string{"title"})} {
+	task.Assignee = &tasks.Assignee{Type: tasks.AssigneeUser, ID: uuid.New()}
+	for _, ev := range []events.Event{tasks.CreatedEvent(task), tasks.UpdatedEvent(task, []string{"title"}), tasks.AssignedEvent(task, uuid.New())} {
 		raw, err := json.Marshal(ev.Data)
 		if err != nil {
 			t.Fatal(err)
