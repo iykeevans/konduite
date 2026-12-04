@@ -56,6 +56,24 @@ type AuditLog struct {
 	CreatedAt    time.Time
 }
 
+type Blocker struct {
+	ID             uuid.UUID
+	WorkspaceID    uuid.UUID
+	ProjectID      uuid.UUID
+	ConversationID *uuid.UUID
+	Title          string
+	Description    string
+	Status         string
+	RaisedByType   string
+	RaisedByID     uuid.UUID
+	Resolution     string
+	ResolvedByType *string
+	ResolvedByID   *uuid.UUID
+	ResolvedAt     *time.Time
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
 type Conversation struct {
 	ID          uuid.UUID
 	WorkspaceID uuid.UUID
