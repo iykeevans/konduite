@@ -165,6 +165,29 @@ func TestGetUpdateDeleteAndListOverHTTP(t *testing.T) {
 	}
 }
 
+func TestListFiltersOverHTTP(t *testing.T) {
+	w := newWorld()
+	h := w.router(&w.dev)
+	base := "/api/v1/agents?workspace_id=" + w.ws.String()
+	project := uuid.New()
+
+	rec, _ := call(t, h, http.MethodGet, base+"&provider=claude_code&status=busy&project_id="+project.String(), "", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list = %d (%s)", rec.Code, rec.Body)
+	}
+	want := agents.ListFilter{WorkspaceID: w.ws, Provider: "claude_code", Status: agents.StatusBusy, ProjectID: project, Limit: 51}
+	if w.repo.filter != want {
+		t.Errorf("filter = %+v, want %+v", w.repo.filter, want)
+	}
+
+	for _, q := range []string{"&status=away", "&status=ONLINE", "&provider=Bad-Provider", "&project_id=nope"} {
+		rec, resp := call(t, h, http.MethodGet, base+q, "", "")
+		if rec.Code != http.StatusUnprocessableEntity || resp.Error.Code != "invalid" {
+			t.Errorf("%s = %d %q, want 422 invalid", q, rec.Code, resp.Error.Code)
+		}
+	}
+}
+
 func TestRuntimeAgentRoutes(t *testing.T) {
 	w := newWorld()
 	h := w.router(nil)

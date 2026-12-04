@@ -10,12 +10,16 @@ import (
 	"syscall"
 	"time"
 
+	"go.opentelemetry.io/otel"
+
 	"github.com/iykeevans/konduite/backend/internal/deliveries"
 	"github.com/iykeevans/konduite/backend/internal/outbox"
 	"github.com/iykeevans/konduite/backend/internal/platform/config"
 	"github.com/iykeevans/konduite/backend/internal/platform/db"
 	"github.com/iykeevans/konduite/backend/internal/platform/log"
+	"github.com/iykeevans/konduite/backend/internal/platform/metrics"
 	"github.com/iykeevans/konduite/backend/internal/platform/nats"
+	"github.com/iykeevans/konduite/backend/internal/platform/natsmetrics"
 	"github.com/iykeevans/konduite/backend/internal/platform/telemetry"
 	"github.com/iykeevans/konduite/backend/internal/worker"
 )
@@ -41,11 +45,18 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	shutdownMetrics, err := metrics.Setup(ctx, "konduite-worker", os.Getenv)
+	if err != nil {
+		return err
+	}
 	defer func() {
 		flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if err := shutdownTracing(flushCtx); err != nil {
 			slog.Warn("trace exporter did not flush", "error", err)
+		}
+		if err := shutdownMetrics(flushCtx); err != nil {
+			slog.Warn("metrics flush failed", "error", err)
 		}
 	}()
 
@@ -61,6 +72,10 @@ func run() error {
 	}
 	defer bus.Close()
 	if err := bus.EnsureStreams(ctx); err != nil {
+		return err
+	}
+
+	if err := natsmetrics.Register(otel.Meter("konduite/worker"), natsmetrics.FromClient(bus)); err != nil {
 		return err
 	}
 

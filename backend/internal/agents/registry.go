@@ -111,7 +111,7 @@ func (r *Registry) List(ctx context.Context, p auth.Principal, in ListInput) (Pa
 	if err := r.az.Can(ctx, p, authz.ActionViewAgents, authz.Workspace(in.WorkspaceID)); err != nil {
 		return Page{}, err
 	}
-	items, err := r.repo.List(ctx, ListFilter{WorkspaceID: in.WorkspaceID, RuntimeID: in.RuntimeID, After: in.After, Limit: in.Limit + 1})
+	items, err := r.repo.List(ctx, ListFilter{WorkspaceID: in.WorkspaceID, RuntimeID: in.RuntimeID, Provider: in.Provider, Status: in.Status, ProjectID: in.ProjectID, After: in.After, Limit: in.Limit + 1})
 	if err != nil {
 		return Page{}, err
 	}
