@@ -215,10 +215,17 @@ paths:
           $ref: "#/components/responses/Invalid"
     get:
       summary: List a workspace's agents, newest first.
-      description: Every workspace member sees every agent in it.
+      description: |
+        Every workspace member sees every agent in it. This is the call behind
+        the `list_agents` tool. Filters combine with AND and are applied before
+        paging, so the same cursor works with any filter set; send the same
+        filters with every page.
       parameters:
         - { name: workspace_id, in: query, required: true, schema: { type: string, format: uuid } }
         - { name: runtime_id, in: query, required: false, schema: { type: string, format: uuid }, description: Only agents on this runtime. }
+        - { name: provider, in: query, required: false, schema: { type: string, pattern: "^[a-z][a-z0-9_]*$", maxLength: 64 }, description: "Only agents of this provider, for example claude_code." }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [online, offline, busy] }, description: "Only agents with this status. Exact match, lowercase." }
+        - { name: project_id, in: query, required: false, schema: { type: string, format: uuid }, description: "Only agents granted access to this project. A project in another workspace matches nothing." }
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
       responses:
@@ -239,7 +246,7 @@ paths:
         "404":
           $ref: "#/components/responses/WorkspaceNotFound"
         "422":
-          description: workspace_id missing, an id that is not a UUID, or a bad limit or cursor (details.fields).
+          description: workspace_id missing, an id that is not a UUID, a provider or status that is not valid, or a bad limit or cursor (details.fields).
           content:
             application/json:
               schema:
