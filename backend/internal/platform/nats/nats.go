@@ -14,6 +14,8 @@ import (
 
 	natsgo "github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/iykeevans/konduite/backend/internal/platform/telemetry"
 )
 
 const (
@@ -103,10 +105,20 @@ func (c *Client) Publish(ctx context.Context, subject, msgID string, data []byte
 	if msgID == "" {
 		return errors.New("nats: publish needs a message id")
 	}
-	if _, err := c.js.Publish(ctx, subject, data, jetstream.WithMsgID(msgID)); err != nil {
+	if _, err := c.js.PublishMsg(ctx, publishMessage(ctx, subject, msgID, data)); err != nil {
 		return fmt.Errorf("publish %s: %w", subject, err)
 	}
 	return nil
+}
+
+// publishMessage builds the message Publish sends. The trace context in ctx
+// rides in the traceparent header so a consumer continues the same trace.
+func publishMessage(ctx context.Context, subject, msgID string, data []byte) *natsgo.Msg {
+	m := natsgo.NewMsg(subject)
+	m.Data = data
+	m.Header.Set(jetstream.MsgIDHeader, msgID)
+	telemetry.InjectHeader(ctx, m.Header)
+	return m
 }
 
 // Consumer creates or updates a durable pull consumer on the AGENTHUB
