@@ -121,7 +121,7 @@ func run() error {
 	projectMemberHandler := projectmembers.NewHandler(projectmembers.NewService(projectmembers.NewPostgresRepository(pool), az))
 	activityHandler := activity.NewHandler(activity.NewService(az, activity.DefaultSources(pool)...))
 	agentHandler := agents.NewHandler(agents.NewRegistry(agents.NewPostgresRegistryRepository(pool), az),
-		runtimeVerifier(tokenKey.Public().(ed25519.PublicKey)))
+		runtimeVerifier(runtimeService))
 	tokenPub := tokenKey.Public().(ed25519.PublicKey)
 	pusher := deliveries.NewPusher(pool, slog.Default())
 	receiver := gateway.NewMux()
@@ -201,9 +201,9 @@ func newAuthorizer(pool *pgxpool.Pool) *authz.Authorizer {
 	return authz.NewWithProjects(authz.StoreMemberships(store.New(pool)))
 }
 
-func runtimeVerifier(pub ed25519.PublicKey) agents.RuntimeVerifier {
-	return func(token string) (agents.Runtime, error) {
-		c, err := runtimes.VerifyAccessToken(pub, token)
+func runtimeVerifier(svc *runtimes.Service) agents.RuntimeVerifier {
+	return func(ctx context.Context, token string) (agents.Runtime, error) {
+		c, err := svc.VerifyActive(ctx, token)
 		return agents.Runtime{ID: c.RuntimeID, WorkspaceID: c.WorkspaceID}, err
 	}
 }
