@@ -21,7 +21,7 @@ function apiUrl() {
 // cookie and forwards the Supabase access token. getSession (not getUser) is
 // enough here because the API verifies the token itself on every request.
 // A 401 means the session is dead, so it sends the user to /login.
-export async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<ApiResult<T>> {
+export async function api<T>(path: string, init: { method?: string; body?: unknown; headers?: Record<string, string> } = {}): Promise<ApiResult<T>> {
   const supabase = await createClient();
   const { data } = await supabase.auth.getSession();
   const token = data.session?.access_token;
@@ -31,6 +31,7 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
     method: init.method ?? "GET",
     headers: {
       Authorization: `Bearer ${token}`,
+      ...init.headers,
       ...(init.body === undefined ? {} : { "Content-Type": "application/json" }),
     },
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
