@@ -860,6 +860,156 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/projects/{projectId}/tasks:
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      summary: Create a task in a project.
+      description: |
+        Project maintainers and contributors (and workspace owners/admins) may
+        create tasks; viewers get 403. `conversation_id` optionally links the
+        task to a conversation in the project's workspace; a conversation that
+        belongs to a different project is rejected. `status` defaults to
+        `todo`. The task row, a `task.created` audit entry and a `task.created`
+        outbox event are written in one transaction. The event carries ids and
+        status, not the title or description.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title: { $ref: "#/components/schemas/TaskTitle" }
+                description: { $ref: "#/components/schemas/TaskDescription" }
+                status: { $ref: "#/components/schemas/TaskStatus" }
+                conversation_id: { type: string, format: uuid, nullable: true }
+      responses:
+        "201":
+          description: The created task. `Location` points at it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The caller can view the project but cannot contribute to it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          $ref: "#/components/responses/ProjectNotFound"
+        "422":
+          description: Malformed body, or title/description/status/conversation_id invalid (details.fields).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    get:
+      summary: List the tasks in a project, oldest first.
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: "#/components/schemas/TaskStatus" }
+        - name: conversation_id
+          in: query
+          description: Only tasks linked to this conversation.
+          schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of tasks.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Task" }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/ProjectNotFound"
+        "422":
+          description: Invalid status, conversation_id, limit or cursor (details.fields).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/tasks/{taskId}:
+    parameters:
+      - name: taskId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      summary: Get a task in a project the caller can view.
+      responses:
+        "200":
+          description: The task.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/TaskNotFound"
+    patch:
+      summary: Change a task's title, description, status or conversation link.
+      description: |
+        Maintainers and contributors (and workspace owners/admins) may update;
+        other people who can view the project get 403. Send at least one
+        field; omitted fields are left unchanged and `conversation_id: null`
+        unlinks the task. When something actually changes, a `task.updated`
+        audit entry and a `task.updated` outbox event naming the changed
+        fields are written in the same transaction; an update that changes
+        nothing writes neither.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                title: { $ref: "#/components/schemas/TaskTitle" }
+                description: { $ref: "#/components/schemas/TaskDescription" }
+                status: { $ref: "#/components/schemas/TaskStatus" }
+                conversation_id: { type: string, format: uuid, nullable: true }
+      responses:
+        "200":
+          description: The updated task.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The caller can view the project but cannot contribute to it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          $ref: "#/components/responses/TaskNotFound"
+        "422":
+          description: Malformed or empty body, or a field invalid (details.fields).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /api/v1/projects/{projectId}/members:
     parameters:
       - name: projectId
@@ -1672,6 +1822,14 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
+    TaskNotFound:
+      description: |
+        The task does not exist, the caller cannot view its project, or the id
+        is not a UUID. All look the same.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
     ProjectNotFound:
       description: |
         The project does not exist, the caller cannot view it (not a member
@@ -1772,6 +1930,28 @@ components:
       required: [data]
       properties:
         data: { $ref: "#/components/schemas/Project" }
+    TaskTitle: { type: string, minLength: 1, maxLength: 200 }
+    TaskDescription: { type: string, maxLength: 5000 }
+    TaskStatus: { type: string, enum: [todo, in_progress, done, cancelled] }
+    Task:
+      type: object
+      required: [id, workspace_id, project_id, conversation_id, title, description, status, created_by, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        workspace_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        conversation_id: { type: string, format: uuid, nullable: true }
+        title: { $ref: "#/components/schemas/TaskTitle" }
+        description: { $ref: "#/components/schemas/TaskDescription" }
+        status: { $ref: "#/components/schemas/TaskStatus" }
+        created_by: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    TaskEnvelope:
+      type: object
+      required: [data]
+      properties:
+        data: { $ref: "#/components/schemas/Task" }
     PageMeta:
       type: object
       required: [has_more]

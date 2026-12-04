@@ -195,3 +195,62 @@ type RuntimeHello struct {
 	// RuntimeVersion corresponds to the JSON schema field "runtime_version".
 	RuntimeVersion string `json:"runtime_version"`
 }
+
+// A task was created in a project. Carries ids and status, not the title or
+// description: consumers read the task by id.
+type TaskCreated struct {
+	// ConversationID corresponds to the JSON schema field "conversation_id".
+	ConversationID *string `json:"conversation_id,omitempty,omitzero"`
+
+	// CreatedBy corresponds to the JSON schema field "created_by".
+	CreatedBy string `json:"created_by"`
+
+	// ProjectID corresponds to the JSON schema field "project_id".
+	ProjectID string `json:"project_id"`
+
+	// Status corresponds to the JSON schema field "status".
+	Status TaskCreatedStatus `json:"status"`
+
+	// TaskID corresponds to the JSON schema field "task_id".
+	TaskID string `json:"task_id"`
+}
+
+type TaskCreatedStatus string
+
+const TaskCreatedStatusCancelled TaskCreatedStatus = "cancelled"
+const TaskCreatedStatusDone TaskCreatedStatus = "done"
+const TaskCreatedStatusInProgress TaskCreatedStatus = "in_progress"
+const TaskCreatedStatusTodo TaskCreatedStatus = "todo"
+
+// A task changed. Names the fields that changed and the resulting status;
+// consumers read the task by id.
+type TaskUpdated struct {
+	// Changed corresponds to the JSON schema field "changed".
+	Changed []TaskUpdatedChangedElem `json:"changed"`
+
+	// ConversationID corresponds to the JSON schema field "conversation_id".
+	ConversationID *string `json:"conversation_id,omitempty,omitzero"`
+
+	// ProjectID corresponds to the JSON schema field "project_id".
+	ProjectID string `json:"project_id"`
+
+	// Status corresponds to the JSON schema field "status".
+	Status TaskUpdatedStatus `json:"status"`
+
+	// TaskID corresponds to the JSON schema field "task_id".
+	TaskID string `json:"task_id"`
+}
+
+type TaskUpdatedChangedElem string
+
+const TaskUpdatedChangedElemConversationID TaskUpdatedChangedElem = "conversation_id"
+const TaskUpdatedChangedElemDescription TaskUpdatedChangedElem = "description"
+const TaskUpdatedChangedElemStatus TaskUpdatedChangedElem = "status"
+const TaskUpdatedChangedElemTitle TaskUpdatedChangedElem = "title"
+
+type TaskUpdatedStatus string
+
+const TaskUpdatedStatusCancelled TaskUpdatedStatus = "cancelled"
+const TaskUpdatedStatusDone TaskUpdatedStatus = "done"
+const TaskUpdatedStatusInProgress TaskUpdatedStatus = "in_progress"
+const TaskUpdatedStatusTodo TaskUpdatedStatus = "todo"
