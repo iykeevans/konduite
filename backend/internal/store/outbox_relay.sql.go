@@ -13,7 +13,7 @@ import (
 )
 
 const claimOutboxBatch = `-- name: ClaimOutboxBatch :many
-SELECT id, event_type, subject, payload FROM outbox_events
+SELECT id, event_type, subject, payload, trace_context FROM outbox_events
 WHERE published_at IS NULL
 ORDER BY created_at
 LIMIT $1
@@ -21,10 +21,11 @@ FOR UPDATE SKIP LOCKED
 `
 
 type ClaimOutboxBatchRow struct {
-	ID        uuid.UUID
-	EventType string
-	Subject   *string
-	Payload   json.RawMessage
+	ID           uuid.UUID
+	EventType    string
+	Subject      *string
+	Payload      json.RawMessage
+	TraceContext []byte
 }
 
 func (q *Queries) ClaimOutboxBatch(ctx context.Context, limit int32) ([]ClaimOutboxBatchRow, error) {
@@ -41,6 +42,7 @@ func (q *Queries) ClaimOutboxBatch(ctx context.Context, limit int32) ([]ClaimOut
 			&i.EventType,
 			&i.Subject,
 			&i.Payload,
+			&i.TraceContext,
 		); err != nil {
 			return nil, err
 		}

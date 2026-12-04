@@ -33,6 +33,7 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/platform/metrics"
 	"github.com/iykeevans/konduite/backend/internal/platform/nats"
 	"github.com/iykeevans/konduite/backend/internal/platform/server"
+	"github.com/iykeevans/konduite/backend/internal/platform/telemetry"
 	"github.com/iykeevans/konduite/backend/internal/projectmembers"
 	"github.com/iykeevans/konduite/backend/internal/projects"
 	"github.com/iykeevans/konduite/backend/internal/runtimes"
@@ -57,6 +58,10 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	shutdownTracing, err := telemetry.Setup(ctx, "konduite-api", os.Getenv)
+	if err != nil {
+		return err
+	}
 	shutdownMetrics, err := metrics.Setup(ctx, "konduite-api", os.Getenv)
 	if err != nil {
 		return err
@@ -64,6 +69,9 @@ func run() error {
 	defer func() {
 		flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.ShutdownTimeout)
 		defer cancel()
+		if err := shutdownTracing(flushCtx); err != nil {
+			slog.Warn("trace exporter did not flush", "error", err)
+		}
 		if err := shutdownMetrics(flushCtx); err != nil {
 			slog.Warn("metrics flush failed", "error", err)
 		}
