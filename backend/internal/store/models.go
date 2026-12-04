@@ -75,6 +75,41 @@ type ConversationParticipant struct {
 	JoinedAt        time.Time
 }
 
+type Decision struct {
+	ID                 uuid.UUID
+	WorkspaceID        uuid.UUID
+	ProjectID          uuid.UUID
+	Title              string
+	Description        string
+	Status             string
+	Outcome            string
+	AcceptedProposalID *uuid.UUID
+	CreatedBy          uuid.UUID
+	ResolvedBy         *uuid.UUID
+	ResolvedAt         *time.Time
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+}
+
+type DecisionHistory struct {
+	Seq        int64
+	DecisionID uuid.UUID
+	Action     string
+	ActorType  string
+	ActorID    uuid.UUID
+	Details    json.RawMessage
+	CreatedAt  time.Time
+}
+
+type DecisionProposal struct {
+	ID         uuid.UUID
+	DecisionID uuid.UUID
+	Title      string
+	Body       string
+	ProposedBy uuid.UUID
+	CreatedAt  time.Time
+}
+
 type InboundEvent struct {
 	ID              uuid.UUID
 	Provider        string

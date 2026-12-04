@@ -23,6 +23,7 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/authz"
 	"github.com/iykeevans/konduite/backend/internal/conversations"
 	"github.com/iykeevans/konduite/backend/internal/deadletters"
+	"github.com/iykeevans/konduite/backend/internal/decisions"
 	"github.com/iykeevans/konduite/backend/internal/gateway"
 	"github.com/iykeevans/konduite/backend/internal/members"
 	"github.com/iykeevans/konduite/backend/internal/messages"
@@ -84,6 +85,7 @@ func run() error {
 	messageHandler := messages.NewHandler(messages.NewService(messages.NewPostgresRepository(pool), conversationService))
 	dlqHandler := deadletters.NewHandler(deadletters.NewService(bus, admin.NewAllowlist(cfg.PlatformAdmins)))
 	memberHandler := members.NewHandler(members.NewService(members.NewPostgresRepository(pool), az))
+	decisionHandler := decisions.NewHandler(decisions.NewService(decisions.NewPostgresRepository(pool), az))
 	projectMemberHandler := projectmembers.NewHandler(projectmembers.NewService(projectmembers.NewPostgresRepository(pool), az))
 	agentHandler := agents.NewHandler(agents.NewRegistry(agents.NewPostgresRegistryRepository(pool), az),
 		runtimeVerifier(tokenKey.Public().(ed25519.PublicKey)))
@@ -98,7 +100,7 @@ func run() error {
 		Handler: api.NewRouter(api.Deps{
 			ReadinessChecks: map[string]api.Check{"postgres": db.Check(pool)},
 			Authenticate:    auth.Middleware(auth.NewVerifier(auth.SupabaseOptions(cfg.SupabaseURL))),
-			Routes:          []func(chi.Router){runtimeHandler.Routes, workspaceHandler.Routes, projectHandler.Routes, conversationHandler.Routes, messageHandler.Routes, memberHandler.Routes, projectMemberHandler.Routes, dlqHandler.Routes, agentHandler.Routes},
+			Routes:          []func(chi.Router){runtimeHandler.Routes, workspaceHandler.Routes, projectHandler.Routes, conversationHandler.Routes, messageHandler.Routes, memberHandler.Routes, projectMemberHandler.Routes, decisionHandler.Routes, dlqHandler.Routes, agentHandler.Routes},
 			PublicRoutes:    []func(chi.Router){runtimeHandler.TokenRoutes, agentHandler.RuntimeRoutes, runtimeGateway.Routes},
 		}),
 		ReadHeaderTimeout: 5 * time.Second,

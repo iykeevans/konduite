@@ -33,6 +33,44 @@ type AnnouncedAgent struct {
 	Version *string `json:"version,omitempty,omitzero"`
 }
 
+// A decision was opened in a project. Carries ids only: consumers read the
+// decision by id.
+type DecisionCreated struct {
+	// CreatedBy corresponds to the JSON schema field "created_by".
+	CreatedBy string `json:"created_by"`
+
+	// DecisionID corresponds to the JSON schema field "decision_id".
+	DecisionID string `json:"decision_id"`
+
+	// ProjectID corresponds to the JSON schema field "project_id".
+	ProjectID string `json:"project_id"`
+}
+
+// A decision was accepted, rejected or withdrawn. Carries ids and the status, not
+// the outcome text: consumers read the decision by id.
+type DecisionResolved struct {
+	// AcceptedProposalID corresponds to the JSON schema field "accepted_proposal_id".
+	AcceptedProposalID *string `json:"accepted_proposal_id,omitempty,omitzero"`
+
+	// DecisionID corresponds to the JSON schema field "decision_id".
+	DecisionID string `json:"decision_id"`
+
+	// ProjectID corresponds to the JSON schema field "project_id".
+	ProjectID string `json:"project_id"`
+
+	// ResolvedBy corresponds to the JSON schema field "resolved_by".
+	ResolvedBy string `json:"resolved_by"`
+
+	// Status corresponds to the JSON schema field "status".
+	Status DecisionResolvedStatus `json:"status"`
+}
+
+type DecisionResolvedStatus string
+
+const DecisionResolvedStatusAccepted DecisionResolvedStatus = "accepted"
+const DecisionResolvedStatusRejected DecisionResolvedStatus = "rejected"
+const DecisionResolvedStatusWithdrawn DecisionResolvedStatus = "withdrawn"
+
 // An event published to NATS on subject agenthub.<type>. The workspace comes from
 // the server-side write that produced the event, never from client input.
 type Envelope struct {
