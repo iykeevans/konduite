@@ -32,6 +32,7 @@ func NewHandler(svc *Service, webBase string) *Handler {
 func (h *Handler) Routes(r chi.Router) {
 	r.Post("/integrations/slack/connect", h.connect)
 	r.Delete("/integrations/{integrationID}", h.disconnect)
+	h.mappingRoutes(r)
 }
 
 // CallbackRoutes mounts the Slack redirect target at the root, outside the
