@@ -15,8 +15,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/iykeevans/konduite/backend/internal/platform/log"
+	"github.com/iykeevans/konduite/backend/internal/platform/telemetry"
 	"github.com/iykeevans/konduite/backend/internal/store"
 	"github.com/iykeevans/konduite/packages/contracts"
 	"github.com/iykeevans/konduite/packages/contracts/validate"
@@ -85,6 +89,10 @@ func Enqueue(ctx context.Context, q Outbox, ev Event) (uuid.UUID, error) {
 		return uuid.Nil, fmt.Errorf("%s: %w", ev.Type, err)
 	}
 
+	ctx, span := telemetry.Tracer().Start(ctx, "outbox.enqueue",
+		trace.WithAttributes(attribute.String("event.type", ev.Type)))
+	defer span.End()
+
 	id := uuid.New()
 	env := contracts.Envelope{
 		ID:            id.String(),
@@ -113,7 +121,11 @@ func Enqueue(ctx context.Context, q Outbox, ev Event) (uuid.UUID, error) {
 		WorkspaceID: &workspace,
 		Payload:     payload,
 		Subject:     subject,
+		// The relay publishes later, outside the request, so the trace
+		// travels with the row.
+		TraceContext: telemetry.Marshal(ctx),
 	}); err != nil {
+		span.SetStatus(codes.Error, log.Scrub(err.Error()))
 		return uuid.Nil, fmt.Errorf("insert %s outbox event: %w", ev.Type, err)
 	}
 	return id, nil

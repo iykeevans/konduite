@@ -29,6 +29,9 @@ type Config struct {
 	DashboardOrigins []string // DASHBOARD_ORIGINS: comma-separated host patterns (e.g. localhost:3000) allowed to open /api/v1/ws besides the API's own host
 
 	PlatformAdmins []uuid.UUID // PLATFORM_ADMIN_USER_IDS: comma-separated user ids allowed on /api/v1/admin; empty denies everyone
+
+	WebBaseURL string // WEB_BASE_URL: where the browser lands after an OAuth callback
+	Slack      Slack
 }
 
 // SigningKey holds a private key. It formats and marshals as "[redacted]" so
@@ -90,6 +93,8 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 	}
 	c.PlatformAdmins = userIDs(getenv("PLATFORM_ADMIN_USER_IDS"), "PLATFORM_ADMIN_USER_IDS", &problems)
+	c.WebBaseURL = or("WEB_BASE_URL", "http://localhost:3000")
+	c.Slack = slackSettings(getenv, &problems)
 
 	if len(problems) > 0 {
 		return Config{}, fmt.Errorf("invalid configuration: %w", errors.Join(problems...))

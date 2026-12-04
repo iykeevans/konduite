@@ -8,13 +8,20 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
+
+	"go.opentelemetry.io/otel"
 
 	"github.com/iykeevans/konduite/backend/internal/deliveries"
+	"github.com/iykeevans/konduite/backend/internal/notifications"
 	"github.com/iykeevans/konduite/backend/internal/outbox"
 	"github.com/iykeevans/konduite/backend/internal/platform/config"
 	"github.com/iykeevans/konduite/backend/internal/platform/db"
 	"github.com/iykeevans/konduite/backend/internal/platform/log"
+	"github.com/iykeevans/konduite/backend/internal/platform/metrics"
 	"github.com/iykeevans/konduite/backend/internal/platform/nats"
+	"github.com/iykeevans/konduite/backend/internal/platform/natsmetrics"
+	"github.com/iykeevans/konduite/backend/internal/platform/telemetry"
 	"github.com/iykeevans/konduite/backend/internal/worker"
 )
 
@@ -35,6 +42,25 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	shutdownTracing, err := telemetry.Setup(ctx, "konduite-worker", os.Getenv)
+	if err != nil {
+		return err
+	}
+	shutdownMetrics, err := metrics.Setup(ctx, "konduite-worker", os.Getenv)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := shutdownTracing(flushCtx); err != nil {
+			slog.Warn("trace exporter did not flush", "error", err)
+		}
+		if err := shutdownMetrics(flushCtx); err != nil {
+			slog.Warn("metrics flush failed", "error", err)
+		}
+	}()
+
 	pool, err := db.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return err
@@ -50,6 +76,10 @@ func run() error {
 		return err
 	}
 
+	if err := natsmetrics.Register(otel.Meter("konduite/worker"), natsmetrics.FromClient(bus)); err != nil {
+		return err
+	}
+
 	reg := worker.NewRegistry()
 	relay := outbox.NewRelay(pool, bus, outbox.Config{Logger: slog.Default()})
 	if err := reg.Add("outbox-relay", relay.Run); err != nil {
@@ -58,6 +88,13 @@ func run() error {
 	router := deliveries.NewRouter(pool, slog.Default())
 	if err := reg.Add("message-router", func(ctx context.Context) error {
 		return bus.Consume(ctx, deliveries.ConsumerSpec(slog.Default()), router.Handle)
+	}); err != nil {
+		return err
+	}
+
+	notifier := notifications.NewConsumer(pool, slog.Default())
+	if err := reg.Add("notifications", func(ctx context.Context) error {
+		return bus.Consume(ctx, notifications.ConsumerSpec(slog.Default()), notifier.Handle)
 	}); err != nil {
 		return err
 	}

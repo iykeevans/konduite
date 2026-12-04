@@ -16,26 +16,34 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/iykeevans/konduite/backend/internal/activity"
 	"github.com/iykeevans/konduite/backend/internal/admin"
 	"github.com/iykeevans/konduite/backend/internal/agents"
 	"github.com/iykeevans/konduite/backend/internal/api"
 	"github.com/iykeevans/konduite/backend/internal/auth"
 	"github.com/iykeevans/konduite/backend/internal/authz"
+	"github.com/iykeevans/konduite/backend/internal/blockers"
 	"github.com/iykeevans/konduite/backend/internal/conversations"
 	"github.com/iykeevans/konduite/backend/internal/deadletters"
+	"github.com/iykeevans/konduite/backend/internal/decisions"
 	"github.com/iykeevans/konduite/backend/internal/gateway"
+	"github.com/iykeevans/konduite/backend/internal/integrations"
 	"github.com/iykeevans/konduite/backend/internal/members"
 	"github.com/iykeevans/konduite/backend/internal/messages"
+	"github.com/iykeevans/konduite/backend/internal/notifications"
 	"github.com/iykeevans/konduite/backend/internal/platform/config"
 	"github.com/iykeevans/konduite/backend/internal/platform/db"
 	"github.com/iykeevans/konduite/backend/internal/platform/log"
+	"github.com/iykeevans/konduite/backend/internal/platform/metrics"
 	"github.com/iykeevans/konduite/backend/internal/platform/nats"
 	"github.com/iykeevans/konduite/backend/internal/platform/server"
+	"github.com/iykeevans/konduite/backend/internal/platform/telemetry"
 	"github.com/iykeevans/konduite/backend/internal/projectmembers"
 	"github.com/iykeevans/konduite/backend/internal/projects"
 	"github.com/iykeevans/konduite/backend/internal/realtime"
 	"github.com/iykeevans/konduite/backend/internal/runtimes"
 	"github.com/iykeevans/konduite/backend/internal/store"
+	"github.com/iykeevans/konduite/backend/internal/tasks"
 	"github.com/iykeevans/konduite/backend/internal/workspaces"
 )
 
@@ -55,6 +63,25 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	shutdownTracing, err := telemetry.Setup(ctx, "konduite-api", os.Getenv)
+	if err != nil {
+		return err
+	}
+	shutdownMetrics, err := metrics.Setup(ctx, "konduite-api", os.Getenv)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.ShutdownTimeout)
+		defer cancel()
+		if err := shutdownTracing(flushCtx); err != nil {
+			slog.Warn("trace exporter did not flush", "error", err)
+		}
+		if err := shutdownMetrics(flushCtx); err != nil {
+			slog.Warn("metrics flush failed", "error", err)
+		}
+	}()
 
 	pool, err := db.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
@@ -80,12 +107,17 @@ func run() error {
 		runtimes.NewPostgresRepository(pool), az, tokenKey))
 	workspaceHandler := workspaces.NewHandler(workspaces.NewService(workspaces.NewPostgresRepository(pool), az))
 	projectHandler := projects.NewHandler(projects.NewService(projects.NewPostgresRepository(pool), az))
+	taskHandler := tasks.NewHandler(tasks.NewService(tasks.NewPostgresRepository(pool), az))
 	conversationService := conversations.NewService(conversations.NewPostgresRepository(pool), az)
 	conversationHandler := conversations.NewHandler(conversationService)
 	messageHandler := messages.NewHandler(messages.NewService(messages.NewPostgresRepository(pool), conversationService))
+	notificationHandler := notifications.NewHandler(notifications.NewService(notifications.NewPostgresRepository(pool), az))
 	dlqHandler := deadletters.NewHandler(deadletters.NewService(bus, admin.NewAllowlist(cfg.PlatformAdmins)))
 	memberHandler := members.NewHandler(members.NewService(members.NewPostgresRepository(pool), az))
+	blockerHandler := blockers.NewHandler(blockers.NewService(blockers.NewPostgresRepository(pool), az))
+	decisionHandler := decisions.NewHandler(decisions.NewService(decisions.NewPostgresRepository(pool), az))
 	projectMemberHandler := projectmembers.NewHandler(projectmembers.NewService(projectmembers.NewPostgresRepository(pool), az))
+	activityHandler := activity.NewHandler(activity.NewService(az, activity.DefaultSources(pool)...))
 	agentHandler := agents.NewHandler(agents.NewRegistry(agents.NewPostgresRegistryRepository(pool), az),
 		runtimeVerifier(tokenKey.Public().(ed25519.PublicKey)))
 	tokenPub := tokenKey.Public().(ed25519.PublicKey)
@@ -105,12 +137,30 @@ func run() error {
 		return err
 	}
 
+	routes := []func(chi.Router){runtimeHandler.Routes, workspaceHandler.Routes, projectHandler.Routes, taskHandler.Routes, conversationHandler.Routes, messageHandler.Routes, memberHandler.Routes, projectMemberHandler.Routes, activityHandler.Routes, dlqHandler.Routes, agentHandler.Routes, blockerHandler.Routes, decisionHandler.Routes, notificationHandler.Routes, dashboard.TicketRoutes}
+	publicRoutes := []func(chi.Router){runtimeHandler.TokenRoutes, agentHandler.RuntimeRoutes, runtimeGateway.Routes, dashboard.Routes}
+	if cfg.Slack.Enabled() {
+		cipher, err := integrations.NewCipher(cfg.Slack.EncryptionKey.Bytes())
+		if err != nil {
+			return err
+		}
+		slackClient := integrations.NewSlackClient(integrations.SlackConfig{
+			ClientID: cfg.Slack.ClientID, ClientSecret: cfg.Slack.ClientSecret.Value(), RedirectURL: cfg.Slack.RedirectURL,
+		})
+		integrationHandler := integrations.NewHandler(
+			integrations.NewService(integrations.NewPostgresRepository(pool), az, slackClient, cipher), cfg.WebBaseURL)
+		routes = append(routes, integrationHandler.Routes)
+		publicRoutes = append(publicRoutes, integrationHandler.CallbackRoutes)
+	} else {
+		slog.Info("Slack integration disabled: SLACK_* settings not set")
+	}
+
 	srv := &http.Server{
 		Handler: api.NewRouter(api.Deps{
 			ReadinessChecks: map[string]api.Check{"postgres": db.Check(pool)},
 			Authenticate:    auth.Middleware(auth.NewVerifier(auth.SupabaseOptions(cfg.SupabaseURL))),
-			Routes:          []func(chi.Router){runtimeHandler.Routes, workspaceHandler.Routes, projectHandler.Routes, conversationHandler.Routes, messageHandler.Routes, memberHandler.Routes, projectMemberHandler.Routes, dlqHandler.Routes, agentHandler.Routes, dashboard.TicketRoutes},
-			PublicRoutes:    []func(chi.Router){runtimeHandler.TokenRoutes, agentHandler.RuntimeRoutes, runtimeGateway.Routes, dashboard.Routes},
+			Routes:          routes,
+			PublicRoutes:    publicRoutes,
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       120 * time.Second,

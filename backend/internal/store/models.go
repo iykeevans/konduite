@@ -56,6 +56,24 @@ type AuditLog struct {
 	CreatedAt    time.Time
 }
 
+type Blocker struct {
+	ID             uuid.UUID
+	WorkspaceID    uuid.UUID
+	ProjectID      uuid.UUID
+	ConversationID *uuid.UUID
+	Title          string
+	Description    string
+	Status         string
+	RaisedByType   string
+	RaisedByID     uuid.UUID
+	Resolution     string
+	ResolvedByType *string
+	ResolvedByID   *uuid.UUID
+	ResolvedAt     *time.Time
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
 type Conversation struct {
 	ID          uuid.UUID
 	WorkspaceID uuid.UUID
@@ -75,6 +93,41 @@ type ConversationParticipant struct {
 	JoinedAt        time.Time
 }
 
+type Decision struct {
+	ID                 uuid.UUID
+	WorkspaceID        uuid.UUID
+	ProjectID          uuid.UUID
+	Title              string
+	Description        string
+	Status             string
+	Outcome            string
+	AcceptedProposalID *uuid.UUID
+	CreatedBy          uuid.UUID
+	ResolvedBy         *uuid.UUID
+	ResolvedAt         *time.Time
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+}
+
+type DecisionHistory struct {
+	Seq        int64
+	DecisionID uuid.UUID
+	Action     string
+	ActorType  string
+	ActorID    uuid.UUID
+	Details    json.RawMessage
+	CreatedAt  time.Time
+}
+
+type DecisionProposal struct {
+	ID         uuid.UUID
+	DecisionID uuid.UUID
+	Title      string
+	Body       string
+	ProposedBy uuid.UUID
+	CreatedAt  time.Time
+}
+
 type InboundEvent struct {
 	ID              uuid.UUID
 	Provider        string
@@ -82,6 +135,29 @@ type InboundEvent struct {
 	Payload         json.RawMessage
 	ProcessedAt     *time.Time
 	CreatedAt       time.Time
+}
+
+type Integration struct {
+	ID              uuid.UUID
+	WorkspaceID     uuid.UUID
+	Provider        string
+	ExternalID      string
+	ExternalName    string
+	BotUserID       string
+	Scopes          string
+	TokenCiphertext []byte
+	InstalledBy     uuid.UUID
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+type IntegrationOauthState struct {
+	StateHash   []byte
+	WorkspaceID uuid.UUID
+	UserID      uuid.UUID
+	Provider    string
+	ExpiresAt   time.Time
+	CreatedAt   time.Time
 }
 
 type Invitation struct {
@@ -126,15 +202,29 @@ type MessageDelivery struct {
 	AcknowledgedAt *time.Time
 }
 
+type Notification struct {
+	ID           uuid.UUID
+	WorkspaceID  uuid.UUID
+	UserID       uuid.UUID
+	EventID      uuid.UUID
+	EventType    string
+	Kind         string
+	ResourceType string
+	ResourceID   uuid.UUID
+	CreatedAt    time.Time
+	ReadAt       *time.Time
+}
+
 type OutboxEvent struct {
-	ID          uuid.UUID
-	EventType   string
-	AggregateID uuid.UUID
-	WorkspaceID *uuid.UUID
-	Payload     json.RawMessage
-	CreatedAt   time.Time
-	PublishedAt *time.Time
-	Subject     *string
+	ID           uuid.UUID
+	EventType    string
+	AggregateID  uuid.UUID
+	WorkspaceID  *uuid.UUID
+	Payload      json.RawMessage
+	CreatedAt    time.Time
+	PublishedAt  *time.Time
+	Subject      *string
+	TraceContext []byte
 }
 
 type Project struct {
@@ -162,6 +252,19 @@ type RuntimeCredential struct {
 	SecretHash []byte
 	CreatedAt  time.Time
 	LastUsedAt *time.Time
+}
+
+type Task struct {
+	ID             uuid.UUID
+	WorkspaceID    uuid.UUID
+	ProjectID      uuid.UUID
+	ConversationID *uuid.UUID
+	Title          string
+	Description    string
+	Status         string
+	CreatedBy      uuid.UUID
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
 
 type Workspace struct {
