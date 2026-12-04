@@ -35,6 +35,9 @@ async function WorkspaceDetails({ id }: { id: string }) {
       <Link href={`/workspaces/${workspace.id}/members`} className="text-sm underline">
         Members
       </Link>
+      <Link href={`/workspaces/${workspace.id}/agents`} className="text-sm underline">
+        Agents
+      </Link>
       <Projects workspaceId={workspace.id} role={workspace.role} />
     </section>
   );
