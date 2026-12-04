@@ -68,16 +68,17 @@ type Pusher struct {
 	store      pushStore
 	logger     *slog.Logger
 	retryDelay time.Duration
+	metrics    *metrics
 
 	mu       sync.Mutex
 	sessions map[sender]*session
 }
 
-func newPusher(st pushStore, logger *slog.Logger) *Pusher {
+func newPusher(st pushStore, logger *slog.Logger, opts ...Option) *Pusher {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Pusher{store: st, logger: logger, retryDelay: defaultRetryWait, sessions: map[sender]*session{}}
+	return &Pusher{store: st, logger: logger, retryDelay: defaultRetryWait, metrics: newMetrics(newOptions(opts...).meterProvider), sessions: map[sender]*session{}}
 }
 
 // session is the push loop of one connection.
@@ -156,8 +157,12 @@ func (s *session) drain(ctx context.Context, backlog bool) error {
 	var after position
 	for {
 		rows, err := s.p.store.ListUnacked(ctx, s.runtime, statuses, after, batchSize)
-		if err != nil || len(rows) == 0 {
+		if err != nil {
+			s.p.metrics.fail(ctx, stageList)
 			return err
+		}
+		if len(rows) == 0 {
+			return nil
 		}
 		groups := groupFrames(rows)
 		full := len(rows) == batchSize
@@ -170,12 +175,15 @@ func (s *session) drain(ctx context.Context, backlog bool) error {
 		for _, g := range groups {
 			frame, ids, err := DeliverFrame(s.runtime, g)
 			if err != nil {
+				s.p.metrics.fail(ctx, stageFrame)
 				return err
 			}
 			if err := s.p.store.MarkSent(ctx, s.runtime, ids, uuid.MustParse(frame.ID)); err != nil {
+				s.p.metrics.fail(ctx, stageMarkSent)
 				return err
 			}
 			if err := s.conn.Send(ctx, frame); err != nil {
+				s.p.metrics.fail(ctx, stageSend)
 				return err
 			}
 		}

@@ -19,11 +19,14 @@ const messageAcknowledged = "message.acknowledged"
 
 // Acknowledger records a runtime's receipt of a pushed frame.
 type Acknowledger struct {
-	pool db.Beginner
+	pool    db.Beginner
+	metrics *metrics
 }
 
 // NewAcknowledger returns an Acknowledger writing through pool.
-func NewAcknowledger(pool db.Beginner) *Acknowledger { return &Acknowledger{pool: pool} }
+func NewAcknowledger(pool db.Beginner, opts ...Option) *Acknowledger {
+	return &Acknowledger{pool: pool, metrics: newMetrics(newOptions(opts...).meterProvider)}
+}
 
 // Acknowledge marks the runtime's deliveries sent under frameID as
 // acknowledged and enqueues one message.acknowledged event per row that
@@ -32,6 +35,7 @@ func NewAcknowledger(pool db.Beginner) *Acknowledger { return &Acknowledger{pool
 // or an unknown frame id, changes nothing and returns 0.
 func (a *Acknowledger) Acknowledge(ctx context.Context, runtimeID, frameID uuid.UUID) (int, error) {
 	var n int
+	var acked []store.MessageDelivery
 	err := db.WithTx(ctx, a.pool, func(ctx context.Context, tx pgx.Tx) error {
 		q := store.New(tx)
 		rows, err := q.AcknowledgeDeliveries(ctx, store.AcknowledgeDeliveriesParams{RuntimeID: &runtimeID, FrameID: &frameID})
@@ -57,9 +61,15 @@ func (a *Acknowledger) Acknowledge(ctx context.Context, runtimeID, frameID uuid.
 			}
 		}
 		n = len(rows)
+		acked = rows
 		return nil
 	})
-	return n, err
+	if err != nil {
+		a.metrics.fail(ctx, stageAck)
+		return 0, err
+	}
+	a.metrics.observeAcked(acked)
+	return n, nil
 }
 
 // HandleEventAck is the gateway.FrameHandler for runtime.event_ack. A bad
@@ -68,10 +78,12 @@ func (a *Acknowledger) Acknowledge(ctx context.Context, runtimeID, frameID uuid.
 func (a *Acknowledger) HandleEventAck(ctx context.Context, c *gateway.Conn, f contracts.Frame) error {
 	var ack contracts.RuntimeEventAck
 	if err := json.Unmarshal(f.Data, &ack); err != nil {
+		a.metrics.fail(ctx, stageAck)
 		return fmt.Errorf("decode %s: %w", FrameEventAck, err)
 	}
 	frameID, err := uuid.Parse(ack.EventID)
 	if err != nil {
+		a.metrics.fail(ctx, stageAck)
 		return fmt.Errorf("%s event id: %w", FrameEventAck, err)
 	}
 	_, err = a.Acknowledge(ctx, c.RuntimeID, frameID)
