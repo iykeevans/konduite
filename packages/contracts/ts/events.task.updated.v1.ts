@@ -12,7 +12,7 @@ export interface TaskUpdated {
    * @minItems 1
    */
   changed: [
-    "title" | "description" | "status" | "conversation_id",
-    ...("title" | "description" | "status" | "conversation_id")[]
+    "title" | "description" | "status" | "conversation_id" | "assignee",
+    ...("title" | "description" | "status" | "conversation_id" | "assignee")[]
   ];
 }

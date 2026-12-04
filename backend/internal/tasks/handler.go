@@ -46,13 +46,34 @@ type taskResponse struct {
 	Title          string     `json:"title"`
 	Description    string     `json:"description"`
 	Status         string     `json:"status"`
+	Assignee       *assignee  `json:"assignee"`
 	CreatedBy      uuid.UUID  `json:"created_by"`
 	CreatedAt      time.Time  `json:"created_at"`
 	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
+type assignee struct {
+	Type string    `json:"type"`
+	ID   uuid.UUID `json:"id"`
+}
+
+func (a *assignee) domain() *Assignee {
+	if a == nil {
+		return nil
+	}
+	return &Assignee{Type: a.Type, ID: a.ID}
+}
+
 func toResponse(t Task) taskResponse {
-	return taskResponse(t)
+	r := taskResponse{
+		ID: t.ID, WorkspaceID: t.WorkspaceID, ProjectID: t.ProjectID, ConversationID: t.ConversationID,
+		Title: t.Title, Description: t.Description, Status: t.Status, CreatedBy: t.CreatedBy,
+		CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
+	}
+	if t.Assignee != nil {
+		r.Assignee = &assignee{Type: t.Assignee.Type, ID: t.Assignee.ID}
+	}
+	return r
 }
 
 type createRequest struct {
@@ -60,6 +81,7 @@ type createRequest struct {
 	Description    string     `json:"description"`
 	Status         string     `json:"status"`
 	ConversationID *uuid.UUID `json:"conversation_id"`
+	Assignee       *assignee  `json:"assignee"`
 }
 
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
@@ -77,7 +99,10 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, err)
 		return
 	}
-	task, err := h.svc.Create(r.Context(), p, projectID, CreateInput(req))
+	task, err := h.svc.Create(r.Context(), p, projectID, CreateInput{
+		Title: req.Title, Description: req.Description, Status: req.Status,
+		ConversationID: req.ConversationID, Assignee: req.Assignee.domain(),
+	})
 	if err != nil {
 		httpx.Error(w, r, err)
 		return
@@ -153,10 +178,11 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 }
 
 type updateRequest struct {
-	Title          *string      `json:"title"`
-	Description    *string      `json:"description"`
-	Status         *string      `json:"status"`
-	ConversationID optionalUUID `json:"conversation_id"`
+	Title          *string          `json:"title"`
+	Description    *string          `json:"description"`
+	Status         *string          `json:"status"`
+	ConversationID optionalUUID     `json:"conversation_id"`
+	Assignee       optionalAssignee `json:"assignee"`
 }
 
 // optionalUUID tells an absent field from an explicit null, which
@@ -177,6 +203,20 @@ func (o *optionalUUID) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+type optionalAssignee struct {
+	set bool
+	val *assignee
+}
+
+func (o *optionalAssignee) UnmarshalJSON(b []byte) error {
+	o.set = true
+	if bytes.Equal(bytes.TrimSpace(b), []byte("null")) {
+		o.val = nil
+		return nil
+	}
+	return json.Unmarshal(b, &o.val)
+}
+
 func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	p, ok := principal(w, r)
 	if !ok {
@@ -195,6 +235,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	task, err := h.svc.Update(r.Context(), p, id, UpdateInput{
 		Title: req.Title, Description: req.Description, Status: req.Status,
 		ConversationID: OptionalUUID(req.ConversationID),
+		Assignee:       OptionalAssignee{Set: req.Assignee.set, Value: req.Assignee.val.domain()},
 	})
 	if err != nil {
 		httpx.Error(w, r, err)

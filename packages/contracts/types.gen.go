@@ -401,6 +401,31 @@ type RuntimeRevoked struct {
 	RuntimeID string `json:"runtime_id"`
 }
 
+// A task was assigned to a user or an agent, at creation or by a later change.
+// Carries ids only: consumers read the task by id. Unassigning emits task.updated
+// but not this event.
+type TaskAssigned struct {
+	// AssignedBy corresponds to the JSON schema field "assigned_by".
+	AssignedBy string `json:"assigned_by"`
+
+	// AssigneeID corresponds to the JSON schema field "assignee_id".
+	AssigneeID string `json:"assignee_id"`
+
+	// AssigneeType corresponds to the JSON schema field "assignee_type".
+	AssigneeType TaskAssignedAssigneeType `json:"assignee_type"`
+
+	// ProjectID corresponds to the JSON schema field "project_id".
+	ProjectID string `json:"project_id"`
+
+	// TaskID corresponds to the JSON schema field "task_id".
+	TaskID string `json:"task_id"`
+}
+
+type TaskAssignedAssigneeType string
+
+const TaskAssignedAssigneeTypeAgent TaskAssignedAssigneeType = "agent"
+const TaskAssignedAssigneeTypeUser TaskAssignedAssigneeType = "user"
+
 // A task was created in a project. Carries ids and status, not the title or
 // description: consumers read the task by id.
 type TaskCreated struct {
@@ -448,6 +473,7 @@ type TaskUpdated struct {
 
 type TaskUpdatedChangedElem string
 
+const TaskUpdatedChangedElemAssignee TaskUpdatedChangedElem = "assignee"
 const TaskUpdatedChangedElemConversationID TaskUpdatedChangedElem = "conversation_id"
 const TaskUpdatedChangedElemDescription TaskUpdatedChangedElem = "description"
 const TaskUpdatedChangedElemStatus TaskUpdatedChangedElem = "status"
