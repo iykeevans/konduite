@@ -9,12 +9,15 @@ import (
 	"os/signal"
 	"syscall"
 
+	"go.opentelemetry.io/otel"
+
 	"github.com/iykeevans/konduite/backend/internal/deliveries"
 	"github.com/iykeevans/konduite/backend/internal/outbox"
 	"github.com/iykeevans/konduite/backend/internal/platform/config"
 	"github.com/iykeevans/konduite/backend/internal/platform/db"
 	"github.com/iykeevans/konduite/backend/internal/platform/log"
 	"github.com/iykeevans/konduite/backend/internal/platform/nats"
+	"github.com/iykeevans/konduite/backend/internal/platform/natsmetrics"
 	"github.com/iykeevans/konduite/backend/internal/worker"
 )
 
@@ -47,6 +50,10 @@ func run() error {
 	}
 	defer bus.Close()
 	if err := bus.EnsureStreams(ctx); err != nil {
+		return err
+	}
+
+	if err := natsmetrics.Register(otel.Meter("konduite/worker"), natsmetrics.FromClient(bus)); err != nil {
 		return err
 	}
 
