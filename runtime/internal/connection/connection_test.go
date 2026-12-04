@@ -290,6 +290,36 @@ func TestRunNoticesAServerThatStopsAnsweringPings(t *testing.T) {
 	}
 }
 
+func TestRunSendsHeartbeatsAtTheInterval(t *testing.T) {
+	s := newServer(t, "tok")
+	o := opts(s, "tok")
+	o.HeartbeatInterval = 10 * time.Millisecond
+	c := dial(t, o)
+	p := s.accept(t)
+	run(t.Context(), c)
+
+	seen := map[string]bool{}
+	for len(seen) < 3 {
+		ctx, cancel := context.WithTimeout(t.Context(), wait)
+		_, raw, err := p.ws.Read(ctx)
+		cancel()
+		if err != nil {
+			t.Fatalf("read after %d heartbeats: %v", len(seen), err)
+		}
+		f, err := validate.Frame(raw)
+		if err != nil || f.Type != "runtime.heartbeat" {
+			t.Fatalf("server got %s (%v), want a runtime.heartbeat frame", raw, err)
+		}
+		seen[f.ID] = true
+	}
+}
+
+func TestHeartbeatDefaultsToFifteenSeconds(t *testing.T) {
+	if connection.DefaultHeartbeatInterval != 15*time.Second {
+		t.Errorf("DefaultHeartbeatInterval = %v, want 15s: the server marks a runtime offline after 45s", connection.DefaultHeartbeatInterval)
+	}
+}
+
 func TestRunAnswersServerPings(t *testing.T) {
 	s := newServer(t, "tok")
 	c := dial(t, opts(s, "tok"))

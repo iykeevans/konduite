@@ -16,6 +16,7 @@ Read this index at task startup, then load the notes relevant to the work. Proje
 - [Model routing](model-routing.md) — opusplan + Haiku subagents, ruflo and hooks off in this repo; which tier of ticket gets which model.
 - [Message routing](message-routing.md) — message.created → message_deliveries for every participant but the sender; UNIQUE(message_id, recipient_id) is the dedupe; one runtime.deliver per runtime on agenthub.rt.<id>.deliver via the outbox subject override; user rows have no runtime.
 - [Runtime inbox](runtime-inbox.md) — bbolt record/ack/dedupe of pushed events; failed dispatch is never retried (at most once); resends must keep the frame id.
+- [Delivery push and ack](delivery-push-and-ack.md) — frame id from delivery ids, mark-then-send, one push loop per connection, gateway Mux, ack path.
 - [Task management](task-management.md) — task scoping, authz and task.created/updated events (COL-001); ids and status only on the bus.
 - [Blockers](blockers.md) — raise/resolve blockers, agents raise them via the service until an agent principal exists, resolve is idempotent.
 - [Decisions](decisions.md) — decisions, proposals and history (COL-004); resolution emits decision.resolved with ids and status only.
@@ -23,3 +24,4 @@ Read this index at task startup, then load the notes relevant to the work. Proje
 - [Activity feed](activity-feed.md) — project feed merges sources by (occurred_at, id); add tasks/blockers/decisions as one file plus one line in DefaultSources.
 - [Slack OAuth](slack-oauth.md) — one-time state, public callback, AES-GCM token at rest, SLACK_* config all-or-nothing.
 - [Tracing](tracing.md) — trace context API → outbox row → NATS headers → consumer; stops at the WebSocket and runtime (frame.json forbids extra fields).
+- [Runtime presence](runtime-presence.md) — online/offline from connect, heartbeat, close and sweep; a replaced connection stays online; a heartbeat can revive an offline runtime.

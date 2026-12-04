@@ -7,9 +7,11 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket"
 	"github.com/go-chi/chi/v5"
@@ -19,6 +21,7 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/auth"
 	"github.com/iykeevans/konduite/backend/internal/authz"
 	"github.com/iykeevans/konduite/backend/internal/gateway"
+	"github.com/iykeevans/konduite/backend/internal/outbox"
 	"github.com/iykeevans/konduite/backend/internal/platform/dbtest"
 	"github.com/iykeevans/konduite/backend/internal/platform/natstest"
 	"github.com/iykeevans/konduite/backend/internal/runtimes"
@@ -103,5 +106,89 @@ func TestConnectedRuntimeReceivesItsSubjectFromNATS(t *testing.T) {
 	got := recv(t, deliverer.got, "Notify")
 	if got.msg.Subject != mine || got.msg.MsgID != "evt-mine" || got.conn.RuntimeID != reg.RuntimeID {
 		t.Errorf("notified %+v for runtime %s; want %s for %s", got.msg, got.conn.RuntimeID, mine, reg.RuntimeID)
+	}
+}
+
+func TestRevocationReachesARuntimeConnectedToAnotherAPIInstance(t *testing.T) {
+	ctx := t.Context()
+	pool := dbtest.New(t)
+	bus := natstest.New(t)
+	if err := bus.Client.EnsureStreams(ctx); err != nil {
+		t.Fatal(err)
+	}
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := auth.Principal{Kind: auth.KindUser, ID: uuid.New()}
+	var workspaceID uuid.UUID
+	if err := pool.QueryRow(ctx, `INSERT INTO workspaces (name, slug, created_by) VALUES ('Acme', $1, $2) RETURNING id`,
+		"acme-"+uuid.NewString()[:8], owner.ID).Scan(&workspaceID); err != nil {
+		t.Fatal(err)
+	}
+	rts := runtimes.NewService(runtimes.NewPostgresRepository(pool), allowAll{}, key)
+	register := func(name string) (runtimes.Registration, string) {
+		reg, err := rts.Register(ctx, owner, runtimes.RegisterInput{WorkspaceID: workspaceID, Name: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tok, err := rts.Exchange(ctx, reg.RefreshCredential)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return reg, tok.Token
+	}
+	revokedReg, revokedTok := register("laptop")
+	_, keptTok := register("desktop")
+
+	newInstance := func() string {
+		gw := gateway.New(gateway.Config{
+			Verify:      func(token string) (runtimes.Claims, error) { return runtimes.VerifyAccessToken(pub, token) },
+			Agents:      agents.NewService(agents.NewPostgresRepository(pool)),
+			Subscriber:  bus.Client,
+			Credentials: rts,
+		})
+		r := chi.NewRouter()
+		gw.Routes(r)
+		srv := httptest.NewServer(r)
+		t.Cleanup(srv.Close)
+		t.Cleanup(func() { _ = gw.Shutdown(context.Background()) })
+		return "ws" + srv.URL[len("http"):] + gateway.Path
+	}
+	dial := func(url, token string) *websocket.Conn {
+		c, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.CloseNow() })
+		send(t, c, helloFrame(t))
+		return c
+	}
+	instanceA, instanceB := newInstance(), newInstance()
+	revoked := dial(instanceB, revokedTok)
+	kept := dial(instanceA, keptTok)
+
+	if err := rts.RevokeRuntime(ctx, owner, revokedReg.RuntimeID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := outbox.NewRelay(pool, bus.Client, outbox.Config{}).PublishPending(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := closeCode(t, revoked); got != gateway.StatusRevoked {
+		t.Errorf("revoked runtime close code = %d, want %d", got, gateway.StatusRevoked)
+	}
+	readCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancel()
+	if _, _, err := kept.Read(readCtx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("other runtime's connection: read = %v, want it to stay open", err)
+	}
+
+	_, resp, err := websocket.Dial(ctx, instanceA, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + revokedTok}}})
+	if resp != nil {
+		defer func() { _ = resp.Body.Close() }()
+	}
+	if err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("reconnect with the old access token = %v, %v, want 401", resp, err)
 	}
 }

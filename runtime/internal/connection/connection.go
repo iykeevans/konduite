@@ -5,8 +5,8 @@
 // either direction is checked against the contracts.
 //
 // One Dial is one connection. Reconnecting with backoff and re-authenticating
-// before the token expires is RT-006, built on top of Dial and Run; the
-// 15-second heartbeat frames are RT-005, sent through Send.
+// before the token expires is RT-006, built on top of Dial and Run. Run sends
+// the runtime.heartbeat frames that keep the runtime online.
 package connection
 
 import (
@@ -39,11 +39,14 @@ const (
 )
 
 const (
-	defaultPingInterval = 30 * time.Second
-	defaultPongTimeout  = 10 * time.Second
-	defaultWriteTimeout = 10 * time.Second
-	maxFrameBytes       = 1 << 20
-	sendQueue           = 64
+	// DefaultHeartbeatInterval is how often Run sends runtime.heartbeat. The
+	// server marks a runtime offline after 45s without one.
+	DefaultHeartbeatInterval = 15 * time.Second
+	defaultPingInterval      = 30 * time.Second
+	defaultPongTimeout       = 10 * time.Second
+	defaultWriteTimeout      = 10 * time.Second
+	maxFrameBytes            = 1 << 20
+	sendQueue                = 64
 )
 
 // ErrUnauthorized means the server refused the access token before
@@ -69,9 +72,10 @@ type Options struct {
 	// Handler gets the server's frames; nil drops them.
 	Handler Handler
 
-	PingInterval time.Duration // default 30s
-	PongTimeout  time.Duration // default 10s
-	WriteTimeout time.Duration // default 10s
+	HeartbeatInterval time.Duration // default 15s
+	PingInterval      time.Duration // default 30s
+	PongTimeout       time.Duration // default 10s
+	WriteTimeout      time.Duration // default 10s
 }
 
 // Disconnected is returned by Run when the connection ends without the
@@ -128,6 +132,7 @@ func Dial(ctx context.Context, opts Options) (*Conn, error) {
 			*d = v
 		}
 	}
+	def(&opts.HeartbeatInterval, DefaultHeartbeatInterval)
 	def(&opts.PingInterval, defaultPingInterval)
 	def(&opts.PongTimeout, defaultPongTimeout)
 	def(&opts.WriteTimeout, defaultWriteTimeout)
@@ -167,6 +172,7 @@ func (c *Conn) Run(ctx context.Context) error {
 	pumps.Go(func() { c.readPump(frames, readErr) })
 	pumps.Go(c.writePump)
 	pumps.Go(c.pinger)
+	pumps.Go(c.heartbeats)
 	defer func() {
 		c.cancel()
 		pumps.Wait()
@@ -294,6 +300,25 @@ func (c *Conn) pinger() {
 			cancel()
 			if err != nil {
 				_ = c.ws.CloseNow()
+				return
+			}
+		}
+	}
+}
+
+func (c *Conn) heartbeats() {
+	t := time.NewTicker(c.opts.HeartbeatInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-c.ctx.Done():
+			return
+		case <-t.C:
+			f, err := NewFrame("runtime.heartbeat", struct{}{})
+			if err != nil {
+				return
+			}
+			if err := c.Send(c.ctx, f); err != nil {
 				return
 			}
 		}

@@ -5,8 +5,8 @@
 // NATS subject so whatever is published for it reaches this API instance.
 //
 // What happens to those messages and to the runtime's frames after hello is
-// injected: Deliverer (MSG-008 pushes deliveries) and Receiver (RT-005
-// heartbeats, MSG-008 acks).
+// injected: Deliverer (pushes deliveries) and Receiver (acks, heartbeats),
+// usually a Mux with one handler per frame type.
 package gateway
 
 import (
@@ -49,6 +49,9 @@ const (
 	StatusReplaced websocket.StatusCode = 4002
 	// StatusRuntimeNotFound: the token's runtime no longer exists.
 	StatusRuntimeNotFound websocket.StatusCode = 4003
+	// StatusRevoked: the runtime's credential was revoked. The runtime must
+	// not reconnect until it logs in again.
+	StatusRevoked websocket.StatusCode = 4004
 )
 
 const (
@@ -82,10 +85,35 @@ type Deliverer interface {
 	Notify(ctx context.Context, c *Conn, m nats.Msg)
 }
 
+// ConnectionObserver is an optional extension of Deliverer. Connected runs
+// once per connection, after runtime.hello is accepted and the runtime's NATS
+// subscription is up, so a wake-up published from then on reaches Notify.
+// It must return quickly; start a goroutine for anything slow. ctx ends with
+// the connection.
+type ConnectionObserver interface {
+	Connected(ctx context.Context, c *Conn)
+}
+
+// PresenceObserver records whether a runtime is online. Connected runs once
+// per connection after runtime.hello is accepted; an error is logged and the
+// connection stays open. Disconnected runs once when a connection that said
+// hello ends, unless a newer connection for the same runtime has replaced it.
+// presence.Service is the production implementation.
+type PresenceObserver interface {
+	Connected(ctx context.Context, runtimeID uuid.UUID) error
+	Disconnected(ctx context.Context, runtimeID uuid.UUID) error
+}
+
 // Receiver gets each frame a runtime sends after runtime.hello, already
 // validated against its contract. An error closes the connection with 1011.
 type Receiver interface {
 	Receive(ctx context.Context, c *Conn, f contracts.Frame) error
+}
+
+// CredentialChecker says whether a runtime still has a refresh credential.
+// runtimes.Service is the production implementation.
+type CredentialChecker interface {
+	Active(ctx context.Context, runtimeID uuid.UUID) (bool, error)
 }
 
 // Config wires a Gateway. Verify, Agents and Subscriber are required; nil
@@ -96,6 +124,13 @@ type Config struct {
 	Subscriber Subscriber
 	Deliverer  Deliverer
 	Receiver   Receiver
+	// Presence is optional.
+	Presence PresenceObserver
+
+	// Credentials, when set, rejects revoked runtimes at connect time and
+	// again once subscribed. Access tokens outlive a revocation, so
+	// production always sets it.
+	Credentials CredentialChecker
 
 	HelloTimeout time.Duration // default 5s (ADR-007)
 	PingInterval time.Duration // default 30s
@@ -209,6 +244,18 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if g.cfg.Credentials != nil {
+		active, err := g.cfg.Credentials.Active(r.Context(), claims.RuntimeID)
+		if err != nil {
+			httpx.Error(w, r, err)
+			return
+		}
+		if !active {
+			httpx.Error(w, r, errs.Unauthenticated("invalid runtime access token"))
+			return
+		}
+	}
+
 	ws, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		slog.InfoContext(r.Context(), "runtime websocket upgrade failed",
@@ -244,6 +291,12 @@ func (g *Gateway) untrack(c *Conn) {
 	}
 	g.mu.Unlock()
 	g.wg.Done()
+}
+
+func (g *Gateway) current(c *Conn) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.byID[c.RuntimeID] == c
 }
 
 // register makes c the runtime's connection and closes the one it replaces.

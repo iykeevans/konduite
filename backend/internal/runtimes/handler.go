@@ -32,6 +32,7 @@ func (h *Handler) Routes(r chi.Router) {
 	r.Post("/runtimes/register", h.register)
 	r.Get("/runtimes", h.list)
 	r.Get("/runtimes/{runtimeID}", h.get)
+	r.Post("/runtimes/{runtimeID}/revoke", h.revokeRuntime)
 }
 
 // TokenRoutes mounts the routes a runtime calls as itself: token exchange
@@ -79,6 +80,24 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, toResponse(rt))
+}
+
+func (h *Handler) revokeRuntime(w http.ResponseWriter, r *http.Request) {
+	p, ok := auth.PrincipalFrom(r.Context())
+	if !ok {
+		httpx.Error(w, r, errs.Unauthenticated("missing or invalid access token"))
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "runtimeID"))
+	if err != nil {
+		httpx.Error(w, r, errs.NotFound("runtime not found"))
+		return
+	}
+	if err := h.svc.RevokeRuntime(r.Context(), p, id); err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {

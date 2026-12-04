@@ -28,8 +28,27 @@ const (
 
 var statuses = []string{StatusTodo, StatusInProgress, StatusDone, StatusCancelled}
 
+// Assignee kinds.
+const (
+	AssigneeUser  = "user"
+	AssigneeAgent = "agent"
+)
+
+// Assignee is the user or agent a task is assigned to.
+type Assignee struct {
+	Type string
+	ID   uuid.UUID
+}
+
+// OptionalAssignee tells an absent field from an explicit null: Set is true
+// when the field was supplied and Value is nil when it was null.
+type OptionalAssignee struct {
+	Set   bool
+	Value *Assignee
+}
+
 // Task is a unit of work in a project. ConversationID is nil when the task
-// is not linked to a conversation.
+// is not linked to a conversation and Assignee is nil when it is unassigned.
 type Task struct {
 	ID             uuid.UUID
 	WorkspaceID    uuid.UUID
@@ -38,6 +57,7 @@ type Task struct {
 	Title          string
 	Description    string
 	Status         string
+	Assignee       *Assignee
 	CreatedBy      uuid.UUID
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
@@ -50,6 +70,7 @@ type CreateInput struct {
 	Description    string
 	Status         string
 	ConversationID *uuid.UUID
+	Assignee       *Assignee
 }
 
 // OptionalUUID tells an absent field from an explicit null: Set is true when
@@ -60,12 +81,13 @@ type OptionalUUID struct {
 }
 
 // UpdateInput is a partial update. Nil fields are left unchanged. Supplying
-// a null ConversationID unlinks the task.
+// a null ConversationID unlinks the task, and a null Assignee unassigns it.
 type UpdateInput struct {
 	Title          *string
 	Description    *string
 	Status         *string
 	ConversationID OptionalUUID
+	Assignee       OptionalAssignee
 }
 
 // Cursor marks the last task of a page; the next page starts after it.
@@ -97,6 +119,7 @@ type NewTask struct {
 	Description    string
 	Status         string
 	ConversationID *uuid.UUID
+	Assignee       *Assignee
 }
 
 // ListFilter is the repository form of ListInput.
@@ -114,6 +137,9 @@ var (
 	// ErrConversationInvalid means the conversation does not exist, is in
 	// another workspace, or belongs to a different project.
 	ErrConversationInvalid = errors.New("tasks: conversation cannot be linked")
+	// ErrAssigneeInvalid means the user is not in the project's workspace
+	// with access to the project, or the agent has no grant on the project.
+	ErrAssigneeInvalid = errors.New("tasks: assignee cannot work on the project")
 )
 
 // Repository stores tasks. Every write records its audit log entry and its
@@ -122,14 +148,17 @@ var (
 type Repository interface {
 	// Create stores the task, a task.created event and a task.created audit
 	// entry atomically. It returns ErrNotFound when the project is gone and
-	// ErrConversationInvalid for a conversation that cannot be linked.
+	// ErrConversationInvalid for a conversation that cannot be linked and
+	// ErrAssigneeInvalid for an assignee that cannot work on the project.
+	// An assignee also records a task.assigned event.
 	Create(ctx context.Context, n NewTask) (Task, error)
 	// Get returns task id or ErrNotFound.
 	Get(ctx context.Context, id uuid.UUID) (Task, error)
 	// List returns up to f.Limit tasks ordered by creation time.
 	List(ctx context.Context, f ListFilter) ([]Task, error)
 	// Update applies in. When a value changed it also records a
-	// task.updated event and audit entry by actorID; when nothing changed
-	// it writes nothing. It returns ErrNotFound or ErrConversationInvalid.
+	// task.updated event and audit entry by actorID, plus a task.assigned
+	// event when it set a new assignee; when nothing changed it writes
+	// nothing. It returns ErrNotFound or ErrConversationInvalid.
 	Update(ctx context.Context, id, actorID uuid.UUID, in UpdateInput) (Task, error)
 }

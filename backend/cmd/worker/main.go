@@ -22,6 +22,7 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/platform/nats"
 	"github.com/iykeevans/konduite/backend/internal/platform/natsmetrics"
 	"github.com/iykeevans/konduite/backend/internal/platform/telemetry"
+	"github.com/iykeevans/konduite/backend/internal/presence"
 	"github.com/iykeevans/konduite/backend/internal/worker"
 )
 
@@ -88,6 +89,13 @@ func run() error {
 	router := deliveries.NewRouter(pool, slog.Default())
 	if err := reg.Add("message-router", func(ctx context.Context) error {
 		return bus.Consume(ctx, deliveries.ConsumerSpec(slog.Default()), router.Handle)
+	}); err != nil {
+		return err
+	}
+
+	sweeper := presence.NewService(pool, presence.DefaultTimeout)
+	if err := reg.Add("presence-sweeper", func(ctx context.Context) error {
+		return presence.RunSweeper(ctx, sweeper, presence.SweepInterval, slog.Default())
 	}); err != nil {
 		return err
 	}

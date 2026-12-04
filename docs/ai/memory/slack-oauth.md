@@ -19,4 +19,12 @@ Decided in SLACK-001 (#81), 2026-12-04. Code: `backend/internal/integrations`, m
 - **Slack's HTTP API** sits behind the `Slack` interface; `SlackClient` sends credentials in a Basic header and the code in the body, and its errors carry Slack's error code only, never the response body. Tests use a fake or an httptest server.
 - **Not built:** listing integrations, the web settings page the callback redirects to, event ingestion.
 
+## Mappings (SLACK-002, #82, 2026-12-05)
+
+- Table `integration_mappings` (migration 00035), routes `/api/v1/integrations/{id}/mappings[/{mappingId}]` (list, create, PATCH mode, delete). Every call needs `workspace.integrations.manage` on the integration's workspace (owner+admin, list included); a missing integration and a workspace the caller can't see are one 404.
+- `kind channel`: Slack channel id <-> conversation, with `mode` `mirror` (default) or `trigger`. `kind user`: Slack user id <-> workspace member, no mode. A CHECK enforces the shape; PATCH on a user mapping is 404.
+- The workspace comes from the stored integration. Composite FKs (integration, conversation, member each with `workspace_id`) keep all three in one workspace, so a cross-workspace target is 422. A member leaving the workspace cascades their user mapping away; uninstalling cascades all mappings.
+- Both the Slack id and the platform entity are unique per integration (409). `external_id` is untrusted provider text: `^[A-Z0-9]{2,32}$` and it grants nothing. Mode `trigger` is only a stored flag until event ingestion exists; ingestion must still run `authz.Can` for the mapped user.
+- Audit (same tx, `resource_type integration_mapping`): `integration.mapping_created/updated/deleted`; an unchanged mode writes nothing. No outbox event yet.
+
 Related: [[workspace-authorization]], [[domain-handler-pattern]], [[workspace-membership]]

@@ -128,6 +128,25 @@ const DecisionResolvedStatusAccepted DecisionResolvedStatus = "accepted"
 const DecisionResolvedStatusRejected DecisionResolvedStatus = "rejected"
 const DecisionResolvedStatusWithdrawn DecisionResolvedStatus = "withdrawn"
 
+type DeliveredMessageSender struct {
+	// ID corresponds to the JSON schema field "id".
+	ID string `json:"id"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type MessageDeliverSenderType `json:"type"`
+}
+
+type DeliveryTarget struct {
+	// DeliveryID corresponds to the JSON schema field "delivery_id".
+	DeliveryID string `json:"delivery_id"`
+
+	// RecipientID corresponds to the JSON schema field "recipient_id".
+	RecipientID string `json:"recipient_id"`
+
+	// Users have no runtime, so they never appear here.
+	RecipientType MessageDeliverDeliveriesElemRecipientType `json:"recipient_type"`
+}
+
 // An event published to NATS on subject agenthub.<type>. The workspace comes from
 // the server-side write that produced the event, never from client input.
 type Envelope struct {
@@ -182,6 +201,35 @@ type Frame struct {
 	Version int `json:"version"`
 }
 
+// A runtime acknowledged a delivery: it has durably recorded the message. This is
+// receipt, not execution. Carries ids only; consumers read the delivery or message
+// by id. One event per delivery row that changed state, so a repeated ack emits
+// nothing.
+type MessageAcknowledged struct {
+	// ConversationID corresponds to the JSON schema field "conversation_id".
+	ConversationID string `json:"conversation_id"`
+
+	// DeliveryID corresponds to the JSON schema field "delivery_id".
+	DeliveryID string `json:"delivery_id"`
+
+	// MessageID corresponds to the JSON schema field "message_id".
+	MessageID string `json:"message_id"`
+
+	// RecipientID corresponds to the JSON schema field "recipient_id".
+	RecipientID string `json:"recipient_id"`
+
+	// RecipientType corresponds to the JSON schema field "recipient_type".
+	RecipientType MessageAcknowledgedRecipientType `json:"recipient_type"`
+
+	// RuntimeID corresponds to the JSON schema field "runtime_id".
+	RuntimeID string `json:"runtime_id"`
+}
+
+type MessageAcknowledgedRecipientType string
+
+const MessageAcknowledgedRecipientTypeAgent MessageAcknowledgedRecipientType = "agent"
+const MessageAcknowledgedRecipientTypeRuntime MessageAcknowledgedRecipientType = "runtime"
+
 // A message was stored in a conversation. Carries what routing needs, not the
 // content: consumers read the message by id, so untrusted text never travels on
 // the bus.
@@ -217,6 +265,61 @@ type MessageCreatedSenderType string
 const MessageCreatedSenderTypeAgent MessageCreatedSenderType = "agent"
 const MessageCreatedSenderTypeRuntime MessageCreatedSenderType = "runtime"
 const MessageCreatedSenderTypeUser MessageCreatedSenderType = "user"
+
+// A message for one runtime, pushed by the server over the runtime's connection.
+// One frame per message and runtime, covering every delivery row the runtime owns
+// for it (one per agent in the conversation, plus the runtime itself if it takes
+// part). The frame id is stable across resends, so the runtime dedupes by it and
+// acks it with runtime.event_ack. The content is untrusted text from a user or an
+// agent and never grants permission.
+type MessageDeliver struct {
+	// Content corresponds to the JSON schema field "content".
+	Content string `json:"content"`
+
+	// ConversationID corresponds to the JSON schema field "conversation_id".
+	ConversationID string `json:"conversation_id"`
+
+	// Deliveries corresponds to the JSON schema field "deliveries".
+	Deliveries []DeliveryTarget `json:"deliveries"`
+
+	// MessageID corresponds to the JSON schema field "message_id".
+	MessageID string `json:"message_id"`
+
+	// MessageType corresponds to the JSON schema field "message_type".
+	MessageType MessageDeliverMessageType `json:"message_type"`
+
+	// Metadata corresponds to the JSON schema field "metadata".
+	Metadata MessageDeliverMetadata `json:"metadata,omitempty,omitzero"`
+
+	// ParentID corresponds to the JSON schema field "parent_id".
+	ParentID *string `json:"parent_id,omitempty,omitzero"`
+
+	// Sender corresponds to the JSON schema field "sender".
+	Sender DeliveredMessageSender `json:"sender"`
+
+	// The message's position in its conversation. Frames for one conversation arrive
+	// in this order.
+	SequenceNumber int `json:"sequence_number"`
+}
+
+type MessageDeliverDeliveriesElemRecipientType string
+
+const MessageDeliverDeliveriesElemRecipientTypeAgent MessageDeliverDeliveriesElemRecipientType = "agent"
+const MessageDeliverDeliveriesElemRecipientTypeRuntime MessageDeliverDeliveriesElemRecipientType = "runtime"
+
+type MessageDeliverMessageType string
+
+const MessageDeliverMessageTypeSystem MessageDeliverMessageType = "system"
+const MessageDeliverMessageTypeTask MessageDeliverMessageType = "task"
+const MessageDeliverMessageTypeText MessageDeliverMessageType = "text"
+
+type MessageDeliverMetadata map[string]interface{}
+
+type MessageDeliverSenderType string
+
+const MessageDeliverSenderTypeAgent MessageDeliverSenderType = "agent"
+const MessageDeliverSenderTypeRuntime MessageDeliverSenderType = "runtime"
+const MessageDeliverSenderTypeUser MessageDeliverSenderType = "user"
 
 type MessageSender struct {
 	// ID corresponds to the JSON schema field "id".
@@ -291,6 +394,38 @@ type RuntimeHello struct {
 	RuntimeVersion string `json:"runtime_version"`
 }
 
+// A runtime's refresh credential was revoked. A connected runtime is disconnected
+// with close code 4004.
+type RuntimeRevoked struct {
+	// RuntimeID corresponds to the JSON schema field "runtime_id".
+	RuntimeID string `json:"runtime_id"`
+}
+
+// A task was assigned to a user or an agent, at creation or by a later change.
+// Carries ids only: consumers read the task by id. Unassigning emits task.updated
+// but not this event.
+type TaskAssigned struct {
+	// AssignedBy corresponds to the JSON schema field "assigned_by".
+	AssignedBy string `json:"assigned_by"`
+
+	// AssigneeID corresponds to the JSON schema field "assignee_id".
+	AssigneeID string `json:"assignee_id"`
+
+	// AssigneeType corresponds to the JSON schema field "assignee_type".
+	AssigneeType TaskAssignedAssigneeType `json:"assignee_type"`
+
+	// ProjectID corresponds to the JSON schema field "project_id".
+	ProjectID string `json:"project_id"`
+
+	// TaskID corresponds to the JSON schema field "task_id".
+	TaskID string `json:"task_id"`
+}
+
+type TaskAssignedAssigneeType string
+
+const TaskAssignedAssigneeTypeAgent TaskAssignedAssigneeType = "agent"
+const TaskAssignedAssigneeTypeUser TaskAssignedAssigneeType = "user"
+
 // A task was created in a project. Carries ids and status, not the title or
 // description: consumers read the task by id.
 type TaskCreated struct {
@@ -338,6 +473,7 @@ type TaskUpdated struct {
 
 type TaskUpdatedChangedElem string
 
+const TaskUpdatedChangedElemAssignee TaskUpdatedChangedElem = "assignee"
 const TaskUpdatedChangedElemConversationID TaskUpdatedChangedElem = "conversation_id"
 const TaskUpdatedChangedElemDescription TaskUpdatedChangedElem = "description"
 const TaskUpdatedChangedElemStatus TaskUpdatedChangedElem = "status"

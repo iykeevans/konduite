@@ -1,0 +1,51 @@
+rule_files:
+  - alerts.yml
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'konduite_nats_dlq_messages'
+        values: '0 0 0 0 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: DeadLetterStreamGrowing
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: DeadLetterStreamGrowing
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: Dead-letter stream gained messages in the last 15 minutes
+              runbook: docs/deployment/alerting-runbook.md#deadletterstreamgrowing
+  - interval: 1m
+    input_series:
+      - series: 'konduite_gateway_reconnects_total'
+        values: '0+3x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: RuntimeDisconnectSpike
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: More than 10 runtime reconnects in 5 minutes
+              runbook: docs/deployment/alerting-runbook.md#runtimedisconnectspike
+  - interval: 1m
+    input_series:
+      - series: 'konduite_gateway_reconnects_total'
+        values: '0+1x20'
+      - series: 'konduite_gateway_connections_active'
+        values: '8x12 2x10'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: RuntimeDisconnectSpike
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: RuntimeConnectionsDropped
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: Open runtime connections fell by more than half in 10 minutes
+              runbook: docs/deployment/alerting-runbook.md#runtimedisconnectspike

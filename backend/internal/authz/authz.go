@@ -54,6 +54,8 @@ const (
 	ActionCreateProject      Action = "workspace.projects.create"
 	ActionRegisterRuntime    Action = "workspace.runtimes.register"
 	ActionViewRuntimes       Action = "workspace.runtimes.view"
+	ActionRevokeRuntime      Action = "workspace.runtimes.revoke"
+	ActionRevokeOwnRuntime   Action = "workspace.runtimes.revoke_own"
 	ActionViewAgents         Action = "workspace.agents.view"
 	ActionManageAgents       Action = "workspace.agents.manage"
 	ActionViewAuditLog       Action = "workspace.audit_log.view"
@@ -77,6 +79,8 @@ var allowed = map[Action][]Role{
 	ActionCreateProject:      {RoleOwner, RoleAdmin, RoleProjectManager},
 	ActionRegisterRuntime:    {RoleOwner, RoleAdmin, RoleDeveloper},
 	ActionViewRuntimes:       everyone,
+	ActionRevokeRuntime:      {RoleOwner, RoleAdmin},
+	ActionRevokeOwnRuntime:   {RoleOwner, RoleAdmin, RoleDeveloper},
 	ActionViewAgents:         everyone,
 	ActionManageAgents:       {RoleOwner, RoleAdmin, RoleDeveloper},
 	ActionViewAuditLog:       {RoleOwner, RoleAdmin},

@@ -85,7 +85,13 @@ type notified struct {
 type fakeDeliverer struct {
 	got  chan notified
 	push *contracts.Frame
+	// onConnected, when set, makes the deliverer a ConnectionObserver.
+	onConnected func(c *gateway.Conn)
 }
+
+type observingDeliverer struct{ *fakeDeliverer }
+
+func (d observingDeliverer) Connected(_ context.Context, c *gateway.Conn) { d.onConnected(c) }
 
 func (d *fakeDeliverer) Notify(ctx context.Context, c *gateway.Conn, m nats.Msg) {
 	if d.push != nil {
@@ -510,5 +516,144 @@ func TestAPeerThatStopsAnsweringPingsIsDropped(t *testing.T) {
 	_, claims := h.connected(t)
 	if got := recv(t, h.bus.unsubscribed, "unsubscribe after a missed pong"); got != gateway.Subject(claims.RuntimeID) {
 		t.Errorf("unsubscribed %q", got)
+	}
+}
+
+func TestConnectedHookRunsOnceAfterTheSubscriptionIsUp(t *testing.T) {
+	type result struct {
+		runtime    uuid.UUID
+		subscribed bool
+	}
+	got := make(chan result, 4)
+	var bus *fakeBus // set before any connection can happen
+	h := newHarness(t, func(cfg *gateway.Config) {
+		cfg.Deliverer = observingDeliverer{&fakeDeliverer{
+			got: make(chan notified, 8),
+			onConnected: func(c *gateway.Conn) {
+				bus.mu.Lock()
+				defer bus.mu.Unlock()
+				got <- result{c.RuntimeID, len(bus.subs[gateway.Subject(c.RuntimeID)]) > 0}
+			},
+		}}
+	})
+	bus = h.bus
+	_, claims := h.connected(t)
+	r := recv(t, got, "Connected")
+	if r.runtime != claims.RuntimeID || !r.subscribed {
+		t.Errorf("Connected = %+v, want runtime %s with its subscription up", r, claims.RuntimeID)
+	}
+	select {
+	case again := <-got:
+		t.Errorf("Connected ran twice: %+v", again)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+type fakeCredentials struct {
+	mu     sync.Mutex
+	active []bool
+	err    error
+	calls  int
+}
+
+func (f *fakeCredentials) Active(context.Context, uuid.UUID) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	i := min(f.calls, len(f.active)-1)
+	f.calls++
+	return f.active[i], f.err
+}
+
+func withCredentials(c *fakeCredentials) func(*gateway.Config) {
+	return func(cfg *gateway.Config) { cfg.Credentials = c }
+}
+
+func dialStatus(t *testing.T, h *harness) (*http.Response, error) {
+	t.Helper()
+	hdr := http.Header{"Authorization": {"Bearer tok"}}
+	_, resp, err := websocket.Dial(t.Context(), h.url(), &websocket.DialOptions{HTTPHeader: hdr}) //nolint:bodyclose // closed by the caller
+	return resp, err
+}
+
+func TestConnectRejectsARevokedRuntimeBeforeUpgrading(t *testing.T) {
+	h := newHarness(t, withCredentials(&fakeCredentials{active: []bool{false}}))
+	h.runtime("tok")
+	resp, err := dialStatus(t, h)
+	if resp != nil {
+		defer func() { _ = resp.Body.Close() }()
+	}
+	if err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("dial = %v, %v, want 401", resp, err)
+	}
+	if len(h.agents.calls) != 0 {
+		t.Error("SyncFromHello called for a revoked runtime")
+	}
+}
+
+func TestConnectFailsWhenTheCredentialCheckFails(t *testing.T) {
+	h := newHarness(t, withCredentials(&fakeCredentials{active: []bool{true}, err: errors.New("db down")}))
+	h.runtime("tok")
+	resp, err := dialStatus(t, h)
+	if resp != nil {
+		defer func() { _ = resp.Body.Close() }()
+	}
+	if err == nil || resp == nil || resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("dial = %v, %v, want 500", resp, err)
+	}
+}
+
+func TestRevokedEventClosesTheLiveConnectionWith4004(t *testing.T) {
+	h := newHarness(t, withCredentials(&fakeCredentials{active: []bool{true}}))
+	c, claims := h.connected(t)
+
+	h.bus.publish(gateway.Subject(claims.RuntimeID), nats.Msg{Subject: runtimes.RevokedSubject(claims.RuntimeID), MsgID: "evt-1"})
+
+	if got := closeCode(t, c); got != gateway.StatusRevoked {
+		t.Errorf("close code = %d, want %d", got, gateway.StatusRevoked)
+	}
+	if len(h.deliverer.got) != 0 {
+		t.Error("deliverer notified of the revoked event")
+	}
+}
+
+func TestRevokedEventForAnotherRuntimeIsIgnored(t *testing.T) {
+	h := newHarness(t, withCredentials(&fakeCredentials{active: []bool{true}}))
+	c, claims := h.connected(t)
+
+	h.bus.publish(gateway.Subject(claims.RuntimeID), nats.Msg{Subject: runtimes.RevokedSubject(uuid.New()), MsgID: "evt-other"})
+
+	recv(t, h.deliverer.got, "Notify")
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	if _, _, err := c.Read(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("read = %v, want the connection to stay open", err)
+	}
+}
+
+func TestRevocationBetweenConnectAndSubscribeClosesWith4004(t *testing.T) {
+	h := newHarness(t, withCredentials(&fakeCredentials{active: []bool{true, false}}))
+	h.runtime("tok")
+	c := h.dial(t)
+	send(t, c, helloFrame(t))
+	recv(t, h.agents.calls, "SyncFromHello")
+
+	if got := closeCode(t, c); got != gateway.StatusRevoked {
+		t.Errorf("close code = %d, want %d", got, gateway.StatusRevoked)
+	}
+}
+
+func TestFailedCredentialRecheckAfterSubscribingCloses1011(t *testing.T) {
+	creds := &fakeCredentials{active: []bool{true, true}}
+	h := newHarness(t, withCredentials(creds))
+	h.runtime("tok")
+	c := h.dial(t)
+	creds.mu.Lock()
+	creds.err = errors.New("db down")
+	creds.mu.Unlock()
+	send(t, c, helloFrame(t))
+	recv(t, h.agents.calls, "SyncFromHello")
+
+	if got := closeCode(t, c); got != websocket.StatusInternalError {
+		t.Errorf("close code = %d, want 1011", got)
 	}
 }

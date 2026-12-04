@@ -37,12 +37,14 @@ type AgentProjectAccess struct {
 }
 
 type AgentRuntimeInstance struct {
-	ID          uuid.UUID
-	WorkspaceID uuid.UUID
-	OwnerID     uuid.UUID
-	Name        string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID              uuid.UUID
+	WorkspaceID     uuid.UUID
+	OwnerID         uuid.UUID
+	Name            string
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	Status          string
+	LastHeartbeatAt *time.Time
 }
 
 type AuditLog struct {
@@ -152,6 +154,20 @@ type Integration struct {
 	UpdatedAt       time.Time
 }
 
+type IntegrationMapping struct {
+	ID             uuid.UUID
+	IntegrationID  uuid.UUID
+	WorkspaceID    uuid.UUID
+	Kind           string
+	ExternalID     string
+	ConversationID *uuid.UUID
+	UserID         *uuid.UUID
+	Mode           *string
+	CreatedBy      uuid.UUID
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
 type IntegrationOauthState struct {
 	StateHash   []byte
 	WorkspaceID uuid.UUID
@@ -201,6 +217,7 @@ type MessageDelivery struct {
 	CreatedAt      time.Time
 	SentAt         *time.Time
 	AcknowledgedAt *time.Time
+	FrameID        *uuid.UUID
 }
 
 type Notification struct {
@@ -266,6 +283,8 @@ type Task struct {
 	CreatedBy      uuid.UUID
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+	AssigneeType   *string
+	AssigneeID     *uuid.UUID
 }
 
 type Workspace struct {

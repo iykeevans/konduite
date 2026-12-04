@@ -17,8 +17,9 @@ Every message is one text frame holding JSON that validates against `packages/co
 | Direction | Type | Notes |
 | --- | --- | --- |
 | runtime to server | `runtime.hello` | Must be the first frame. Announces the runtime version and its agents. |
-| runtime to server | `runtime.heartbeat` | After hello (RT-005 sends them). |
-| runtime to server | `runtime.event_ack` | Receipt ack for a pushed event; see Acknowledgement. |
+| runtime to server | `runtime.heartbeat` | Every 15 seconds after hello, with an empty `data`. See Presence. |
+| runtime to server | `runtime.event_ack` | Receipt ack for a pushed frame; see Acknowledgement. |
+| server to runtime | `message.deliver` | One message for this runtime, with the delivery rows it covers. Carries content; the socket is authenticated and runtime-scoped. |
 
 ## Lifecycle
 
@@ -27,11 +28,24 @@ Every message is one text frame holding JSON that validates against `packages/co
 3. After hello the server syncs the announced agents and subscribes to `agenthub.rt.<runtime_id>.>` on NATS. The subscription ends when the connection does.
 4. The server pings every 30 seconds and drops a peer that does not pong within 10 seconds. The client does the same. WebSocket ping/pong is protocol-level and carries no frame.
 
+## Presence
+
+The server stores each runtime's `status` (online/offline) and `last_heartbeat_at` (RT-005).
+
+- A completed hello marks the runtime online and emits `runtime.connected`, also when it was already online.
+- Each `runtime.heartbeat` refreshes `last_heartbeat_at` and emits nothing. A heartbeat from a runtime marked offline brings it back online with `runtime.connected`.
+- A connection that ends, unless a newer one for the runtime replaced it (4002), marks the runtime offline and emits `runtime.disconnected` with reason `closed`.
+- The worker checks every 15 seconds on the database clock and marks runtimes offline after 45 seconds without a heartbeat, with reason `heartbeat_timeout`.
+- Going offline also sets the runtime's agents offline, so their derived status follows.
+
 ## Acknowledgement
 
 The runtime records each event it must act on in a local bbolt file (`runtime/internal/inbox`) and only then sends `runtime.event_ack` with `event_id` set to the pushed frame's `id`. An ack means the event is durably recorded. It says nothing about execution.
 
 - **Resends keep the frame id.** The server must resend an unacknowledged delivery with the same frame `id`, because that id is the dedupe key (MSG-008).
+- A `message.deliver` frame id is derived from the runtime and the delivery ids it covers, and recorded on those rows (`message_deliveries.frame_id`) before the frame is sent. The ack finds the rows by `(runtime, frame id)`; the runtime comes from the verified token, so a runtime can only ack its own rows. A repeat or unknown ack changes nothing.
+- On connect the server pushes everything the runtime has not acknowledged, including rows sent on an earlier connection. Within a conversation, frames go out in sequence order.
+- Rows that join a message later (for example after a dead-letter replay) go out as a new frame with a new id, never under the old one.
 - A duplicate is acked again and not dispatched again.
 - If the ack could not be sent, the next copy of the frame is acked and dispatched.
 - If dispatch failed, the event is not retried automatically, since the work may have started. State reconciliation after a reconnect is RT-009.
@@ -48,5 +62,6 @@ The runtime records each event it must act on in a local bbolt file (`runtime/in
 | 4001 | No `runtime.hello` within 5 seconds | reconnect |
 | 4002 | Replaced by a newer connection for the same runtime | not reconnect |
 | 4003 | The token's runtime no longer exists | re-login |
+| 4004 | The runtime's credential was revoked | not reconnect, re-login |
 
-Reconnect backoff is RT-006. Revoked tokens stay valid for their lifetime (up to 15 minutes) until RT-010.
+Reconnect backoff is RT-006. A revoked runtime's access token is rejected at connect (401) and at `GET /v1/runtime/self`, and a live connection closes with 4004 when the API instance holding it sees the `runtime.revoked` event.
