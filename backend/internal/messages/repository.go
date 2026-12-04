@@ -137,6 +137,9 @@ func AppendTx(ctx context.Context, tx pgx.Tx, n NewMessage) (Message, bool, erro
 			Content:        n.Content,
 			Metadata:       metadata,
 		})
+		if err == nil && n.Sender.Kind == conversations.KindAgent {
+			err = q.TouchAgentLastActive(ctx, n.Sender.ID)
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			// A concurrent retry committed first. Roll the sequence bump back.
 			return errDuplicate

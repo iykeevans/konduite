@@ -52,3 +52,6 @@ RETURNING *;
 
 -- name: DeleteAgent :execrows
 DELETE FROM agents WHERE id = $1;
+
+-- name: TouchAgentLastActive :exec
+UPDATE agents SET last_active_at = now() WHERE id = $1;

@@ -42,7 +42,7 @@ func (q *Queries) DeleteAgent(ctx context.Context, id uuid.UUID) (int64, error) 
 }
 
 const getAgent = `-- name: GetAgent :one
-SELECT id, workspace_id, runtime_id, provider, name, version, capabilities, status, last_seen_at, created_at, updated_at, display_name, description FROM agents WHERE id = $1
+SELECT id, workspace_id, runtime_id, provider, name, version, capabilities, status, last_seen_at, created_at, updated_at, display_name, description, last_active_at FROM agents WHERE id = $1
 `
 
 func (q *Queries) GetAgent(ctx context.Context, id uuid.UUID) (Agent, error) {
@@ -62,6 +62,7 @@ func (q *Queries) GetAgent(ctx context.Context, id uuid.UUID) (Agent, error) {
 		&i.UpdatedAt,
 		&i.DisplayName,
 		&i.Description,
+		&i.LastActiveAt,
 	)
 	return i, err
 }
@@ -86,7 +87,7 @@ func (q *Queries) GetAgentRuntime(ctx context.Context, id uuid.UUID) (GetAgentRu
 const insertRegisteredAgent = `-- name: InsertRegisteredAgent :one
 INSERT INTO agents (workspace_id, runtime_id, provider, name, display_name, description, capabilities, status, last_seen_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, 'offline', now())
-RETURNING id, workspace_id, runtime_id, provider, name, version, capabilities, status, last_seen_at, created_at, updated_at, display_name, description
+RETURNING id, workspace_id, runtime_id, provider, name, version, capabilities, status, last_seen_at, created_at, updated_at, display_name, description, last_active_at
 `
 
 type InsertRegisteredAgentParams struct {
@@ -124,12 +125,13 @@ func (q *Queries) InsertRegisteredAgent(ctx context.Context, arg InsertRegistere
 		&i.UpdatedAt,
 		&i.DisplayName,
 		&i.Description,
+		&i.LastActiveAt,
 	)
 	return i, err
 }
 
 const listAgents = `-- name: ListAgents :many
-SELECT id, workspace_id, runtime_id, provider, name, version, capabilities, status, last_seen_at, created_at, updated_at, display_name, description FROM agents
+SELECT id, workspace_id, runtime_id, provider, name, version, capabilities, status, last_seen_at, created_at, updated_at, display_name, description, last_active_at FROM agents
 WHERE workspace_id = $1
   AND ($2::uuid IS NULL OR runtime_id = $2::uuid)
   AND ($3::timestamptz IS NULL
@@ -175,6 +177,7 @@ func (q *Queries) ListAgents(ctx context.Context, arg ListAgentsParams) ([]Agent
 			&i.UpdatedAt,
 			&i.DisplayName,
 			&i.Description,
+			&i.LastActiveAt,
 		); err != nil {
 			return nil, err
 		}
@@ -187,7 +190,7 @@ func (q *Queries) ListAgents(ctx context.Context, arg ListAgentsParams) ([]Agent
 }
 
 const listRuntimeAgents = `-- name: ListRuntimeAgents :many
-SELECT id, workspace_id, runtime_id, provider, name, version, capabilities, status, last_seen_at, created_at, updated_at, display_name, description FROM agents WHERE runtime_id = $1 ORDER BY provider, name
+SELECT id, workspace_id, runtime_id, provider, name, version, capabilities, status, last_seen_at, created_at, updated_at, display_name, description, last_active_at FROM agents WHERE runtime_id = $1 ORDER BY provider, name
 `
 
 func (q *Queries) ListRuntimeAgents(ctx context.Context, runtimeID uuid.UUID) ([]Agent, error) {
@@ -213,6 +216,7 @@ func (q *Queries) ListRuntimeAgents(ctx context.Context, runtimeID uuid.UUID) ([
 			&i.UpdatedAt,
 			&i.DisplayName,
 			&i.Description,
+			&i.LastActiveAt,
 		); err != nil {
 			return nil, err
 		}
@@ -225,7 +229,7 @@ func (q *Queries) ListRuntimeAgents(ctx context.Context, runtimeID uuid.UUID) ([
 }
 
 const lockAgent = `-- name: LockAgent :one
-SELECT id, workspace_id, runtime_id, provider, name, version, capabilities, status, last_seen_at, created_at, updated_at, display_name, description FROM agents WHERE id = $1 FOR NO KEY UPDATE
+SELECT id, workspace_id, runtime_id, provider, name, version, capabilities, status, last_seen_at, created_at, updated_at, display_name, description, last_active_at FROM agents WHERE id = $1 FOR NO KEY UPDATE
 `
 
 func (q *Queries) LockAgent(ctx context.Context, id uuid.UUID) (Agent, error) {
@@ -245,6 +249,7 @@ func (q *Queries) LockAgent(ctx context.Context, id uuid.UUID) (Agent, error) {
 		&i.UpdatedAt,
 		&i.DisplayName,
 		&i.Description,
+		&i.LastActiveAt,
 	)
 	return i, err
 }
@@ -275,10 +280,19 @@ func (q *Queries) MarkUnannouncedAgentsOffline(ctx context.Context, arg MarkUnan
 	return err
 }
 
+const touchAgentLastActive = `-- name: TouchAgentLastActive :exec
+UPDATE agents SET last_active_at = now() WHERE id = $1
+`
+
+func (q *Queries) TouchAgentLastActive(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, touchAgentLastActive, id)
+	return err
+}
+
 const updateAgentLabels = `-- name: UpdateAgentLabels :one
 UPDATE agents SET display_name = $1, description = $2, updated_at = now()
 WHERE id = $3
-RETURNING id, workspace_id, runtime_id, provider, name, version, capabilities, status, last_seen_at, created_at, updated_at, display_name, description
+RETURNING id, workspace_id, runtime_id, provider, name, version, capabilities, status, last_seen_at, created_at, updated_at, display_name, description, last_active_at
 `
 
 type UpdateAgentLabelsParams struct {
@@ -304,6 +318,7 @@ func (q *Queries) UpdateAgentLabels(ctx context.Context, arg UpdateAgentLabelsPa
 		&i.UpdatedAt,
 		&i.DisplayName,
 		&i.Description,
+		&i.LastActiveAt,
 	)
 	return i, err
 }
@@ -317,7 +332,7 @@ SET version = EXCLUDED.version,
     status = 'online',
     last_seen_at = EXCLUDED.last_seen_at,
     updated_at = now()
-RETURNING id, workspace_id, runtime_id, provider, name, version, capabilities, status, last_seen_at, created_at, updated_at, display_name, description
+RETURNING id, workspace_id, runtime_id, provider, name, version, capabilities, status, last_seen_at, created_at, updated_at, display_name, description, last_active_at
 `
 
 type UpsertAnnouncedAgentParams struct {
@@ -353,6 +368,7 @@ func (q *Queries) UpsertAnnouncedAgent(ctx context.Context, arg UpsertAnnouncedA
 		&i.UpdatedAt,
 		&i.DisplayName,
 		&i.Description,
+		&i.LastActiveAt,
 	)
 	return i, err
 }

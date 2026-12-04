@@ -63,6 +63,7 @@ type agentResponse struct {
 	Capabilities contracts.AgentCapabilities `json:"capabilities"`
 	Status       Status                      `json:"status"`
 	LastSeenAt   time.Time                   `json:"last_seen_at"`
+	LastActiveAt *time.Time                  `json:"last_active_at"`
 	CreatedAt    time.Time                   `json:"created_at"`
 	UpdatedAt    time.Time                   `json:"updated_at"`
 }
@@ -71,7 +72,7 @@ func toResponse(a Agent) agentResponse {
 	return agentResponse{
 		ID: a.ID, WorkspaceID: a.WorkspaceID, RuntimeID: a.RuntimeID, Provider: a.Provider, Name: a.Name,
 		DisplayName: nullable(a.DisplayName), Description: nullable(a.Description), Version: nullable(a.Version),
-		Capabilities: a.Capabilities, Status: a.Status, LastSeenAt: a.LastSeenAt, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
+		Capabilities: a.Capabilities, Status: a.Status, LastSeenAt: a.LastSeenAt, LastActiveAt: a.LastActiveAt, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
 	}
 }
 

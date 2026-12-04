@@ -15,6 +15,6 @@ Decided in AGENT-001 (#65), 2026-11-19. Code: `backend/internal/agents`, `backen
 - **Same-workspace is enforced by the schema.** `agents (runtime_id, workspace_id)` and `agent_project_access (agent_id|project_id, workspace_id)` are composite FKs onto `UNIQUE (id, workspace_id)` constraints, so a grant can't point at a project in another workspace even if a handler gets it wrong.
 - **Sync locks the runtime row** (`FOR NO KEY UPDATE`) so two hellos from one runtime can't interleave. A runtime that is gone or in another workspace returns `errs.NotFound`.
 
-**How to apply:** new agent-scoped tables should carry `workspace_id` and use the same composite FK. AGENT-004 owns status beyond online/offline; a re-announce currently resets `busy` to `online`.
+**How to apply:** new agent-scoped tables should carry `workspace_id` and use the same composite FK. **Status is derived on read** (AGENT-004, 2026-12-04): the column stores only online/offline from the hello sync, and `agents.DeriveStatus` turns that plus the running-execution count into online/offline/busy, so a re-announce can't reset busy. The count is 0 until executions exist (`Agent.RunningExecutions` is the seam). `agents.last_active_at` is set in the message-append transaction when the sender is an agent; a message an agent receives does not count.
 
 Related: [[workspace-authorization]], [[user-ids-have-no-auth-fk]]
