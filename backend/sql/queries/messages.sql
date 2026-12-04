@@ -24,5 +24,6 @@ SELECT * FROM messages WHERE id = $1;
 -- name: ListMessagesAfter :many
 SELECT * FROM messages
 WHERE conversation_id = @conversation_id AND sequence_number > @after_seq
+  AND (sqlc.narg('parent_id')::uuid IS NULL OR parent_id = sqlc.narg('parent_id')::uuid)
 ORDER BY sequence_number
 LIMIT @row_limit;

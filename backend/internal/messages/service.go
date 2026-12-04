@@ -34,6 +34,7 @@ type PostInput struct {
 // ListInput asks for a page of messages after AfterSeq, in sequence order.
 type ListInput struct {
 	AfterSeq int64
+	ParentID *uuid.UUID
 	Limit    int
 }
 
@@ -110,7 +111,7 @@ func (s *Service) List(ctx context.Context, p auth.Principal, conversationID uui
 	if _, err := s.convs.Get(ctx, p, conversationID); err != nil {
 		return Page{}, err
 	}
-	items, err := s.repo.List(ctx, ListFilter{ConversationID: conversationID, AfterSeq: in.AfterSeq, Limit: in.Limit + 1})
+	items, err := s.repo.List(ctx, ListFilter{ConversationID: conversationID, AfterSeq: in.AfterSeq, ParentID: in.ParentID, Limit: in.Limit + 1})
 	if err != nil {
 		return Page{}, err
 	}

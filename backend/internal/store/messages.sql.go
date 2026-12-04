@@ -121,18 +121,25 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (M
 const listMessagesAfter = `-- name: ListMessagesAfter :many
 SELECT id, conversation_id, sequence_number, sender_type, sender_id, idempotency_key, parent_id, message_type, content, metadata, created_at FROM messages
 WHERE conversation_id = $1 AND sequence_number > $2
+  AND ($3::uuid IS NULL OR parent_id = $3::uuid)
 ORDER BY sequence_number
-LIMIT $3
+LIMIT $4
 `
 
 type ListMessagesAfterParams struct {
 	ConversationID uuid.UUID
 	AfterSeq       int64
+	ParentID       *uuid.UUID
 	RowLimit       int32
 }
 
 func (q *Queries) ListMessagesAfter(ctx context.Context, arg ListMessagesAfterParams) ([]Message, error) {
-	rows, err := q.db.Query(ctx, listMessagesAfter, arg.ConversationID, arg.AfterSeq, arg.RowLimit)
+	rows, err := q.db.Query(ctx, listMessagesAfter,
+		arg.ConversationID,
+		arg.AfterSeq,
+		arg.ParentID,
+		arg.RowLimit,
+	)
 	if err != nil {
 		return nil, err
 	}

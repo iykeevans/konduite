@@ -127,6 +127,13 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	in := ListInput{Limit: page.Limit}
 	q := r.URL.Query()
 	fields := map[string]string{}
+	if q.Has("parent_id") {
+		parent, err := uuid.Parse(q.Get("parent_id"))
+		if err != nil {
+			fields["parent_id"] = "must be a message id"
+		}
+		in.ParentID = &parent
+	}
 	switch {
 	case q.Has("after_seq") && page.Cursor != "":
 		fields["after_seq"] = "cannot be combined with cursor"

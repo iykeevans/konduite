@@ -284,3 +284,43 @@ func TestAppendTxRunsInTheCallersTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestListFiltersToDirectRepliesOfAParent(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := t.Context()
+	c := seedConversation(t, pool)
+	repo := messages.NewPostgresRepository(pool)
+	alice := uuid.New()
+
+	root, _, err := repo.Append(ctx, message(c, alice, "root"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := repo.Append(ctx, message(c, alice, "top")); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"r1", "r2"} {
+		n := message(c, alice, key)
+		n.ParentID = &root.ID
+		if _, _, err := repo.Append(ctx, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got, err := repo.List(ctx, messages.ListFilter{ConversationID: c, ParentID: &root.ID, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seqs []int64
+	for _, m := range got {
+		seqs = append(seqs, m.SequenceNumber)
+	}
+	if !slices.Equal(seqs, []int64{3, 4}) {
+		t.Errorf("replies seqs = %v, want [3 4]", seqs)
+	}
+
+	all, err := repo.List(ctx, messages.ListFilter{ConversationID: c, Limit: 10})
+	if err != nil || len(all) != 4 {
+		t.Errorf("unfiltered List = %d messages, err %v, want 4", len(all), err)
+	}
+}
