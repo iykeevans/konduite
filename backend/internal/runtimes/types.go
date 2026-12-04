@@ -108,6 +108,15 @@ type Credential struct {
 	SecretHash  []byte
 }
 
+// Revocation says whose credentials to delete and who asked. ActorType is
+// "user" or "runtime".
+type Revocation struct {
+	RuntimeID   uuid.UUID
+	WorkspaceID uuid.UUID
+	ActorType   string
+	ActorID     uuid.UUID
+}
+
 var (
 	// ErrNotFound is returned by Repository.Get for an unknown runtime.
 	ErrNotFound = errors.New("runtimes: not found")
@@ -125,7 +134,8 @@ type Repository interface {
 	List(ctx context.Context, f ListFilter) ([]Runtime, error)
 	Credential(ctx context.Context, id uuid.UUID) (Credential, error)
 	TouchCredential(ctx context.Context, id uuid.UUID) error
-	// DeleteCredential removes a credential. Deleting one that is already
-	// gone is not an error.
-	DeleteCredential(ctx context.Context, id uuid.UUID) error
+	// Revoke deletes the runtime's credentials, writes the audit row and
+	// enqueues runtime.revoked in one transaction. It reports false, writing
+	// nothing, when the runtime had no credential left.
+	Revoke(ctx context.Context, r Revocation) (bool, error)
 }

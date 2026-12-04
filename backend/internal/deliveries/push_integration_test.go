@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/iykeevans/konduite/backend/internal/conversations"
 	"github.com/iykeevans/konduite/backend/internal/deliveries"
@@ -139,5 +141,45 @@ func TestReconnectResendsSentButUnackedFramesUnderTheSameId(t *testing.T) {
 	case f := <-third.frames:
 		t.Fatalf("an acknowledged frame %s was pushed again", f.ID)
 	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+func TestAcknowledgeRecordsOneLatencySamplePerChangedRow(t *testing.T) {
+	w := setup(t)
+	w.routed(conversations.KindUser, w.alice)
+	conn := chanConn{make(chan contracts.Frame, 4)}
+	p := deliveries.NewPusher(w.pool, nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	deliveries.Attach(ctx, p, w.rt1, conn)
+	f := w.frameFor(conn)
+
+	reader := sdkmetric.NewManualReader()
+	ack := deliveries.NewAcknowledger(w.pool, deliveries.WithMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))))
+	for range 2 {
+		if _, err := ack.Acknowledge(t.Context(), w.rt1, uuid.MustParse(f.ID)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &rm); err != nil {
+		t.Fatal(err)
+	}
+	var count uint64
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if h, ok := m.Data.(metricdata.Histogram[float64]); ok && m.Name == "konduite.delivery.latency" {
+				for _, dp := range h.DataPoints {
+					count += dp.Count
+					if dp.Sum < 0 {
+						t.Errorf("latency sum = %v, want non-negative", dp.Sum)
+					}
+				}
+			}
+		}
+	}
+	if count != 2 {
+		t.Errorf("latency samples = %d, want 2: one per acknowledged row, none for the repeat ack", count)
 	}
 }

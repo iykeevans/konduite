@@ -168,6 +168,29 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/runtimes/{runtimeID}/revoke:
+    post:
+      summary: Revoke a runtime's credential.
+      description: Owners and admins can revoke any runtime in the workspace, a developer only their own. The runtime can no longer exchange its credential or connect, and a live connection closes with code 4004. Revoking an already revoked runtime is a quiet 204.
+      parameters:
+        - { name: runtimeID, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204":
+          description: The runtime is revoked.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The caller's role cannot revoke this runtime.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No such runtime, a malformed id, or a runtime in a workspace the caller is not a member of. All get the same response.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /api/v1/agents:
     post:
       summary: Register an agent on one of your runtimes before it connects.
@@ -875,7 +898,12 @@ paths:
         belongs to a different project is rejected. `status` defaults to
         `todo`. The task row, a `task.created` audit entry and a `task.created`
         outbox event are written in one transaction. The event carries ids and
-        status, not the title or description.
+        status, not the title or description. `assignee` optionally assigns the
+        task to a user or an agent (see `TaskAssignee`); it must be a
+        workspace member who can see the project or an agent granted the
+        project, else 422 on `assignee`. An assignee adds a `task.assigned`
+        outbox event in the same transaction, and a user assignee other than
+        the caller gets a `task_assigned` notification.
       requestBody:
         required: true
         content:
@@ -888,6 +916,7 @@ paths:
                 description: { $ref: "#/components/schemas/TaskDescription" }
                 status: { $ref: "#/components/schemas/TaskStatus" }
                 conversation_id: { type: string, format: uuid, nullable: true }
+                assignee: { $ref: "#/components/schemas/TaskAssignee" }
       responses:
         "201":
           description: The created task. `Location` points at it.
@@ -966,15 +995,17 @@ paths:
         "404":
           $ref: "#/components/responses/TaskNotFound"
     patch:
-      summary: Change a task's title, description, status or conversation link.
+      summary: Change a task's title, description, status, conversation link or assignee.
       description: |
         Maintainers and contributors (and workspace owners/admins) may update;
         other people who can view the project get 403. Send at least one
         field; omitted fields are left unchanged and `conversation_id: null`
-        unlinks the task. When something actually changes, a `task.updated`
-        audit entry and a `task.updated` outbox event naming the changed
-        fields are written in the same transaction; an update that changes
-        nothing writes neither.
+        unlinks the task and `assignee: null` unassigns it. Setting a different
+        assignee follows the rules of create and also writes a `task.assigned`
+        outbox event; unassigning does not. When something actually changes, a
+        `task.updated` audit entry and a `task.updated` outbox event naming the
+        changed fields (`assignee` among them) are written in the same
+        transaction; an update that changes nothing writes neither.
       requestBody:
         required: true
         content:
@@ -987,6 +1018,7 @@ paths:
                 description: { $ref: "#/components/schemas/TaskDescription" }
                 status: { $ref: "#/components/schemas/TaskStatus" }
                 conversation_id: { type: string, format: uuid, nullable: true }
+                assignee: { $ref: "#/components/schemas/TaskAssignee" }
       responses:
         "200":
           description: The updated task.
@@ -2389,6 +2421,156 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/integrations/{integrationId}/mappings:
+    get:
+      summary: List an integration's mappings.
+      description: |
+        Owners and admins of the integration's workspace only; other members
+        get 403, and non-members 404. Not paginated: `meta.has_more` is false.
+      parameters:
+        - { name: integrationId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The mappings, channels before users.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/IntegrationMapping" }
+                  meta: { type: object }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The caller's role cannot manage integrations.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "404":
+          description: No such integration, or the caller is not a member of its workspace.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    post:
+      summary: Map a Slack channel to a conversation, or a Slack user to a member.
+      description: |
+        Owners and admins only. The workspace comes from the integration. A
+        `channel` mapping needs `conversation_id` and takes a `mode` (default
+        `mirror`); a `user` mapping needs `user_id` and takes no mode. The
+        conversation must belong to the integration's workspace and the user
+        must be a member of it (422 otherwise). A Slack entity or platform
+        entity that is already mapped by this integration is a 409. Writes an
+        `integration.mapping_created` audit entry in the same transaction.
+      parameters:
+        - { name: integrationId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, external_id]
+              properties:
+                kind: { type: string, enum: [channel, user] }
+                external_id: { type: string, pattern: "^[A-Z0-9]{2,32}$" }
+                conversation_id: { type: string, format: uuid }
+                user_id: { type: string, format: uuid }
+                mode: { type: string, enum: [mirror, trigger] }
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/IntegrationMapping" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The caller's role cannot manage integrations.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "404":
+          description: No such integration, or the caller is not a member of its workspace.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "409":
+          description: Already mapped.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /api/v1/integrations/{integrationId}/mappings/{mappingId}:
+    patch:
+      summary: Switch a channel mapping between mirror and trigger.
+      description: |
+        Owners and admins only. A user mapping has no mode and returns 404.
+        Setting the current mode is a no-op that writes no audit entry.
+      parameters:
+        - { name: integrationId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: mappingId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode]
+              properties:
+                mode: { type: string, enum: [mirror, trigger] }
+      responses:
+        "200":
+          description: The updated mapping.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/IntegrationMapping" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The caller's role cannot manage integrations.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "404":
+          description: No such mapping or integration, or the caller is not a member of the workspace.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          $ref: "#/components/responses/Invalid"
+    delete:
+      summary: Remove a mapping.
+      description: Owners and admins only. Writes an `integration.mapping_deleted` audit entry.
+      parameters:
+        - { name: integrationId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: mappingId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204":
+          description: Removed.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The caller's role cannot manage integrations.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "404":
+          description: No such mapping or integration, or the caller is not a member of the workspace.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
 components:
   securitySchemes:
     bearerAuth:
@@ -2556,9 +2738,16 @@ components:
     TaskTitle: { type: string, minLength: 1, maxLength: 200 }
     TaskDescription: { type: string, maxLength: 5000 }
     TaskStatus: { type: string, enum: [todo, in_progress, done, cancelled] }
+    TaskAssignee:
+      type: object
+      nullable: true
+      required: [type, id]
+      properties:
+        type: { type: string, enum: [user, agent] }
+        id: { type: string, format: uuid }
     Task:
       type: object
-      required: [id, workspace_id, project_id, conversation_id, title, description, status, created_by, created_at, updated_at]
+      required: [id, workspace_id, project_id, conversation_id, title, description, status, assignee, created_by, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         workspace_id: { type: string, format: uuid }
@@ -2567,6 +2756,7 @@ components:
         title: { $ref: "#/components/schemas/TaskTitle" }
         description: { $ref: "#/components/schemas/TaskDescription" }
         status: { $ref: "#/components/schemas/TaskStatus" }
+        assignee: { $ref: "#/components/schemas/TaskAssignee" }
         created_by: { type: string, format: uuid }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -2876,3 +3066,23 @@ components:
             history:
               type: array
               items: { $ref: "#/components/schemas/DecisionHistoryEntry" }
+    IntegrationMapping:
+      type: object
+      required: [id, integration_id, kind, external_id, created_by, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        integration_id: { type: string, format: uuid }
+        kind: { type: string, enum: [channel, user] }
+        external_id:
+          type: string
+          pattern: "^[A-Z0-9]{2,32}$"
+          description: The Slack channel or user id. Provider input; it grants nothing by itself.
+        conversation_id: { type: string, format: uuid, description: Set for kind channel. }
+        user_id: { type: string, format: uuid, description: Set for kind user. }
+        mode:
+          type: string
+          enum: [mirror, trigger]
+          description: Set for kind channel only. Mirror copies messages across; trigger lets a Slack message start work.
+        created_by: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }

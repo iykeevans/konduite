@@ -131,7 +131,27 @@ func (s *Service) Self(ctx context.Context, accessToken string) (Runtime, error)
 	if errors.Is(err, ErrNotFound) {
 		return Runtime{}, denied
 	}
-	return rt, err
+	if err != nil {
+		return Runtime{}, err
+	}
+	if rt.Revoked {
+		return Runtime{}, denied
+	}
+	return rt, nil
+}
+
+// Active reports whether the runtime still has a refresh credential. An
+// unknown runtime is not active. The gateway asks at connect time because a
+// revoked runtime's access tokens stay valid until they expire.
+func (s *Service) Active(ctx context.Context, runtimeID uuid.UUID) (bool, error) {
+	rt, err := s.repo.Get(ctx, runtimeID)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return !rt.Revoked, nil
 }
 
 // Exchange returns a fresh runtime access token for a refresh credential.
@@ -147,14 +167,45 @@ func (s *Service) Exchange(ctx context.Context, refreshCredential string) (Acces
 	return s.signer.sign(cred)
 }
 
-// Revoke deletes a refresh credential so it can no longer be exchanged.
-// Access tokens already issued for it stay valid until they expire.
+// Revoke deletes the runtime's credentials for the holder of one of them
+// (agenthub logout).
 func (s *Service) Revoke(ctx context.Context, refreshCredential string) error {
 	cred, err := s.verify(ctx, refreshCredential)
 	if err != nil {
 		return err
 	}
-	return s.repo.DeleteCredential(ctx, cred.ID)
+	_, err = s.repo.Revoke(ctx, Revocation{
+		RuntimeID: cred.RuntimeID, WorkspaceID: cred.WorkspaceID, ActorType: "runtime", ActorID: cred.RuntimeID,
+	})
+	return err
+}
+
+// RevokeRuntime revokes a runtime on behalf of a user: owners and admins may
+// revoke any runtime in the workspace, a developer only their own. Revoking
+// an already revoked runtime succeeds without a second event.
+func (s *Service) RevokeRuntime(ctx context.Context, p auth.Principal, id uuid.UUID) error {
+	notFound := errs.NotFound("runtime not found")
+	rt, err := s.repo.Get(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return notFound
+	}
+	if err != nil {
+		return err
+	}
+	action := authz.ActionRevokeRuntime
+	if rt.OwnerID == p.ID {
+		action = authz.ActionRevokeOwnRuntime
+	}
+	if err := s.az.Can(ctx, p, action, authz.Workspace(rt.WorkspaceID)); err != nil {
+		if e, ok := errs.As(err); ok && e.Kind == errs.KindNotFound {
+			return notFound
+		}
+		return err
+	}
+	_, err = s.repo.Revoke(ctx, Revocation{
+		RuntimeID: rt.ID, WorkspaceID: rt.WorkspaceID, ActorType: "user", ActorID: p.ID,
+	})
+	return err
 }
 
 func (s *Service) verify(ctx context.Context, refreshCredential string) (Credential, error) {

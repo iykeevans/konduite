@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/iykeevans/konduite/packages/contracts/schemas/events/runtime.revoked.v1.json",
+  "title": "RuntimeRevoked",
+  "description": "A runtime's refresh credential was revoked. A connected runtime is disconnected with close code 4004.",
+  "type": "object",
+  "required": ["runtime_id"],
+  "additionalProperties": false,
+  "properties": {
+    "runtime_id": { "type": "string", "format": "uuid" }
+  }
+}

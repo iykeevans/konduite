@@ -1,5 +1,4 @@
 import { Suspense } from "react";
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { listMembers } from "@/lib/api/members";
 import { listProjectMembers } from "@/lib/api/project-members";
@@ -11,29 +10,29 @@ import { ProjectMemberRow } from "./member-row";
 
 export default function ProjectPage({ params }: PageProps<"/workspaces/[workspaceId]/projects/[projectId]">) {
   return (
-    <main className="flex flex-1 flex-col items-center gap-8 p-8">
-      <Suspense fallback={<p className="text-zinc-500">Loading…</p>}>
-        {params.then(({ workspaceId, projectId }) => (
-          <ProjectDetails workspaceId={workspaceId} id={projectId} />
-        ))}
-      </Suspense>
-    </main>
+    <Suspense fallback={<p className="text-zinc-500">Loading…</p>}>
+      {params.then(({ workspaceId, projectId }) => (
+        <Overview workspaceId={workspaceId} id={projectId} />
+      ))}
+    </Suspense>
   );
 }
 
-async function ProjectDetails({ workspaceId, id }: { workspaceId: string; id: string }) {
+async function Overview({ workspaceId, id }: { workspaceId: string; id: string }) {
   const project = await getProject(id);
   if (!project || project.workspace_id !== workspaceId) notFound();
 
   return (
-    <div className="flex w-full max-w-2xl flex-col gap-8">
-      <section className="flex flex-col items-center gap-2 text-center">
-        <Link href={`/workspaces/${workspaceId}`} className="text-sm underline">
-          Back to workspace
-        </Link>
-        <h1 className="text-2xl font-semibold">{project.name}</h1>
-        {project.description && <p className="text-zinc-600 dark:text-zinc-400">{project.description}</p>}
+    <div className="flex flex-col gap-8">
+      <section className="flex flex-col gap-2">
+        <h2 className="text-lg font-medium">Overview</h2>
+        {project.description ? (
+          <p className="text-zinc-600 dark:text-zinc-400">{project.description}</p>
+        ) : (
+          <p className="text-sm text-zinc-500">No description.</p>
+        )}
         {project.repository_url && <p className="font-mono text-sm text-zinc-500">{project.repository_url}</p>}
+        <p className="text-sm text-zinc-500">Created {new Date(project.created_at).toLocaleDateString("en-US")}</p>
       </section>
       <Suspense fallback={<p className="text-zinc-500">Loading members…</p>}>
         <ProjectMembers workspaceId={workspaceId} projectId={id} />

@@ -73,11 +73,73 @@ type Slack interface {
 	Revoke(ctx context.Context, token string) error
 }
 
+// MappingKind says what a Mapping links.
+type MappingKind string
+
+// Mapping kinds.
+const (
+	KindChannel MappingKind = "channel"
+	KindUser    MappingKind = "user"
+)
+
+// Mode is how a mapped channel behaves.
+type Mode string
+
+// Channel mapping modes. Mirror copies messages across; trigger lets a
+// message in the Slack channel start work in the conversation.
+const (
+	ModeMirror  Mode = "mirror"
+	ModeTrigger Mode = "trigger"
+)
+
+// Mapping links a provider entity to a platform entity of one integration:
+// a Slack channel to a conversation (with a Mode), or a Slack user to a
+// workspace member (no Mode). ExternalID comes from the provider and grants
+// nothing by itself.
+type Mapping struct {
+	ID             uuid.UUID
+	IntegrationID  uuid.UUID
+	WorkspaceID    uuid.UUID
+	Kind           MappingKind
+	ExternalID     string
+	ConversationID *uuid.UUID
+	UserID         *uuid.UUID
+	Mode           Mode
+	CreatedBy      uuid.UUID
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
+// MappingInput is a request to create a mapping, before validation.
+type MappingInput struct {
+	Kind           string
+	ExternalID     string
+	ConversationID *uuid.UUID
+	UserID         *uuid.UUID
+	Mode           string
+}
+
+// NewMapping is a validated mapping to store.
+type NewMapping struct {
+	IntegrationID  uuid.UUID
+	WorkspaceID    uuid.UUID
+	Kind           MappingKind
+	ExternalID     string
+	ConversationID *uuid.UUID
+	UserID         *uuid.UUID
+	Mode           Mode
+	CreatedBy      uuid.UUID
+}
+
 // Repository errors.
 var (
 	ErrNotFound     = errors.New("integrations: not found")
 	ErrInvalidState = errors.New("integrations: unknown, used or expired state")
 	ErrTeamTaken    = errors.New("integrations: external account installed in another workspace")
+
+	ErrMappingExists              = errors.New("integrations: entity already mapped")
+	ErrConversationNotInWorkspace = errors.New("integrations: conversation not in the integration's workspace")
+	ErrMemberNotInWorkspace       = errors.New("integrations: user not a member of the integration's workspace")
 )
 
 // Repository stores integrations and pending OAuth states. Every write that
@@ -98,4 +160,16 @@ type Repository interface {
 	// Delete removes integration id and records the audit entry by actorID,
 	// or returns ErrNotFound.
 	Delete(ctx context.Context, id, actorID uuid.UUID) error
+	// CreateMapping stores n and its audit entry. It returns
+	// ErrMappingExists when the external entity or the platform entity is
+	// already mapped by the integration, ErrConversationNotInWorkspace or
+	// ErrMemberNotInWorkspace when the target is not in n.WorkspaceID.
+	CreateMapping(ctx context.Context, n NewMapping) (Mapping, error)
+	// ListMappings returns the integration's mappings.
+	ListMappings(ctx context.Context, integrationID uuid.UUID) ([]Mapping, error)
+	// UpdateMappingMode sets the mode of a channel mapping, auditing only a
+	// real change, or returns ErrNotFound.
+	UpdateMappingMode(ctx context.Context, integrationID, id uuid.UUID, mode Mode, actorID uuid.UUID) (Mapping, error)
+	// DeleteMapping removes a mapping and audits it, or returns ErrNotFound.
+	DeleteMapping(ctx context.Context, integrationID, id, actorID uuid.UUID) error
 }

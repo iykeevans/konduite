@@ -30,8 +30,8 @@ func (s pgPushStore) MarkSent(ctx context.Context, runtimeID uuid.UUID, ids []uu
 
 // NewPusher returns the gateway Deliverer that pushes deliveries over each
 // runtime connection. A nil logger uses slog.Default().
-func NewPusher(db store.DBTX, logger *slog.Logger) *Pusher {
-	return newPusher(pgPushStore{store.New(db)}, logger)
+func NewPusher(db store.DBTX, logger *slog.Logger, opts ...Option) *Pusher {
+	return newPusher(pgPushStore{store.New(db)}, logger, opts...)
 }
 
 // Connected implements gateway.ConnectionObserver: it starts the connection's

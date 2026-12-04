@@ -3,7 +3,7 @@ name: delivery-push-and-ack
 description: "How deliveries reach a runtime and get acknowledged (MSG-008): frame id derivation, mark-then-send, one push loop per connection, the gateway Mux, and the ack path: read before touching the pusher, gateway receivers, or runtime.event_ack"
 metadata:
   type: project
-  modified: 2026-12-04
+  modified: 2026-12-05
 ---
 
 # Delivery push and ack
@@ -16,3 +16,4 @@ Decided in MSG-008, 2026-12-04. Code: `backend/internal/deliveries/{pusher,push,
 - **Ack** (`Acknowledger`): runtime id from the token, rows matched by `(runtime_id, frame_id)`, one `message.acknowledged` outbox row per row that changed, same tx. Unknown or repeated frame ids are a quiet no-op.
 - **`gateway.Mux`** routes runtime frames by type; unknown types are logged and ignored. RT-005 registers `runtime.heartbeat` here. `ConnectionObserver.Connected` is the on-connect hook.
 - Message content is on the socket frame but never on the bus event.
+- **Metrics (OBS-004)**: `konduite.delivery.latency` (histogram, seconds, delivery `created_at` to `acknowledged_at`, one sample per row an ack changed; repeat acks add none) and `konduite.delivery.failures` (counter, only attribute `stage`: `list`, `frame`, `mark_sent`, `send`, `ack`). No ids as attributes. `NewPusher` and `NewAcknowledger` take `WithMeterProvider`; the default is the global provider.

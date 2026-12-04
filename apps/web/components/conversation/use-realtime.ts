@@ -13,8 +13,9 @@ export function useMessageHints(conversationId: string, onHint: () => void) {
   });
 
   useEffect(() => {
-    const url = process.env.NEXT_PUBLIC_KONDUITE_WS_URL;
-    if (!url) return;
+    const base = process.env.NEXT_PUBLIC_KONDUITE_WS_URL;
+    if (!base) return;
+    const url = `${base.replace(/\/$/, "")}/api/v1/ws`;
     let stopped = false;
     let socket: WebSocket | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -30,7 +31,7 @@ export function useMessageHints(conversationId: string, onHint: () => void) {
       const t = await wsTicketAction().catch(() => ({ ok: false as const }));
       if (stopped) return;
       if (!t.ok) return reconnect();
-      const ws = new WebSocket(url!);
+      const ws = new WebSocket(url);
       socket = ws;
       ws.onopen = () => ws.send(JSON.stringify({ type: "auth", ticket: t.ticket }));
       ws.onmessage = (e) => {
