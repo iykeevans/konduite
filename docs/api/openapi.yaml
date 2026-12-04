@@ -1412,6 +1412,51 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/ws/tickets:
+    post:
+      summary: Issue a single-use ticket for the dashboard WebSocket.
+      description: |
+        A browser cannot set an Authorization header on a WebSocket, and the
+        JWT must not go in a URL, so the socket is opened with this ticket as
+        its first frame. The ticket is bound to the caller, expires after
+        `expires_in` seconds and works once. See
+        docs/protocols/dashboard-websocket.md.
+      responses:
+        "201":
+          description: A new ticket. The response is not cacheable.
+          headers:
+            Cache-Control:
+              schema: { type: string, example: no-store }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [ticket, expires_in]
+                    properties:
+                      ticket: { type: string }
+                      expires_in: { type: integer, description: Seconds until the ticket expires. }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+  /api/v1/ws:
+    get:
+      summary: Dashboard WebSocket upgrade (live workspace events).
+      description: |
+        Upgrades to a WebSocket. Authentication is not a Bearer token: send
+        `{"type":"auth","ticket":"..."}` as the first frame within 5 seconds,
+        using a ticket from POST /api/v1/ws/tickets. The server then pushes
+        the allow-listed workspace events the user may see. Frames and close
+        codes are in docs/protocols/dashboard-websocket.md. The Origin must
+        match the API host or `DASHBOARD_ORIGINS`.
+      security: []
+      responses:
+        "101":
+          description: Switching protocols.
+        "403":
+          description: The Origin is not allowed.
   /v1/runtime/token:
     post:
       summary: Exchange a runtime refresh credential for a 15-minute access token.

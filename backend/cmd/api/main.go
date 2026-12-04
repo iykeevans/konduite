@@ -33,6 +33,7 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/platform/server"
 	"github.com/iykeevans/konduite/backend/internal/projectmembers"
 	"github.com/iykeevans/konduite/backend/internal/projects"
+	"github.com/iykeevans/konduite/backend/internal/realtime"
 	"github.com/iykeevans/konduite/backend/internal/runtimes"
 	"github.com/iykeevans/konduite/backend/internal/store"
 	"github.com/iykeevans/konduite/backend/internal/workspaces"
@@ -94,12 +95,22 @@ func run() error {
 		Subscriber: bus,
 	})
 
+	dashboard, err := realtime.New(realtime.Config{
+		Tickets:        realtime.NewTickets(30 * time.Second),
+		Authz:          az,
+		Subscriber:     bus,
+		OriginPatterns: cfg.DashboardOrigins,
+	})
+	if err != nil {
+		return err
+	}
+
 	srv := &http.Server{
 		Handler: api.NewRouter(api.Deps{
 			ReadinessChecks: map[string]api.Check{"postgres": db.Check(pool)},
 			Authenticate:    auth.Middleware(auth.NewVerifier(auth.SupabaseOptions(cfg.SupabaseURL))),
-			Routes:          []func(chi.Router){runtimeHandler.Routes, workspaceHandler.Routes, projectHandler.Routes, conversationHandler.Routes, messageHandler.Routes, memberHandler.Routes, projectMemberHandler.Routes, dlqHandler.Routes, agentHandler.Routes},
-			PublicRoutes:    []func(chi.Router){runtimeHandler.TokenRoutes, agentHandler.RuntimeRoutes, runtimeGateway.Routes},
+			Routes:          []func(chi.Router){runtimeHandler.Routes, workspaceHandler.Routes, projectHandler.Routes, conversationHandler.Routes, messageHandler.Routes, memberHandler.Routes, projectMemberHandler.Routes, dlqHandler.Routes, agentHandler.Routes, dashboard.TicketRoutes},
+			PublicRoutes:    []func(chi.Router){runtimeHandler.TokenRoutes, agentHandler.RuntimeRoutes, runtimeGateway.Routes, dashboard.Routes},
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       120 * time.Second,
@@ -114,6 +125,9 @@ func run() error {
 	defer cancel()
 	if err := runtimeGateway.Shutdown(gwCtx); err != nil {
 		slog.Warn("runtime connections did not close in time", "error", err)
+	}
+	if err := dashboard.Shutdown(gwCtx); err != nil {
+		slog.Warn("dashboard connections did not close in time", "error", err)
 	}
 	if serveErr != nil {
 		return serveErr
