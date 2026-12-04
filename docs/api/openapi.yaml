@@ -1018,6 +1018,114 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /api/v1/notifications:
+    get:
+      summary: List the caller's notifications in a workspace, newest first.
+      description: |
+        Notifications are per user: a caller only ever sees their own, and only
+        in workspaces they belong to (non-members get 404). They carry ids and a
+        `kind`, never message text; load `resource_id` to show the content.
+        Kinds today: `message` (a message in a conversation you take part in,
+        sent by someone else).
+      parameters:
+        - { name: workspace_id, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: unread, in: query, description: "When true, only notifications not yet marked read.", schema: { type: boolean, default: false } }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of notifications.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Notification" }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: The workspace does not exist or the caller is not a member.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: workspace_id missing or not a UUID, or a bad unread, limit or cursor (details.fields).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/notifications/{id}/read:
+    post:
+      summary: Mark one of the caller's notifications read.
+      description: |
+        Idempotent: marking a read notification returns it with its original
+        `read_at`. Another user's notification, an unknown id, a malformed id,
+        and one in a workspace the caller has left all return the same 404.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The notification, with `read_at` set.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/Notification" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: No such notification for the caller.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/notifications/read-all:
+    post:
+      summary: Mark all of the caller's unread notifications in a workspace read.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [workspace_id]
+              properties:
+                workspace_id: { type: string, format: uuid }
+      responses:
+        "200":
+          description: How many notifications were marked.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [marked]
+                    properties:
+                      marked: { type: integer, minimum: 0 }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: The workspace does not exist or the caller is not a member.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: Malformed body or workspace_id missing or not a UUID (details.fields).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /api/v1/conversations:
     post:
       summary: Start a conversation in a workspace.
@@ -1790,6 +1898,18 @@ components:
       required: [data]
       properties:
         data: { $ref: "#/components/schemas/Agent" }
+    Notification:
+      type: object
+      required: [id, workspace_id, kind, event_type, resource_type, resource_id, created_at, read_at]
+      properties:
+        id: { type: string, format: uuid }
+        workspace_id: { type: string, format: uuid }
+        kind: { type: string, description: "What needs attention, such as `message`. New kinds are added without a version bump.", examples: [message] }
+        event_type: { type: string, description: The event that caused it., examples: [message.created] }
+        resource_type: { type: string, description: What resource_id points at., examples: [message] }
+        resource_id: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        read_at: { type: [string, "null"], format: date-time }
     Conversation:
       type: object
       required: [id, workspace_id, project_id, title, created_by, last_seq, created_at, updated_at]

@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/iykeevans/konduite/backend/internal/deliveries"
+	"github.com/iykeevans/konduite/backend/internal/notifications"
 	"github.com/iykeevans/konduite/backend/internal/outbox"
 	"github.com/iykeevans/konduite/backend/internal/platform/config"
 	"github.com/iykeevans/konduite/backend/internal/platform/db"
@@ -58,6 +59,13 @@ func run() error {
 	router := deliveries.NewRouter(pool, slog.Default())
 	if err := reg.Add("message-router", func(ctx context.Context) error {
 		return bus.Consume(ctx, deliveries.ConsumerSpec(slog.Default()), router.Handle)
+	}); err != nil {
+		return err
+	}
+
+	notifier := notifications.NewConsumer(pool, slog.Default())
+	if err := reg.Add("notifications", func(ctx context.Context) error {
+		return bus.Consume(ctx, notifications.ConsumerSpec(slog.Default()), notifier.Handle)
 	}); err != nil {
 		return err
 	}
