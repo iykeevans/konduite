@@ -168,6 +168,29 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/runtimes/{runtimeID}/revoke:
+    post:
+      summary: Revoke a runtime's credential.
+      description: Owners and admins can revoke any runtime in the workspace, a developer only their own. The runtime can no longer exchange its credential or connect, and a live connection closes with code 4004. Revoking an already revoked runtime is a quiet 204.
+      parameters:
+        - { name: runtimeID, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204":
+          description: The runtime is revoked.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The caller's role cannot revoke this runtime.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No such runtime, a malformed id, or a runtime in a workspace the caller is not a member of. All get the same response.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /api/v1/agents:
     post:
       summary: Register an agent on one of your runtimes before it connects.

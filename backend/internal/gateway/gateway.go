@@ -49,6 +49,9 @@ const (
 	StatusReplaced websocket.StatusCode = 4002
 	// StatusRuntimeNotFound: the token's runtime no longer exists.
 	StatusRuntimeNotFound websocket.StatusCode = 4003
+	// StatusRevoked: the runtime's credential was revoked. The runtime must
+	// not reconnect until it logs in again.
+	StatusRevoked websocket.StatusCode = 4004
 )
 
 const (
@@ -97,6 +100,12 @@ type Receiver interface {
 	Receive(ctx context.Context, c *Conn, f contracts.Frame) error
 }
 
+// CredentialChecker says whether a runtime still has a refresh credential.
+// runtimes.Service is the production implementation.
+type CredentialChecker interface {
+	Active(ctx context.Context, runtimeID uuid.UUID) (bool, error)
+}
+
 // Config wires a Gateway. Verify, Agents and Subscriber are required; nil
 // Deliverer and Receiver get Unwired. Zero durations get the defaults.
 type Config struct {
@@ -105,6 +114,10 @@ type Config struct {
 	Subscriber Subscriber
 	Deliverer  Deliverer
 	Receiver   Receiver
+	// Credentials, when set, rejects revoked runtimes at connect time and
+	// again once subscribed. Access tokens outlive a revocation, so
+	// production always sets it.
+	Credentials CredentialChecker
 
 	HelloTimeout time.Duration // default 5s (ADR-007)
 	PingInterval time.Duration // default 30s
@@ -216,6 +229,18 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		httpx.Error(w, r, errs.Unauthenticated("invalid runtime access token"))
 		return
+	}
+
+	if g.cfg.Credentials != nil {
+		active, err := g.cfg.Credentials.Active(r.Context(), claims.RuntimeID)
+		if err != nil {
+			httpx.Error(w, r, err)
+			return
+		}
+		if !active {
+			httpx.Error(w, r, errs.Unauthenticated("invalid runtime access token"))
+			return
+		}
 	}
 
 	ws, err := websocket.Accept(w, r, nil)
