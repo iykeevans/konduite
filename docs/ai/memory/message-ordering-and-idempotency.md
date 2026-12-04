@@ -25,6 +25,6 @@ Decided in MSG-002 (#52), 2026-11-20. Code: `backend/internal/messages`, `backen
 - **Senders are auto-joined, not refused.** Anyone allowed to contribute could add themselves via the participants API anyway, so a 403 for non-participants would only add a round trip; joining in the same tx guarantees MSG-007 routes replies to them. Joining happens only when the message is created, not on a retry.
 - **Sender is always the user principal**; a non-user principal gets 404 (agents posting need their own path once SEC-003 grants exist). API clients may send `text` or `task`, never `system`.
 - **Idempotency key comes from the `Idempotency-Key` header** (standard retry-middleware shape, keeps the body pure content). Absent, the service generates a UUID, so that request cannot be deduplicated; clients that retry must send one.
-- **`GET .../messages`** pages by sequence number: `after_seq` (public, for resuming) or the opaque `cursor` (`{"after_seq": n}`), not both. Minimal on purpose; MSG-011 owns stronger ordering/replay guarantees.
+- **`GET .../messages`** pages by sequence number: `after_seq` (public, for resuming) or the opaque `cursor` (`{"after_seq": n}`), not both. `?parent_id=` (MSG-011) narrows the page to a message's direct replies, filtered in SQL, same seq order and cursor; an unknown parent is an empty page, a malformed one is 422.
 
 Related: [[domain-handler-pattern]], [[user-ids-have-no-auth-fk]], [[workspace-authorization]]
