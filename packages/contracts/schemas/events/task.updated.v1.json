@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/iykeevans/konduite/packages/contracts/schemas/events/task.updated.v1.json",
+  "title": "TaskUpdated",
+  "description": "A task changed. Names the fields that changed and the resulting status; consumers read the task by id.",
+  "type": "object",
+  "required": ["task_id", "project_id", "status", "changed"],
+  "additionalProperties": false,
+  "properties": {
+    "task_id": { "type": "string", "format": "uuid" },
+    "project_id": { "type": "string", "format": "uuid" },
+    "conversation_id": { "type": "string", "format": "uuid" },
+    "status": { "type": "string", "enum": ["todo", "in_progress", "done", "cancelled"] },
+    "changed": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "enum": ["title", "description", "status", "conversation_id"] }
+    }
+  }
+}

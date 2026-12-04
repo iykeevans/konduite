@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/iykeevans/konduite/packages/contracts/schemas/events/blocker.resolved.v1.json",
+  "title": "BlockerResolved",
+  "description": "A blocker was resolved. Carries ids only: consumers read the blocker by id.",
+  "type": "object",
+  "required": ["blocker_id", "project_id", "resolved_by"],
+  "additionalProperties": false,
+  "properties": {
+    "blocker_id": { "type": "string", "format": "uuid" },
+    "project_id": { "type": "string", "format": "uuid" },
+    "conversation_id": { "type": "string", "format": "uuid" },
+    "resolved_by": {
+      "title": "BlockerResolver",
+      "type": "object",
+      "required": ["type", "id"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "type": "string", "enum": ["user", "agent"] },
+        "id": { "type": "string", "format": "uuid" }
+      }
+    }
+  }
+}
