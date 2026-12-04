@@ -25,7 +25,8 @@ export function useDashboardEvents(opts: {
   onEvent: (e: DashboardEvent) => void;
   onReconnect?: () => void;
 }): ConnectionState {
-  const wsUrl = process.env.NEXT_PUBLIC_KONDUITE_WS_URL;
+  const wsBase = process.env.NEXT_PUBLIC_KONDUITE_WS_URL;
+  const wsUrl = wsBase ? `${wsBase.replace(/\/$/, "")}/api/v1/ws` : undefined;
   const [state, setState] = useState<ConnectionState>(wsUrl ? "connecting" : "unconfigured");
   const handlers = useRef(opts);
   useEffect(() => {

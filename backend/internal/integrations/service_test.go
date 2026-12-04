@@ -21,21 +21,25 @@ import (
 const botToken = "xoxb-super-secret-bot-token" //nolint:gosec // fake token for tests
 
 type fakeRepo struct {
-	mu           sync.Mutex
-	roles        map[[2]uuid.UUID]authz.Role
-	states       map[string]stateRow
-	stored       map[uuid.UUID]integrations.Stored
-	audits       []string
-	failSaveWith error
+	mu            sync.Mutex
+	roles         map[[2]uuid.UUID]authz.Role
+	states        map[string]stateRow
+	stored        map[uuid.UUID]integrations.Stored
+	audits        []string
+	failSaveWith  error
+	conversations map[uuid.UUID]uuid.UUID
+	mappings      map[uuid.UUID]integrations.Mapping
 }
 
 type stateRow struct{ workspaceID, userID uuid.UUID }
 
 func newFakeRepo() *fakeRepo {
 	return &fakeRepo{
-		roles:  map[[2]uuid.UUID]authz.Role{},
-		states: map[string]stateRow{},
-		stored: map[uuid.UUID]integrations.Stored{},
+		roles:         map[[2]uuid.UUID]authz.Role{},
+		states:        map[string]stateRow{},
+		stored:        map[uuid.UUID]integrations.Stored{},
+		conversations: map[uuid.UUID]uuid.UUID{},
+		mappings:      map[uuid.UUID]integrations.Mapping{},
 	}
 }
 

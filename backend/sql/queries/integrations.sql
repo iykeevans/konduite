@@ -30,3 +30,23 @@ SELECT * FROM integrations WHERE id = $1;
 
 -- name: DeleteIntegration :one
 DELETE FROM integrations WHERE id = $1 RETURNING workspace_id, provider, external_id, external_name;
+
+-- name: InsertIntegrationMapping :one
+INSERT INTO integration_mappings (integration_id, workspace_id, kind, external_id, conversation_id, user_id, mode, created_by)
+VALUES (@integration_id, @workspace_id, @kind, @external_id, @conversation_id, @user_id, @mode, @created_by)
+RETURNING *;
+
+-- name: ListIntegrationMappings :many
+SELECT * FROM integration_mappings WHERE integration_id = $1 ORDER BY kind, external_id;
+
+-- name: GetIntegrationMapping :one
+SELECT * FROM integration_mappings WHERE id = @id AND integration_id = @integration_id FOR UPDATE;
+
+-- name: UpdateIntegrationMappingMode :one
+UPDATE integration_mappings
+SET mode = @mode, updated_at = now()
+WHERE id = @id AND integration_id = @integration_id AND kind = 'channel'
+RETURNING *;
+
+-- name: DeleteIntegrationMapping :one
+DELETE FROM integration_mappings WHERE id = @id AND integration_id = @integration_id RETURNING *;

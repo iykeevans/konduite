@@ -276,6 +276,16 @@ func (q *Queries) LockRuntimeForAgentSync(ctx context.Context, id uuid.UUID) (uu
 	return workspace_id, err
 }
 
+const markRuntimeAgentsOffline = `-- name: MarkRuntimeAgentsOffline :exec
+UPDATE agents SET status = 'offline', updated_at = now()
+WHERE runtime_id = $1 AND status <> 'offline'
+`
+
+func (q *Queries) MarkRuntimeAgentsOffline(ctx context.Context, runtimeID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, markRuntimeAgentsOffline, runtimeID)
+	return err
+}
+
 const markUnannouncedAgentsOffline = `-- name: MarkUnannouncedAgentsOffline :exec
 UPDATE agents SET status = 'offline', updated_at = now()
 WHERE runtime_id = $1 AND status <> 'offline' AND NOT (id = ANY($2::uuid[]))

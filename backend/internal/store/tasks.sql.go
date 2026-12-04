@@ -12,6 +12,30 @@ import (
 	"github.com/google/uuid"
 )
 
+const assigneeUserCanWorkOnProject = `-- name: AssigneeUserCanWorkOnProject :one
+SELECT EXISTS (
+    SELECT 1
+    FROM projects p
+    JOIN workspace_members wm ON wm.workspace_id = p.workspace_id AND wm.user_id = $1
+    LEFT JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = $1
+    WHERE p.id = $2
+      AND (wm.role = ANY($3::text[]) OR pm.user_id IS NOT NULL)
+)
+`
+
+type AssigneeUserCanWorkOnProjectParams struct {
+	UserID        uuid.UUID
+	ProjectID     uuid.UUID
+	ImplicitRoles []string
+}
+
+func (q *Queries) AssigneeUserCanWorkOnProject(ctx context.Context, arg AssigneeUserCanWorkOnProjectParams) (bool, error) {
+	row := q.db.QueryRow(ctx, assigneeUserCanWorkOnProject, arg.UserID, arg.ProjectID, arg.ImplicitRoles)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const getProjectWorkspace = `-- name: GetProjectWorkspace :one
 SELECT workspace_id FROM projects WHERE id = $1
 `
@@ -24,7 +48,7 @@ func (q *Queries) GetProjectWorkspace(ctx context.Context, id uuid.UUID) (uuid.U
 }
 
 const getTask = `-- name: GetTask :one
-SELECT id, workspace_id, project_id, conversation_id, title, description, status, created_by, created_at, updated_at FROM tasks WHERE id = $1
+SELECT id, workspace_id, project_id, conversation_id, title, description, status, created_by, created_at, updated_at, assignee_type, assignee_id FROM tasks WHERE id = $1
 `
 
 func (q *Queries) GetTask(ctx context.Context, id uuid.UUID) (Task, error) {
@@ -41,14 +65,16 @@ func (q *Queries) GetTask(ctx context.Context, id uuid.UUID) (Task, error) {
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AssigneeType,
+		&i.AssigneeID,
 	)
 	return i, err
 }
 
 const insertTask = `-- name: InsertTask :one
-INSERT INTO tasks (workspace_id, project_id, conversation_id, title, description, status, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING id, workspace_id, project_id, conversation_id, title, description, status, created_by, created_at, updated_at
+INSERT INTO tasks (workspace_id, project_id, conversation_id, title, description, status, created_by, assignee_type, assignee_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+RETURNING id, workspace_id, project_id, conversation_id, title, description, status, created_by, created_at, updated_at, assignee_type, assignee_id
 `
 
 type InsertTaskParams struct {
@@ -59,6 +85,8 @@ type InsertTaskParams struct {
 	Description    string
 	Status         string
 	CreatedBy      uuid.UUID
+	AssigneeType   *string
+	AssigneeID     *uuid.UUID
 }
 
 func (q *Queries) InsertTask(ctx context.Context, arg InsertTaskParams) (Task, error) {
@@ -70,6 +98,8 @@ func (q *Queries) InsertTask(ctx context.Context, arg InsertTaskParams) (Task, e
 		arg.Description,
 		arg.Status,
 		arg.CreatedBy,
+		arg.AssigneeType,
+		arg.AssigneeID,
 	)
 	var i Task
 	err := row.Scan(
@@ -83,12 +113,14 @@ func (q *Queries) InsertTask(ctx context.Context, arg InsertTaskParams) (Task, e
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AssigneeType,
+		&i.AssigneeID,
 	)
 	return i, err
 }
 
 const listProjectTasks = `-- name: ListProjectTasks :many
-SELECT id, workspace_id, project_id, conversation_id, title, description, status, created_by, created_at, updated_at FROM tasks
+SELECT id, workspace_id, project_id, conversation_id, title, description, status, created_by, created_at, updated_at, assignee_type, assignee_id FROM tasks
 WHERE project_id = $1
   AND (created_at, id) > ($2::timestamptz, $3::uuid)
   AND ($4::text = '' OR status = $4::text)
@@ -135,6 +167,8 @@ func (q *Queries) ListProjectTasks(ctx context.Context, arg ListProjectTasksPara
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.AssigneeType,
+			&i.AssigneeID,
 		); err != nil {
 			return nil, err
 		}
@@ -147,7 +181,7 @@ func (q *Queries) ListProjectTasks(ctx context.Context, arg ListProjectTasksPara
 }
 
 const lockTask = `-- name: LockTask :one
-SELECT id, workspace_id, project_id, conversation_id, title, description, status, created_by, created_at, updated_at FROM tasks WHERE id = $1 FOR UPDATE
+SELECT id, workspace_id, project_id, conversation_id, title, description, status, created_by, created_at, updated_at, assignee_type, assignee_id FROM tasks WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockTask(ctx context.Context, id uuid.UUID) (Task, error) {
@@ -164,15 +198,18 @@ func (q *Queries) LockTask(ctx context.Context, id uuid.UUID) (Task, error) {
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AssigneeType,
+		&i.AssigneeID,
 	)
 	return i, err
 }
 
 const updateTask = `-- name: UpdateTask :one
 UPDATE tasks
-SET title = $2, description = $3, status = $4, conversation_id = $5, updated_at = now()
+SET title = $2, description = $3, status = $4, conversation_id = $5,
+    assignee_type = $6, assignee_id = $7, updated_at = now()
 WHERE id = $1
-RETURNING id, workspace_id, project_id, conversation_id, title, description, status, created_by, created_at, updated_at
+RETURNING id, workspace_id, project_id, conversation_id, title, description, status, created_by, created_at, updated_at, assignee_type, assignee_id
 `
 
 type UpdateTaskParams struct {
@@ -181,6 +218,8 @@ type UpdateTaskParams struct {
 	Description    string
 	Status         string
 	ConversationID *uuid.UUID
+	AssigneeType   *string
+	AssigneeID     *uuid.UUID
 }
 
 func (q *Queries) UpdateTask(ctx context.Context, arg UpdateTaskParams) (Task, error) {
@@ -190,6 +229,8 @@ func (q *Queries) UpdateTask(ctx context.Context, arg UpdateTaskParams) (Task, e
 		arg.Description,
 		arg.Status,
 		arg.ConversationID,
+		arg.AssigneeType,
+		arg.AssigneeID,
 	)
 	var i Task
 	err := row.Scan(
@@ -203,6 +244,8 @@ func (q *Queries) UpdateTask(ctx context.Context, arg UpdateTaskParams) (Task, e
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AssigneeType,
+		&i.AssigneeID,
 	)
 	return i, err
 }

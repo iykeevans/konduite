@@ -2,12 +2,14 @@ package runtimes
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/iykeevans/konduite/backend/internal/events"
 	"github.com/iykeevans/konduite/backend/internal/platform/db"
 	"github.com/iykeevans/konduite/backend/internal/store"
 )
@@ -89,6 +91,32 @@ func (r postgresRepository) TouchCredential(ctx context.Context, id uuid.UUID) e
 	return store.New(r.pool).TouchRuntimeCredential(ctx, id)
 }
 
-func (r postgresRepository) DeleteCredential(ctx context.Context, id uuid.UUID) error {
-	return store.New(r.pool).DeleteRuntimeCredential(ctx, id)
+func (r postgresRepository) Revoke(ctx context.Context, rev Revocation) (bool, error) {
+	var revoked bool
+	err := db.WithTx(ctx, r.pool, func(ctx context.Context, tx pgx.Tx) error {
+		q := store.New(tx)
+		n, err := q.DeleteRuntimeCredentials(ctx, rev.RuntimeID)
+		if err != nil || n == 0 {
+			return err
+		}
+		revoked = true
+		meta, err := json.Marshal(map[string]string{"runtime_id": rev.RuntimeID.String()})
+		if err != nil {
+			return err
+		}
+		if err := q.InsertAuditLog(ctx, store.InsertAuditLogParams{
+			WorkspaceID:  &rev.WorkspaceID,
+			ActorType:    rev.ActorType,
+			ActorID:      &rev.ActorID,
+			Action:       "runtime.revoked",
+			ResourceType: "runtime",
+			ResourceID:   &rev.RuntimeID,
+			Metadata:     meta,
+		}); err != nil {
+			return err
+		}
+		_, err = events.Enqueue(ctx, q, RevokedEvent(rev))
+		return err
+	})
+	return revoked && err == nil, err
 }

@@ -38,6 +38,10 @@ type taskJSON struct {
 	Description    string  `json:"description"`
 	Status         string  `json:"status"`
 	CreatedBy      string  `json:"created_by"`
+	Assignee       *struct {
+		Type string `json:"type"`
+		ID   string `json:"id"`
+	} `json:"assignee"`
 }
 
 func router(f fixture, user *auth.Principal) http.Handler {
@@ -203,5 +207,57 @@ func TestListOverHTTPPaginates(t *testing.T) {
 	rec, _ = call(t, h, http.MethodGet, f.tasksURL()+"?conversation_id=nope", "")
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("bad conversation filter: %d", rec.Code)
+	}
+}
+
+func TestAssignOverHTTP(t *testing.T) {
+	f := newFixture(t)
+	maint := f.projectMember(authz.ProjectRoleMaintainer)
+	user := uuid.NewString()
+	h := router(f, &maint)
+
+	rec, resp := call(t, h, http.MethodPost, f.tasksURL(), `{"title":"t","assignee":{"type":"user","id":"`+user+`"}}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create = %d (%s)", rec.Code, rec.Body)
+	}
+	got := decodeData[taskJSON](t, resp)
+	if got.Assignee == nil || got.Assignee.Type != "user" || got.Assignee.ID != user {
+		t.Fatalf("assignee = %+v", got.Assignee)
+	}
+
+	agent := uuid.NewString()
+	rec, resp = call(t, h, http.MethodPatch, "/api/v1/tasks/"+got.ID, `{"assignee":{"type":"agent","id":"`+agent+`"}}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reassign = %d (%s)", rec.Code, rec.Body)
+	}
+	if a := decodeData[taskJSON](t, resp).Assignee; a == nil || a.Type != "agent" || a.ID != agent {
+		t.Fatalf("assignee = %+v", a)
+	}
+
+	rec, resp = call(t, h, http.MethodPatch, "/api/v1/tasks/"+got.ID, `{"title":"renamed"}`)
+	if a := decodeData[taskJSON](t, resp).Assignee; rec.Code != http.StatusOK || a == nil {
+		t.Fatalf("absent assignee must keep it: %d %+v", rec.Code, a)
+	}
+
+	rec, resp = call(t, h, http.MethodPatch, "/api/v1/tasks/"+got.ID, `{"assignee":null}`)
+	if a := decodeData[taskJSON](t, resp).Assignee; rec.Code != http.StatusOK || a != nil {
+		t.Fatalf("null must unassign: %d %+v", rec.Code, a)
+	}
+}
+
+func TestAssignErrorsOverHTTP(t *testing.T) {
+	f := newFixture(t)
+	maint := f.projectMember(authz.ProjectRoleMaintainer)
+	h := router(f, &maint)
+	for name, body := range map[string]string{
+		"unknown type": `{"title":"t","assignee":{"type":"team","id":"` + uuid.NewString() + `"}}`,
+		"bad id":       `{"title":"t","assignee":{"type":"user","id":"nope"}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec, _ := call(t, h, http.MethodPost, f.tasksURL(), body)
+			if rec.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("status = %d (%s)", rec.Code, rec.Body)
+			}
+		})
 	}
 }
