@@ -27,9 +27,14 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/iykeevans/konduite/backend/internal/events"
 	"github.com/iykeevans/konduite/backend/internal/platform/db"
+	"github.com/iykeevans/konduite/backend/internal/platform/log"
+	"github.com/iykeevans/konduite/backend/internal/platform/telemetry"
 	"github.com/iykeevans/konduite/backend/internal/store"
 )
 
@@ -210,7 +215,12 @@ func (r *Relay) publish(ctx context.Context, row store.ClaimOutboxBatchRow) erro
 	if row.Subject != nil {
 		subject = *row.Subject
 	}
+	ctx, span := telemetry.Tracer().Start(telemetry.Unmarshal(ctx, row.TraceContext), "outbox.publish",
+		trace.WithSpanKind(trace.SpanKindProducer),
+		trace.WithAttributes(attribute.String("messaging.destination.name", subject), attribute.String("event.id", row.ID.String())))
+	defer span.End()
 	if err := r.pub.Publish(ctx, subject, row.ID.String(), row.Payload); err != nil {
+		span.SetStatus(codes.Error, log.Scrub(err.Error()))
 		return fmt.Errorf("publish outbox event %s: %w", row.ID, err)
 	}
 	return nil

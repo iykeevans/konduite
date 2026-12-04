@@ -14,6 +14,7 @@ x-backend-env: &backend-env
   NATS_URL: ${NATS_URL:?set NATS_URL}
   RUNTIME_TOKEN_SIGNING_KEY: ${RUNTIME_TOKEN_SIGNING_KEY:?set RUNTIME_TOKEN_SIGNING_KEY}
   PLATFORM_ADMIN_USER_IDS: ${PLATFORM_ADMIN_USER_IDS:-}
+  DASHBOARD_ORIGINS: ${DASHBOARD_ORIGINS:-}
 
 services:
   # One-shot: applies pending goose migrations. Run it first (see the runbook);

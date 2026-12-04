@@ -12,8 +12,12 @@ import (
 
 	natsgo "github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/iykeevans/konduite/backend/internal/platform/log"
+	"github.com/iykeevans/konduite/backend/internal/platform/telemetry"
 )
 
 // Headers on a dead-lettered message. HeaderEventID is also set on a replay,
@@ -220,7 +224,16 @@ func (c *Client) handle(ctx context.Context, s ConsumerSpec, h Handler, msg jets
 	if d.Attempt > s.MaxDeliver {
 		herr, out = errors.New("no result from the final attempt: the handler crashed or overran the ack wait"), deadLetter
 	} else {
-		herr = call(context.WithoutCancel(ctx), s.AckWait, h, d)
+		spanCtx, span := telemetry.Tracer().Start(
+			telemetry.ExtractHeader(context.WithoutCancel(ctx), msg.Headers()), s.Durable+" process",
+			trace.WithSpanKind(trace.SpanKindConsumer),
+			trace.WithAttributes(attribute.String("messaging.destination.name", d.Subject),
+				attribute.String("event.id", d.EventID), attribute.Int("messaging.attempt", d.Attempt)))
+		herr = call(spanCtx, s.AckWait, h, d)
+		if herr != nil {
+			span.SetStatus(codes.Error, log.Scrub(herr.Error()))
+		}
+		span.End()
 		out, delay = decide(herr, d.Attempt, s.MaxDeliver, s.Backoff)
 	}
 

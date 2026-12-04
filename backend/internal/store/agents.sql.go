@@ -132,17 +132,25 @@ func (q *Queries) InsertRegisteredAgent(ctx context.Context, arg InsertRegistere
 
 const listAgents = `-- name: ListAgents :many
 SELECT id, workspace_id, runtime_id, provider, name, version, capabilities, status, last_seen_at, created_at, updated_at, display_name, description, last_active_at FROM agents
-WHERE workspace_id = $1
+WHERE agents.workspace_id = $1
   AND ($2::uuid IS NULL OR runtime_id = $2::uuid)
-  AND ($3::timestamptz IS NULL
-       OR (created_at, id) < ($3::timestamptz, $4::uuid))
+  AND ($3::text IS NULL OR provider = $3::text)
+  AND ($4::text IS NULL OR status = $4::text)
+  AND ($5::uuid IS NULL
+       OR EXISTS (SELECT 1 FROM agent_project_access g
+                  WHERE g.agent_id = agents.id AND g.project_id = $5::uuid))
+  AND ($6::timestamptz IS NULL
+       OR (created_at, id) < ($6::timestamptz, $7::uuid))
 ORDER BY created_at DESC, id DESC
-LIMIT $5
+LIMIT $8
 `
 
 type ListAgentsParams struct {
 	WorkspaceID    uuid.UUID
 	RuntimeID      *uuid.UUID
+	Provider       *string
+	Status         *string
+	ProjectID      *uuid.UUID
 	AfterCreatedAt *time.Time
 	AfterID        *uuid.UUID
 	RowLimit       int32
@@ -152,6 +160,9 @@ func (q *Queries) ListAgents(ctx context.Context, arg ListAgentsParams) ([]Agent
 	rows, err := q.db.Query(ctx, listAgents,
 		arg.WorkspaceID,
 		arg.RuntimeID,
+		arg.Provider,
+		arg.Status,
+		arg.ProjectID,
 		arg.AfterCreatedAt,
 		arg.AfterID,
 		arg.RowLimit,

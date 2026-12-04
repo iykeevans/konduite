@@ -93,6 +93,16 @@ func (r postgresRepository) List(ctx context.Context, f ListFilter) ([]Agent, er
 	if f.RuntimeID != uuid.Nil {
 		params.RuntimeID = &f.RuntimeID
 	}
+	if f.Provider != "" {
+		params.Provider = &f.Provider
+	}
+	if f.Status != "" {
+		status := string(f.Status)
+		params.Status = &status
+	}
+	if f.ProjectID != uuid.Nil {
+		params.ProjectID = &f.ProjectID
+	}
 	if f.After != nil {
 		params.AfterCreatedAt, params.AfterID = &f.After.CreatedAt, &f.After.ID
 	}
