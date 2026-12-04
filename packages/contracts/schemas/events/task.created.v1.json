@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/iykeevans/konduite/packages/contracts/schemas/events/task.created.v1.json",
+  "title": "TaskCreated",
+  "description": "A task was created in a project. Carries ids and status, not the title or description: consumers read the task by id.",
+  "type": "object",
+  "required": ["task_id", "project_id", "status", "created_by"],
+  "additionalProperties": false,
+  "properties": {
+    "task_id": { "type": "string", "format": "uuid" },
+    "project_id": { "type": "string", "format": "uuid" },
+    "conversation_id": { "type": "string", "format": "uuid" },
+    "status": { "type": "string", "enum": ["todo", "in_progress", "done", "cancelled"] },
+    "created_by": { "type": "string", "format": "uuid" }
+  }
+}

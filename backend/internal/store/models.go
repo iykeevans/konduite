@@ -164,6 +164,19 @@ type RuntimeCredential struct {
 	LastUsedAt *time.Time
 }
 
+type Task struct {
+	ID             uuid.UUID
+	WorkspaceID    uuid.UUID
+	ProjectID      uuid.UUID
+	ConversationID *uuid.UUID
+	Title          string
+	Description    string
+	Status         string
+	CreatedBy      uuid.UUID
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
 type Workspace struct {
 	ID        uuid.UUID
 	Name      string

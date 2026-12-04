@@ -35,6 +35,7 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/projects"
 	"github.com/iykeevans/konduite/backend/internal/runtimes"
 	"github.com/iykeevans/konduite/backend/internal/store"
+	"github.com/iykeevans/konduite/backend/internal/tasks"
 	"github.com/iykeevans/konduite/backend/internal/workspaces"
 )
 
@@ -79,6 +80,7 @@ func run() error {
 		runtimes.NewPostgresRepository(pool), az, tokenKey))
 	workspaceHandler := workspaces.NewHandler(workspaces.NewService(workspaces.NewPostgresRepository(pool), az))
 	projectHandler := projects.NewHandler(projects.NewService(projects.NewPostgresRepository(pool), az))
+	taskHandler := tasks.NewHandler(tasks.NewService(tasks.NewPostgresRepository(pool), az))
 	conversationService := conversations.NewService(conversations.NewPostgresRepository(pool), az)
 	conversationHandler := conversations.NewHandler(conversationService)
 	messageHandler := messages.NewHandler(messages.NewService(messages.NewPostgresRepository(pool), conversationService))
@@ -98,7 +100,7 @@ func run() error {
 		Handler: api.NewRouter(api.Deps{
 			ReadinessChecks: map[string]api.Check{"postgres": db.Check(pool)},
 			Authenticate:    auth.Middleware(auth.NewVerifier(auth.SupabaseOptions(cfg.SupabaseURL))),
-			Routes:          []func(chi.Router){runtimeHandler.Routes, workspaceHandler.Routes, projectHandler.Routes, conversationHandler.Routes, messageHandler.Routes, memberHandler.Routes, projectMemberHandler.Routes, dlqHandler.Routes, agentHandler.Routes},
+			Routes:          []func(chi.Router){runtimeHandler.Routes, workspaceHandler.Routes, projectHandler.Routes, taskHandler.Routes, conversationHandler.Routes, messageHandler.Routes, memberHandler.Routes, projectMemberHandler.Routes, dlqHandler.Routes, agentHandler.Routes},
 			PublicRoutes:    []func(chi.Router){runtimeHandler.TokenRoutes, agentHandler.RuntimeRoutes, runtimeGateway.Routes},
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
