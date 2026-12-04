@@ -62,5 +62,6 @@ The runtime records each event it must act on in a local bbolt file (`runtime/in
 | 4001 | No `runtime.hello` within 5 seconds | reconnect |
 | 4002 | Replaced by a newer connection for the same runtime | not reconnect |
 | 4003 | The token's runtime no longer exists | re-login |
+| 4004 | The runtime's credential was revoked | not reconnect, re-login |
 
-Reconnect backoff is RT-006. Revoked tokens stay valid for their lifetime (up to 15 minutes) until RT-010.
+Reconnect backoff is RT-006. A revoked runtime's access token is rejected at connect (401) and at `GET /v1/runtime/self`, and a live connection closes with 4004 when the API instance holding it sees the `runtime.revoked` event.

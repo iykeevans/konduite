@@ -168,6 +168,29 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/runtimes/{runtimeID}/revoke:
+    post:
+      summary: Revoke a runtime's credential.
+      description: Owners and admins can revoke any runtime in the workspace, a developer only their own. The runtime can no longer exchange its credential or connect, and a live connection closes with code 4004. Revoking an already revoked runtime is a quiet 204.
+      parameters:
+        - { name: runtimeID, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204":
+          description: The runtime is revoked.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The caller's role cannot revoke this runtime.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No such runtime, a malformed id, or a runtime in a workspace the caller is not a member of. All get the same response.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /api/v1/agents:
     post:
       summary: Register an agent on one of your runtimes before it connects.
@@ -2389,6 +2412,156 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/integrations/{integrationId}/mappings:
+    get:
+      summary: List an integration's mappings.
+      description: |
+        Owners and admins of the integration's workspace only; other members
+        get 403, and non-members 404. Not paginated: `meta.has_more` is false.
+      parameters:
+        - { name: integrationId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The mappings, channels before users.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/IntegrationMapping" }
+                  meta: { type: object }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The caller's role cannot manage integrations.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "404":
+          description: No such integration, or the caller is not a member of its workspace.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    post:
+      summary: Map a Slack channel to a conversation, or a Slack user to a member.
+      description: |
+        Owners and admins only. The workspace comes from the integration. A
+        `channel` mapping needs `conversation_id` and takes a `mode` (default
+        `mirror`); a `user` mapping needs `user_id` and takes no mode. The
+        conversation must belong to the integration's workspace and the user
+        must be a member of it (422 otherwise). A Slack entity or platform
+        entity that is already mapped by this integration is a 409. Writes an
+        `integration.mapping_created` audit entry in the same transaction.
+      parameters:
+        - { name: integrationId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, external_id]
+              properties:
+                kind: { type: string, enum: [channel, user] }
+                external_id: { type: string, pattern: "^[A-Z0-9]{2,32}$" }
+                conversation_id: { type: string, format: uuid }
+                user_id: { type: string, format: uuid }
+                mode: { type: string, enum: [mirror, trigger] }
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/IntegrationMapping" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The caller's role cannot manage integrations.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "404":
+          description: No such integration, or the caller is not a member of its workspace.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "409":
+          description: Already mapped.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /api/v1/integrations/{integrationId}/mappings/{mappingId}:
+    patch:
+      summary: Switch a channel mapping between mirror and trigger.
+      description: |
+        Owners and admins only. A user mapping has no mode and returns 404.
+        Setting the current mode is a no-op that writes no audit entry.
+      parameters:
+        - { name: integrationId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: mappingId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode]
+              properties:
+                mode: { type: string, enum: [mirror, trigger] }
+      responses:
+        "200":
+          description: The updated mapping.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/IntegrationMapping" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The caller's role cannot manage integrations.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "404":
+          description: No such mapping or integration, or the caller is not a member of the workspace.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          $ref: "#/components/responses/Invalid"
+    delete:
+      summary: Remove a mapping.
+      description: Owners and admins only. Writes an `integration.mapping_deleted` audit entry.
+      parameters:
+        - { name: integrationId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: mappingId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204":
+          description: Removed.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The caller's role cannot manage integrations.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "404":
+          description: No such mapping or integration, or the caller is not a member of the workspace.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
 components:
   securitySchemes:
     bearerAuth:
@@ -2876,3 +3049,23 @@ components:
             history:
               type: array
               items: { $ref: "#/components/schemas/DecisionHistoryEntry" }
+    IntegrationMapping:
+      type: object
+      required: [id, integration_id, kind, external_id, created_by, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        integration_id: { type: string, format: uuid }
+        kind: { type: string, enum: [channel, user] }
+        external_id:
+          type: string
+          pattern: "^[A-Z0-9]{2,32}$"
+          description: The Slack channel or user id. Provider input; it grants nothing by itself.
+        conversation_id: { type: string, format: uuid, description: Set for kind channel. }
+        user_id: { type: string, format: uuid, description: Set for kind user. }
+        mode:
+          type: string
+          enum: [mirror, trigger]
+          description: Set for kind channel only. Mirror copies messages across; trigger lets a Slack message start work.
+        created_by: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }

@@ -12,13 +12,16 @@ import (
 	"github.com/google/uuid"
 )
 
-const deleteRuntimeCredential = `-- name: DeleteRuntimeCredential :exec
-DELETE FROM runtime_credentials WHERE id = $1
+const deleteRuntimeCredentials = `-- name: DeleteRuntimeCredentials :execrows
+DELETE FROM runtime_credentials WHERE runtime_id = $1
 `
 
-func (q *Queries) DeleteRuntimeCredential(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.Exec(ctx, deleteRuntimeCredential, id)
-	return err
+func (q *Queries) DeleteRuntimeCredentials(ctx context.Context, runtimeID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteRuntimeCredentials, runtimeID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const getRuntime = `-- name: GetRuntime :one

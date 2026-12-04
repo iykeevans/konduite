@@ -365,3 +365,42 @@ func TestSelfEndpointRejects(t *testing.T) {
 		})
 	}
 }
+
+func TestUserRevokeEndpoint(t *testing.T) {
+	f := newFixture(t)
+	cred := register(t, f)
+	var runtimeID string
+	{
+		rec, resp := post(t, router(f, &f.user), "/api/v1/runtimes/register", `{"workspace_id":"`+f.workspace.String()+`","name":"second"}`)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("register: %d", rec.Code)
+		}
+		runtimeID, _ = resp.Data["runtime_id"].(string)
+	}
+	stranger := auth.Principal{Kind: auth.KindUser, ID: uuid.New()}
+	tests := []struct {
+		name   string
+		user   *auth.Principal
+		id     string
+		status int
+	}{
+		{"owner of the runtime", &f.user, runtimeID, http.StatusNoContent},
+		{"repeat is quiet", &f.user, runtimeID, http.StatusNoContent},
+		{"not signed in", nil, runtimeID, http.StatusUnauthorized},
+		{"non-member", &stranger, runtimeID, http.StatusNotFound},
+		{"malformed id", &f.user, "nope", http.StatusNotFound},
+		{"unknown id", &f.user, uuid.NewString(), http.StatusNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			router(f, tt.user).ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/runtimes/"+tt.id+"/revoke", nil))
+			if rec.Code != tt.status {
+				t.Errorf("status = %d, want %d", rec.Code, tt.status)
+			}
+		})
+	}
+	if rec, _ := post(t, router(f, nil), "/v1/runtime/token", `{"refresh_credential":"`+cred+`"}`); rec.Code != http.StatusOK {
+		t.Errorf("the other runtime's credential: status = %d, want 200", rec.Code)
+	}
+}
