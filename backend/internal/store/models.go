@@ -127,14 +127,15 @@ type MessageDelivery struct {
 }
 
 type OutboxEvent struct {
-	ID          uuid.UUID
-	EventType   string
-	AggregateID uuid.UUID
-	WorkspaceID *uuid.UUID
-	Payload     json.RawMessage
-	CreatedAt   time.Time
-	PublishedAt *time.Time
-	Subject     *string
+	ID           uuid.UUID
+	EventType    string
+	AggregateID  uuid.UUID
+	WorkspaceID  *uuid.UUID
+	Payload      json.RawMessage
+	CreatedAt    time.Time
+	PublishedAt  *time.Time
+	Subject      *string
+	TraceContext []byte
 }
 
 type Project struct {
