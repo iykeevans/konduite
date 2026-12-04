@@ -33,6 +33,63 @@ type AnnouncedAgent struct {
 	Version *string `json:"version,omitempty,omitzero"`
 }
 
+type BlockerActor struct {
+	// ID corresponds to the JSON schema field "id".
+	ID string `json:"id"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type BlockerCreatedRaisedByType `json:"type"`
+}
+
+// A user or agent raised a blocker on a project. Carries ids only: consumers read
+// the blocker by id, so untrusted text never travels on the bus.
+type BlockerCreated struct {
+	// BlockerID corresponds to the JSON schema field "blocker_id".
+	BlockerID string `json:"blocker_id"`
+
+	// ConversationID corresponds to the JSON schema field "conversation_id".
+	ConversationID *string `json:"conversation_id,omitempty,omitzero"`
+
+	// ProjectID corresponds to the JSON schema field "project_id".
+	ProjectID string `json:"project_id"`
+
+	// RaisedBy corresponds to the JSON schema field "raised_by".
+	RaisedBy BlockerActor `json:"raised_by"`
+}
+
+type BlockerCreatedRaisedByType string
+
+const BlockerCreatedRaisedByTypeAgent BlockerCreatedRaisedByType = "agent"
+const BlockerCreatedRaisedByTypeUser BlockerCreatedRaisedByType = "user"
+
+// A blocker was resolved. Carries ids only: consumers read the blocker by id.
+type BlockerResolved struct {
+	// BlockerID corresponds to the JSON schema field "blocker_id".
+	BlockerID string `json:"blocker_id"`
+
+	// ConversationID corresponds to the JSON schema field "conversation_id".
+	ConversationID *string `json:"conversation_id,omitempty,omitzero"`
+
+	// ProjectID corresponds to the JSON schema field "project_id".
+	ProjectID string `json:"project_id"`
+
+	// ResolvedBy corresponds to the JSON schema field "resolved_by".
+	ResolvedBy BlockerResolver `json:"resolved_by"`
+}
+
+type BlockerResolvedResolvedByType string
+
+const BlockerResolvedResolvedByTypeAgent BlockerResolvedResolvedByType = "agent"
+const BlockerResolvedResolvedByTypeUser BlockerResolvedResolvedByType = "user"
+
+type BlockerResolver struct {
+	// ID corresponds to the JSON schema field "id".
+	ID string `json:"id"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type BlockerResolvedResolvedByType `json:"type"`
+}
+
 // An event published to NATS on subject agenthub.<type>. The workspace comes from
 // the server-side write that produced the event, never from client input.
 type Envelope struct {
