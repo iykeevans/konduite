@@ -60,6 +60,8 @@ const (
 
 	ActionViewConversations  Action = "workspace.conversations.view"
 	ActionCreateConversation Action = "workspace.conversations.create"
+
+	ActionViewNotifications Action = "workspace.notifications.view"
 )
 
 var everyone = []Role{RoleOwner, RoleAdmin, RoleDeveloper, RoleProjectManager}
@@ -80,6 +82,8 @@ var allowed = map[Action][]Role{
 
 	ActionViewConversations:  everyone,
 	ActionCreateConversation: everyone,
+
+	ActionViewNotifications: everyone,
 }
 
 // Resource is what an action targets. Build it with Workspace or Project.

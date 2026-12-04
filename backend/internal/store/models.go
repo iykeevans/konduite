@@ -179,6 +179,19 @@ type MessageDelivery struct {
 	AcknowledgedAt *time.Time
 }
 
+type Notification struct {
+	ID           uuid.UUID
+	WorkspaceID  uuid.UUID
+	UserID       uuid.UUID
+	EventID      uuid.UUID
+	EventType    string
+	Kind         string
+	ResourceType string
+	ResourceID   uuid.UUID
+	CreatedAt    time.Time
+	ReadAt       *time.Time
+}
+
 type OutboxEvent struct {
 	ID           uuid.UUID
 	EventType    string
