@@ -21,6 +21,8 @@ import (
 	"github.com/coder/websocket"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/metric"
 
 	"github.com/iykeevans/konduite/backend/internal/agents"
 	"github.com/iykeevans/konduite/backend/internal/platform/errs"
@@ -99,6 +101,9 @@ type Config struct {
 	PingInterval time.Duration // default 30s
 	PongTimeout  time.Duration // default 10s
 	WriteTimeout time.Duration // default 10s
+
+	MeterProvider metric.MeterProvider // default: the global provider
+	Now           func() time.Time     // default time.Now
 }
 
 // Gateway serves Path. It is safe for concurrent use.
@@ -109,6 +114,8 @@ type Gateway struct {
 	closing  bool
 	sessions map[*Conn]struct{}
 	byID     map[uuid.UUID]*Conn
+	seen     map[uuid.UUID]struct{}
+	metrics  metrics
 	wg       sync.WaitGroup
 }
 
@@ -132,7 +139,17 @@ func New(cfg Config) *Gateway {
 	def(&cfg.PingInterval, defaultPingInterval)
 	def(&cfg.PongTimeout, defaultPongTimeout)
 	def(&cfg.WriteTimeout, defaultWriteTimeout)
-	return &Gateway{cfg: cfg, sessions: map[*Conn]struct{}{}, byID: map[uuid.UUID]*Conn{}}
+	if cfg.MeterProvider == nil {
+		cfg.MeterProvider = otel.GetMeterProvider()
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	g := &Gateway{cfg: cfg, sessions: map[*Conn]struct{}{}, byID: map[uuid.UUID]*Conn{}, seen: map[uuid.UUID]struct{}{}}
+	if err := g.initMetrics(cfg.MeterProvider); err != nil {
+		panic("gateway: metrics: " + err.Error())
+	}
+	return g
 }
 
 // Routes mounts Path. It authenticates the runtime itself, so it belongs in
@@ -199,7 +216,7 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws.SetReadLimit(maxFrameBytes)
-	c := newConn(context.WithoutCancel(r.Context()), ws, claims)
+	c := newConn(context.WithoutCancel(r.Context()), ws, claims, g.cfg.Now())
 	if !g.track(c) {
 		_ = ws.Close(websocket.StatusGoingAway, "server shutting down")
 		return
@@ -237,7 +254,12 @@ func (g *Gateway) register(c *Conn) {
 	g.mu.Lock()
 	old := g.byID[c.RuntimeID]
 	g.byID[c.RuntimeID] = c
+	_, reconnect := g.seen[c.RuntimeID]
+	g.seen[c.RuntimeID] = struct{}{}
 	g.mu.Unlock()
+	if reconnect {
+		g.metrics.reconnects.Add(c.ctx, 1)
+	}
 	if old != nil {
 		old.Close(StatusReplaced, "replaced by a newer connection for this runtime")
 	}

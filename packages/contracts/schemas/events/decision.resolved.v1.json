@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/iykeevans/konduite/packages/contracts/schemas/events/decision.resolved.v1.json",
+  "title": "DecisionResolved",
+  "description": "A decision was accepted, rejected or withdrawn. Carries ids and the status, not the outcome text: consumers read the decision by id.",
+  "type": "object",
+  "required": ["decision_id", "project_id", "status", "resolved_by"],
+  "additionalProperties": false,
+  "properties": {
+    "decision_id": { "type": "string", "format": "uuid" },
+    "project_id": { "type": "string", "format": "uuid" },
+    "status": { "type": "string", "enum": ["accepted", "rejected", "withdrawn"] },
+    "accepted_proposal_id": { "type": "string", "format": "uuid" },
+    "resolved_by": { "type": "string", "format": "uuid" }
+  }
+}
