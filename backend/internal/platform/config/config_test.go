@@ -161,3 +161,19 @@ func TestLoadReadsPlatformAdmins(t *testing.T) {
 		t.Errorf("bad admin id: err = %v, want a PLATFORM_ADMIN_USER_IDS problem", err)
 	}
 }
+
+func TestLoadReadsDashboardOrigins(t *testing.T) {
+	base := map[string]string{"DATABASE_URL": dbURL, "SUPABASE_URL": supabaseURL}
+	c, err := config.Load(env(base))
+	if err != nil || len(c.DashboardOrigins) != 0 {
+		t.Fatalf("unset: origins %v, err %v; want none", c.DashboardOrigins, err)
+	}
+	base["DASHBOARD_ORIGINS"] = " localhost:3000 , app.example.com,"
+	c, err = config.Load(env(base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.DashboardOrigins) != 2 || c.DashboardOrigins[0] != "localhost:3000" || c.DashboardOrigins[1] != "app.example.com" {
+		t.Errorf("origins = %q", c.DashboardOrigins)
+	}
+}

@@ -40,6 +40,7 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/platform/telemetry"
 	"github.com/iykeevans/konduite/backend/internal/projectmembers"
 	"github.com/iykeevans/konduite/backend/internal/projects"
+	"github.com/iykeevans/konduite/backend/internal/realtime"
 	"github.com/iykeevans/konduite/backend/internal/runtimes"
 	"github.com/iykeevans/konduite/backend/internal/store"
 	"github.com/iykeevans/konduite/backend/internal/tasks"
@@ -126,8 +127,18 @@ func run() error {
 		Subscriber: bus,
 	})
 
-	routes := []func(chi.Router){runtimeHandler.Routes, workspaceHandler.Routes, projectHandler.Routes, taskHandler.Routes, conversationHandler.Routes, messageHandler.Routes, memberHandler.Routes, projectMemberHandler.Routes, activityHandler.Routes, dlqHandler.Routes, agentHandler.Routes, blockerHandler.Routes, decisionHandler.Routes, notificationHandler.Routes}
-	publicRoutes := []func(chi.Router){runtimeHandler.TokenRoutes, agentHandler.RuntimeRoutes, runtimeGateway.Routes}
+	dashboard, err := realtime.New(realtime.Config{
+		Tickets:        realtime.NewTickets(30 * time.Second),
+		Authz:          az,
+		Subscriber:     bus,
+		OriginPatterns: cfg.DashboardOrigins,
+	})
+	if err != nil {
+		return err
+	}
+
+	routes := []func(chi.Router){runtimeHandler.Routes, workspaceHandler.Routes, projectHandler.Routes, taskHandler.Routes, conversationHandler.Routes, messageHandler.Routes, memberHandler.Routes, projectMemberHandler.Routes, activityHandler.Routes, dlqHandler.Routes, agentHandler.Routes, blockerHandler.Routes, decisionHandler.Routes, notificationHandler.Routes, dashboard.TicketRoutes}
+	publicRoutes := []func(chi.Router){runtimeHandler.TokenRoutes, agentHandler.RuntimeRoutes, runtimeGateway.Routes, dashboard.Routes}
 	if cfg.Slack.Enabled() {
 		cipher, err := integrations.NewCipher(cfg.Slack.EncryptionKey.Bytes())
 		if err != nil {
@@ -164,6 +175,9 @@ func run() error {
 	defer cancel()
 	if err := runtimeGateway.Shutdown(gwCtx); err != nil {
 		slog.Warn("runtime connections did not close in time", "error", err)
+	}
+	if err := dashboard.Shutdown(gwCtx); err != nil {
+		slog.Warn("dashboard connections did not close in time", "error", err)
 	}
 	if serveErr != nil {
 		return serveErr

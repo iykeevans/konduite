@@ -26,6 +26,8 @@ type Config struct {
 
 	RuntimeTokenKey SigningKey // RUNTIME_TOKEN_SIGNING_KEY: base64 Ed25519 seed (required in production)
 
+	DashboardOrigins []string // DASHBOARD_ORIGINS: comma-separated host patterns (e.g. localhost:3000) allowed to open /api/v1/ws besides the API's own host
+
 	PlatformAdmins []uuid.UUID // PLATFORM_ADMIN_USER_IDS: comma-separated user ids allowed on /api/v1/admin; empty denies everyone
 
 	WebBaseURL string // WEB_BASE_URL: where the browser lands after an OAuth callback
@@ -85,6 +87,11 @@ func Load(getenv func(string) string) (Config, error) {
 	c.ShutdownTimeout = duration(or("API_SHUTDOWN_TIMEOUT", "15s"), "API_SHUTDOWN_TIMEOUT", &problems)
 	c.WorkerDrainTimeout = duration(or("WORKER_DRAIN_TIMEOUT", "30s"), "WORKER_DRAIN_TIMEOUT", &problems)
 	c.RuntimeTokenKey = signingKey(getenv("RUNTIME_TOKEN_SIGNING_KEY"), c.Env, &problems)
+	for _, o := range strings.Split(getenv("DASHBOARD_ORIGINS"), ",") {
+		if o = strings.TrimSpace(o); o != "" {
+			c.DashboardOrigins = append(c.DashboardOrigins, o)
+		}
+	}
 	c.PlatformAdmins = userIDs(getenv("PLATFORM_ADMIN_USER_IDS"), "PLATFORM_ADMIN_USER_IDS", &problems)
 	c.WebBaseURL = or("WEB_BASE_URL", "http://localhost:3000")
 	c.Slack = slackSettings(getenv, &problems)
