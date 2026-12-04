@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/iykeevans/konduite/packages/contracts/schemas/events/message.acknowledged.v1.json",
+  "title": "MessageAcknowledged",
+  "description": "A runtime acknowledged a delivery: it has durably recorded the message. This is receipt, not execution. Carries ids only; consumers read the delivery or message by id. One event per delivery row that changed state, so a repeated ack emits nothing.",
+  "type": "object",
+  "required": ["delivery_id", "message_id", "conversation_id", "runtime_id", "recipient_type", "recipient_id"],
+  "additionalProperties": false,
+  "properties": {
+    "delivery_id": { "type": "string", "format": "uuid" },
+    "message_id": { "type": "string", "format": "uuid" },
+    "conversation_id": { "type": "string", "format": "uuid" },
+    "runtime_id": { "type": "string", "format": "uuid" },
+    "recipient_type": { "type": "string", "enum": ["agent", "runtime"] },
+    "recipient_id": { "type": "string", "format": "uuid" }
+  }
+}

@@ -16,3 +16,4 @@ Read this index at task startup, then load the notes relevant to the work. Proje
 - [Model routing](model-routing.md) — opusplan + Haiku subagents, ruflo and hooks off in this repo; which tier of ticket gets which model.
 - [Message routing](message-routing.md) — message.created → message_deliveries for every participant but the sender; UNIQUE(message_id, recipient_id) is the dedupe; one runtime.deliver per runtime on agenthub.rt.<id>.deliver via the outbox subject override; user rows have no runtime.
 - [Runtime inbox](runtime-inbox.md) — bbolt record/ack/dedupe of pushed events; failed dispatch is never retried (at most once); resends must keep the frame id.
+- [Delivery push and ack](delivery-push-and-ack.md) — frame id from delivery ids, mark-then-send, one push loop per connection, gateway Mux, ack path.

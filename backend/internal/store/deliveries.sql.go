@@ -7,9 +7,56 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/google/uuid"
 )
+
+const acknowledgeDeliveries = `-- name: AcknowledgeDeliveries :many
+UPDATE message_deliveries
+SET status = 'acknowledged', acknowledged_at = now()
+WHERE runtime_id = $1 AND frame_id = $2 AND status IN ('pending', 'sent')
+RETURNING id, workspace_id, message_id, conversation_id, sequence_number, recipient_type, recipient_id, runtime_id, status, created_at, sent_at, acknowledged_at, frame_id
+`
+
+type AcknowledgeDeliveriesParams struct {
+	RuntimeID *uuid.UUID
+	FrameID   *uuid.UUID
+}
+
+func (q *Queries) AcknowledgeDeliveries(ctx context.Context, arg AcknowledgeDeliveriesParams) ([]MessageDelivery, error) {
+	rows, err := q.db.Query(ctx, acknowledgeDeliveries, arg.RuntimeID, arg.FrameID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MessageDelivery{}
+	for rows.Next() {
+		var i MessageDelivery
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.MessageID,
+			&i.ConversationID,
+			&i.SequenceNumber,
+			&i.RecipientType,
+			&i.RecipientID,
+			&i.RuntimeID,
+			&i.Status,
+			&i.CreatedAt,
+			&i.SentAt,
+			&i.AcknowledgedAt,
+			&i.FrameID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
 
 const getMessageForRouting = `-- name: GetMessageForRouting :one
 SELECT m.id, m.conversation_id, m.sequence_number, m.sender_type, m.sender_id,
@@ -53,7 +100,7 @@ INSERT INTO message_deliveries (
     $5, $6, $7
 )
 ON CONFLICT (message_id, recipient_id) DO NOTHING
-RETURNING id, workspace_id, message_id, conversation_id, sequence_number, recipient_type, recipient_id, runtime_id, status, created_at, sent_at, acknowledged_at
+RETURNING id, workspace_id, message_id, conversation_id, sequence_number, recipient_type, recipient_id, runtime_id, status, created_at, sent_at, acknowledged_at, frame_id
 `
 
 type InsertDeliveryParams struct {
@@ -90,12 +137,13 @@ func (q *Queries) InsertDelivery(ctx context.Context, arg InsertDeliveryParams) 
 		&i.CreatedAt,
 		&i.SentAt,
 		&i.AcknowledgedAt,
+		&i.FrameID,
 	)
 	return i, err
 }
 
 const listMessageDeliveries = `-- name: ListMessageDeliveries :many
-SELECT id, workspace_id, message_id, conversation_id, sequence_number, recipient_type, recipient_id, runtime_id, status, created_at, sent_at, acknowledged_at FROM message_deliveries
+SELECT id, workspace_id, message_id, conversation_id, sequence_number, recipient_type, recipient_id, runtime_id, status, created_at, sent_at, acknowledged_at, frame_id FROM message_deliveries
 WHERE message_id = $1
 ORDER BY created_at, id
 `
@@ -122,6 +170,7 @@ func (q *Queries) ListMessageDeliveries(ctx context.Context, messageID uuid.UUID
 			&i.CreatedAt,
 			&i.SentAt,
 			&i.AcknowledgedAt,
+			&i.FrameID,
 		); err != nil {
 			return nil, err
 		}
@@ -180,4 +229,103 @@ func (q *Queries) ListRoutingParticipants(ctx context.Context, arg ListRoutingPa
 		return nil, err
 	}
 	return items, nil
+}
+
+const listUnackedDeliveries = `-- name: ListUnackedDeliveries :many
+SELECT d.id, d.message_id, d.conversation_id, d.sequence_number,
+       d.recipient_type, d.recipient_id, d.frame_id,
+       m.sender_type, m.sender_id, m.message_type, m.parent_id, m.content, m.metadata
+FROM message_deliveries d
+JOIN messages m ON m.id = d.message_id AND m.conversation_id = d.conversation_id
+WHERE d.runtime_id = $1
+  AND d.runtime_id IS NOT NULL
+  AND d.status = ANY($2::text[])
+  AND (d.conversation_id, d.sequence_number, d.id) > ($3::uuid, $4::bigint, $5::uuid)
+ORDER BY d.conversation_id, d.sequence_number, d.id
+LIMIT $6
+`
+
+type ListUnackedDeliveriesParams struct {
+	RuntimeID         *uuid.UUID
+	Statuses          []string
+	AfterConversation uuid.UUID
+	AfterSequence     int64
+	AfterID           uuid.UUID
+	RowLimit          int32
+}
+
+type ListUnackedDeliveriesRow struct {
+	ID             uuid.UUID
+	MessageID      uuid.UUID
+	ConversationID uuid.UUID
+	SequenceNumber int64
+	RecipientType  string
+	RecipientID    uuid.UUID
+	FrameID        *uuid.UUID
+	SenderType     string
+	SenderID       uuid.UUID
+	MessageType    string
+	ParentID       *uuid.UUID
+	Content        string
+	Metadata       json.RawMessage
+}
+
+// One runtime's unacknowledged deliveries in conversation order, with the
+// message each one carries. Keyset-paged on (conversation, sequence, id).
+func (q *Queries) ListUnackedDeliveries(ctx context.Context, arg ListUnackedDeliveriesParams) ([]ListUnackedDeliveriesRow, error) {
+	rows, err := q.db.Query(ctx, listUnackedDeliveries,
+		arg.RuntimeID,
+		arg.Statuses,
+		arg.AfterConversation,
+		arg.AfterSequence,
+		arg.AfterID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUnackedDeliveriesRow{}
+	for rows.Next() {
+		var i ListUnackedDeliveriesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.MessageID,
+			&i.ConversationID,
+			&i.SequenceNumber,
+			&i.RecipientType,
+			&i.RecipientID,
+			&i.FrameID,
+			&i.SenderType,
+			&i.SenderID,
+			&i.MessageType,
+			&i.ParentID,
+			&i.Content,
+			&i.Metadata,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markDeliveriesSent = `-- name: MarkDeliveriesSent :exec
+UPDATE message_deliveries
+SET status = 'sent', sent_at = COALESCE(sent_at, now()), frame_id = $1
+WHERE id = ANY($2::uuid[]) AND runtime_id = $3 AND status IN ('pending', 'sent')
+`
+
+type MarkDeliveriesSentParams struct {
+	FrameID   *uuid.UUID
+	Ids       []uuid.UUID
+	RuntimeID *uuid.UUID
+}
+
+func (q *Queries) MarkDeliveriesSent(ctx context.Context, arg MarkDeliveriesSentParams) error {
+	_, err := q.db.Exec(ctx, markDeliveriesSent, arg.FrameID, arg.Ids, arg.RuntimeID)
+	return err
 }

@@ -5,8 +5,8 @@
 // NATS subject so whatever is published for it reaches this API instance.
 //
 // What happens to those messages and to the runtime's frames after hello is
-// injected: Deliverer (MSG-008 pushes deliveries) and Receiver (RT-005
-// heartbeats, MSG-008 acks).
+// injected: Deliverer (pushes deliveries) and Receiver (acks, heartbeats),
+// usually a Mux with one handler per frame type.
 package gateway
 
 import (
@@ -80,6 +80,15 @@ type Subscriber interface {
 // must return quickly; ctx ends when the connection does.
 type Deliverer interface {
 	Notify(ctx context.Context, c *Conn, m nats.Msg)
+}
+
+// ConnectionObserver is an optional extension of Deliverer. Connected runs
+// once per connection, after runtime.hello is accepted and the runtime's NATS
+// subscription is up, so a wake-up published from then on reaches Notify.
+// It must return quickly; start a goroutine for anything slow. ctx ends with
+// the connection.
+type ConnectionObserver interface {
+	Connected(ctx context.Context, c *Conn)
 }
 
 // Receiver gets each frame a runtime sends after runtime.hello, already

@@ -18,7 +18,8 @@ Every message is one text frame holding JSON that validates against `packages/co
 | --- | --- | --- |
 | runtime to server | `runtime.hello` | Must be the first frame. Announces the runtime version and its agents. |
 | runtime to server | `runtime.heartbeat` | After hello (RT-005 sends them). |
-| runtime to server | `runtime.event_ack` | Receipt ack for a pushed event; see Acknowledgement. |
+| runtime to server | `runtime.event_ack` | Receipt ack for a pushed frame; see Acknowledgement. |
+| server to runtime | `message.deliver` | One message for this runtime, with the delivery rows it covers. Carries content; the socket is authenticated and runtime-scoped. |
 
 ## Lifecycle
 
@@ -32,6 +33,9 @@ Every message is one text frame holding JSON that validates against `packages/co
 The runtime records each event it must act on in a local bbolt file (`runtime/internal/inbox`) and only then sends `runtime.event_ack` with `event_id` set to the pushed frame's `id`. An ack means the event is durably recorded. It says nothing about execution.
 
 - **Resends keep the frame id.** The server must resend an unacknowledged delivery with the same frame `id`, because that id is the dedupe key (MSG-008).
+- A `message.deliver` frame id is derived from the runtime and the delivery ids it covers, and recorded on those rows (`message_deliveries.frame_id`) before the frame is sent. The ack finds the rows by `(runtime, frame id)`; the runtime comes from the verified token, so a runtime can only ack its own rows. A repeat or unknown ack changes nothing.
+- On connect the server pushes everything the runtime has not acknowledged, including rows sent on an earlier connection. Within a conversation, frames go out in sequence order.
+- Rows that join a message later (for example after a dead-letter replay) go out as a new frame with a new id, never under the old one.
 - A duplicate is acked again and not dispatched again.
 - If the ack could not be sent, the next copy of the frame is acked and dispatched.
 - If dispatch failed, the event is not retried automatically, since the work may have started. State reconciliation after a reconnect is RT-009.

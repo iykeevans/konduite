@@ -85,7 +85,13 @@ type notified struct {
 type fakeDeliverer struct {
 	got  chan notified
 	push *contracts.Frame
+	// onConnected, when set, makes the deliverer a ConnectionObserver.
+	onConnected func(c *gateway.Conn)
 }
+
+type observingDeliverer struct{ *fakeDeliverer }
+
+func (d observingDeliverer) Connected(_ context.Context, c *gateway.Conn) { d.onConnected(c) }
 
 func (d *fakeDeliverer) Notify(ctx context.Context, c *gateway.Conn, m nats.Msg) {
 	if d.push != nil {
@@ -510,5 +516,35 @@ func TestAPeerThatStopsAnsweringPingsIsDropped(t *testing.T) {
 	_, claims := h.connected(t)
 	if got := recv(t, h.bus.unsubscribed, "unsubscribe after a missed pong"); got != gateway.Subject(claims.RuntimeID) {
 		t.Errorf("unsubscribed %q", got)
+	}
+}
+
+func TestConnectedHookRunsOnceAfterTheSubscriptionIsUp(t *testing.T) {
+	type result struct {
+		runtime    uuid.UUID
+		subscribed bool
+	}
+	got := make(chan result, 4)
+	var bus *fakeBus // set before any connection can happen
+	h := newHarness(t, func(cfg *gateway.Config) {
+		cfg.Deliverer = observingDeliverer{&fakeDeliverer{
+			got: make(chan notified, 8),
+			onConnected: func(c *gateway.Conn) {
+				bus.mu.Lock()
+				defer bus.mu.Unlock()
+				got <- result{c.RuntimeID, len(bus.subs[gateway.Subject(c.RuntimeID)]) > 0}
+			},
+		}}
+	})
+	bus = h.bus
+	_, claims := h.connected(t)
+	r := recv(t, got, "Connected")
+	if r.runtime != claims.RuntimeID || !r.subscribed {
+		t.Errorf("Connected = %+v, want runtime %s with its subscription up", r, claims.RuntimeID)
+	}
+	select {
+	case again := <-got:
+		t.Errorf("Connected ran twice: %+v", again)
+	case <-time.After(100 * time.Millisecond):
 	}
 }

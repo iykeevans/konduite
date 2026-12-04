@@ -161,6 +161,9 @@ func (g *Gateway) session(c *Conn, frames <-chan []byte, readErr <-chan error) c
 	}()
 	c.pumps.Go(func() { c.writePump(g.cfg.WriteTimeout) })
 	c.pumps.Go(func() { c.pinger(g.cfg.PingInterval, g.cfg.PongTimeout) })
+	if o, ok := g.cfg.Deliverer.(ConnectionObserver); ok {
+		o.Connected(c.ctx, c)
+	}
 	slog.InfoContext(c.ctx, "runtime connected", "runtime_id", c.RuntimeID, "workspace_id", c.WorkspaceID)
 
 	for {
