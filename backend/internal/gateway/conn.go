@@ -36,6 +36,7 @@ type Conn struct {
 	cancel context.CancelFunc
 	out    chan []byte
 	pumps  sync.WaitGroup
+	frame  lastFrameAt
 
 	closeOnce sync.Once
 	closing   chan struct{}
@@ -43,9 +44,11 @@ type Conn struct {
 	reason    string
 }
 
-func newConn(ctx context.Context, ws *websocket.Conn, claims runtimes.Claims) *Conn {
+func (c *Conn) lastFrame() time.Time { return c.frame.get() }
+
+func newConn(ctx context.Context, ws *websocket.Conn, claims runtimes.Claims, now time.Time) *Conn {
 	ctx, cancel := context.WithCancel(ctx)
-	return &Conn{
+	c := &Conn{
 		RuntimeID:   claims.RuntimeID,
 		WorkspaceID: claims.WorkspaceID,
 		OwnerID:     claims.OwnerID,
@@ -55,6 +58,8 @@ func newConn(ctx context.Context, ws *websocket.Conn, claims runtimes.Claims) *C
 		out:         make(chan []byte, sendQueue),
 		closing:     make(chan struct{}),
 	}
+	c.frame.set(now)
+	return c
 }
 
 // Send validates f against its contract and queues it for the runtime. It
@@ -139,7 +144,10 @@ func (g *Gateway) session(c *Conn, frames <-chan []byte, readErr <-chan error) c
 	if d, ok := g.hello(c, first); !ok {
 		return d
 	}
+	c.frame.set(g.cfg.Now())
 	g.register(c)
+	g.metrics.active.Add(c.ctx, 1)
+	defer g.metrics.active.Add(c.ctx, -1)
 	unsubscribe, err := g.cfg.Subscriber.Subscribe(Subject(c.RuntimeID), func(m nats.Msg) {
 		g.cfg.Deliverer.Notify(c.ctx, c, m)
 	})
@@ -158,6 +166,7 @@ func (g *Gateway) session(c *Conn, frames <-chan []byte, readErr <-chan error) c
 	for {
 		select {
 		case raw := <-frames:
+			c.frame.set(g.cfg.Now())
 			f, err := validate.Frame(raw)
 			if err != nil {
 				return closeDecision{code: websocket.StatusPolicyViolation, reason: "invalid frame", err: err}

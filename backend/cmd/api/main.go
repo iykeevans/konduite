@@ -30,6 +30,7 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/platform/config"
 	"github.com/iykeevans/konduite/backend/internal/platform/db"
 	"github.com/iykeevans/konduite/backend/internal/platform/log"
+	"github.com/iykeevans/konduite/backend/internal/platform/metrics"
 	"github.com/iykeevans/konduite/backend/internal/platform/nats"
 	"github.com/iykeevans/konduite/backend/internal/platform/server"
 	"github.com/iykeevans/konduite/backend/internal/projectmembers"
@@ -55,6 +56,18 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	shutdownMetrics, err := metrics.Setup(ctx, "konduite-api", os.Getenv)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.ShutdownTimeout)
+		defer cancel()
+		if err := shutdownMetrics(flushCtx); err != nil {
+			slog.Warn("metrics flush failed", "error", err)
+		}
+	}()
 
 	pool, err := db.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
