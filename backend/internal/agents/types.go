@@ -124,11 +124,15 @@ type Position struct {
 	ID        uuid.UUID `json:"id"`
 }
 
-// ListInput asks for a page of a workspace's agents, newest first,
-// optionally only those on one runtime.
+// ListInput asks for a page of a workspace's agents, newest first. The zero
+// value of RuntimeID, Provider, Status and ProjectID means no filter on it.
+// ProjectID keeps agents granted access to that project.
 type ListInput struct {
 	WorkspaceID uuid.UUID
 	RuntimeID   uuid.UUID
+	Provider    string
+	Status      Status
+	ProjectID   uuid.UUID
 	Limit       int
 	After       *Position
 }
@@ -143,6 +147,9 @@ type Page struct {
 type ListFilter struct {
 	WorkspaceID uuid.UUID
 	RuntimeID   uuid.UUID
+	Provider    string
+	Status      Status
+	ProjectID   uuid.UUID
 	After       *Position
 	Limit       int
 }
