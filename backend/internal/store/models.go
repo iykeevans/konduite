@@ -37,12 +37,14 @@ type AgentProjectAccess struct {
 }
 
 type AgentRuntimeInstance struct {
-	ID          uuid.UUID
-	WorkspaceID uuid.UUID
-	OwnerID     uuid.UUID
-	Name        string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID              uuid.UUID
+	WorkspaceID     uuid.UUID
+	OwnerID         uuid.UUID
+	Name            string
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	Status          string
+	LastHeartbeatAt *time.Time
 }
 
 type AuditLog struct {

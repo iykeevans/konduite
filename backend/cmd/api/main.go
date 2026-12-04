@@ -39,6 +39,7 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/platform/nats"
 	"github.com/iykeevans/konduite/backend/internal/platform/server"
 	"github.com/iykeevans/konduite/backend/internal/platform/telemetry"
+	"github.com/iykeevans/konduite/backend/internal/presence"
 	"github.com/iykeevans/konduite/backend/internal/projectmembers"
 	"github.com/iykeevans/konduite/backend/internal/projects"
 	"github.com/iykeevans/konduite/backend/internal/realtime"
@@ -125,9 +126,12 @@ func run() error {
 	pusher := deliveries.NewPusher(pool, slog.Default())
 	receiver := gateway.NewMux()
 	receiver.Handle(deliveries.FrameEventAck, deliveries.NewAcknowledger(pool).HandleEventAck)
+	presenceService := presence.NewService(pool, presence.DefaultTimeout)
+	receiver.Handle(presence.FrameHeartbeat, presenceService.HandleHeartbeat)
 	runtimeGateway := gateway.New(gateway.Config{
 		Deliverer:  pusher,
 		Receiver:   receiver,
+		Presence:   presenceService,
 		Verify:     func(token string) (runtimes.Claims, error) { return runtimes.VerifyAccessToken(tokenPub, token) },
 		Agents:     agents.NewService(agents.NewPostgresRepository(pool)),
 		Subscriber: bus,

@@ -39,3 +39,27 @@ WHERE r.workspace_id = @workspace_id
        OR (r.created_at, r.id) < (sqlc.narg(after_created_at)::timestamptz, sqlc.narg(after_id)::uuid))
 ORDER BY r.created_at DESC, r.id DESC
 LIMIT @row_limit;
+
+-- name: LockRuntimePresence :one
+SELECT workspace_id, status FROM agent_runtime_instances WHERE id = $1 FOR NO KEY UPDATE;
+
+-- name: MarkRuntimeOnline :exec
+UPDATE agent_runtime_instances
+SET status = 'online', last_heartbeat_at = now()
+WHERE id = $1;
+
+-- name: TouchRuntimeHeartbeat :exec
+UPDATE agent_runtime_instances SET last_heartbeat_at = now() WHERE id = $1;
+
+-- name: MarkRuntimeOffline :one
+UPDATE agent_runtime_instances
+SET status = 'offline'
+WHERE id = $1 AND status = 'online'
+RETURNING workspace_id;
+
+-- name: MarkStaleRuntimesOffline :many
+UPDATE agent_runtime_instances
+SET status = 'offline'
+WHERE status = 'online'
+  AND last_heartbeat_at < now() - make_interval(secs => @timeout_seconds::double precision)
+RETURNING id, workspace_id;
