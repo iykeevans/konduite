@@ -74,8 +74,9 @@ func (r postgresRepository) HasProjectAccess(ctx context.Context, agentID, proje
 func fromRow(row store.Agent) (Agent, error) {
 	a := Agent{
 		ID: row.ID, WorkspaceID: row.WorkspaceID, RuntimeID: row.RuntimeID, Provider: row.Provider, Name: row.Name,
-		Status: Status(row.Status), LastSeenAt: row.LastSeenAt, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		LastSeenAt: row.LastSeenAt, LastActiveAt: row.LastActiveAt, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
+	a.Status = DeriveStatus(Status(row.Status) != StatusOffline, a.RunningExecutions)
 	if row.Version != nil {
 		a.Version = *row.Version
 	}

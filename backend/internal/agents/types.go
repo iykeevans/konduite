@@ -17,8 +17,8 @@ import (
 // Status is an agent's availability.
 type Status string
 
-// Agent statuses. SyncFromHello only sets online and offline; busy is for
-// running executions (AGENT-004).
+// Agent statuses. Only online and offline are stored (SyncFromHello); busy is
+// derived from running executions by DeriveStatus.
 const (
 	StatusOnline  Status = "online"
 	StatusOffline Status = "offline"
@@ -53,8 +53,12 @@ type Agent struct {
 	Description  string
 	Status       Status
 	LastSeenAt   time.Time
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	// LastActiveAt is when the agent last sent a message; nil if it never has.
+	LastActiveAt *time.Time
+	// RunningExecutions is 0 until executions exist.
+	RunningExecutions int
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
 }
 
 // ErrRuntimeNotFound is returned by Repository.Sync when the runtime no longer

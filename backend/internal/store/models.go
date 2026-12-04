@@ -25,6 +25,7 @@ type Agent struct {
 	UpdatedAt    time.Time
 	DisplayName  *string
 	Description  *string
+	LastActiveAt *time.Time
 }
 
 type AgentProjectAccess struct {

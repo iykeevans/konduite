@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -322,5 +323,51 @@ func TestListFiltersToDirectRepliesOfAParent(t *testing.T) {
 	all, err := repo.List(ctx, messages.ListFilter{ConversationID: c, Limit: 10})
 	if err != nil || len(all) != 4 {
 		t.Errorf("unfiltered List = %d messages, err %v, want 4", len(all), err)
+	}
+}
+
+func TestAppendByAnAgentSetsItsLastActiveAt(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := t.Context()
+	owner := uuid.New()
+	var ws, rt, agent, conv uuid.UUID
+	if err := pool.QueryRow(ctx, `INSERT INTO workspaces (name, slug, created_by) VALUES ('Acme', $1, $2) RETURNING id`,
+		"acme-"+uuid.NewString()[:8], owner).Scan(&ws); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO agent_runtime_instances (workspace_id, owner_id, name) VALUES ($1, $2, 'laptop') RETURNING id`,
+		ws, owner).Scan(&rt); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO agents (workspace_id, runtime_id, provider, name) VALUES ($1, $2, 'echo', 'echo') RETURNING id`,
+		ws, rt).Scan(&agent); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO conversations (workspace_id, created_by) VALUES ($1, $2) RETURNING id`,
+		ws, owner).Scan(&conv); err != nil {
+		t.Fatal(err)
+	}
+	repo := messages.NewPostgresRepository(pool)
+	active := func() *time.Time {
+		var at *time.Time
+		if err := pool.QueryRow(ctx, `SELECT last_active_at FROM agents WHERE id = $1`, agent).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+
+	if _, _, err := repo.Append(ctx, message(conv, owner, "from-user")); err != nil {
+		t.Fatal(err)
+	}
+	if active() != nil {
+		t.Fatal("a user's message set an agent's last_active_at")
+	}
+	n := message(conv, agent, "from-agent")
+	n.Sender.Kind = conversations.KindAgent
+	if _, _, err := repo.Append(ctx, n); err != nil {
+		t.Fatal(err)
+	}
+	if active() == nil {
+		t.Fatal("the agent's message did not set last_active_at")
 	}
 }

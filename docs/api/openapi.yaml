@@ -2618,7 +2618,7 @@ components:
         capabilities: { $ref: "#/components/schemas/AgentCapabilities" }
     Agent:
       type: object
-      required: [id, workspace_id, runtime_id, provider, name, display_name, description, version, capabilities, status, last_seen_at, created_at, updated_at]
+      required: [id, workspace_id, runtime_id, provider, name, display_name, description, version, capabilities, status, last_seen_at, last_active_at, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         workspace_id: { type: string, format: uuid }
@@ -2629,8 +2629,9 @@ components:
         description: { type: [string, "null"] }
         version: { type: [string, "null"], description: Set by the runtime's hello. }
         capabilities: { $ref: "#/components/schemas/AgentCapabilities" }
-        status: { type: string, enum: [online, offline, busy], description: A registered agent is offline until its runtime announces it. }
+        status: { type: string, enum: [online, offline, busy], description: "Derived on read. offline: its runtime has not announced it. busy: it has a running execution (always false until executions exist). online: otherwise. A registered agent is offline until its runtime announces it." }
         last_seen_at: { type: string, format: date-time, description: The last hello that announced it, or when it was registered. }
+        last_active_at: { type: [string, "null"], format: date-time, description: When the agent last sent a message; null if it never has. }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     AgentEnvelope:
