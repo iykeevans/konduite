@@ -38,8 +38,13 @@ SELECT * FROM agents WHERE id = $1 FOR NO KEY UPDATE;
 
 -- name: ListAgents :many
 SELECT * FROM agents
-WHERE workspace_id = @workspace_id
+WHERE agents.workspace_id = @workspace_id
   AND (sqlc.narg(runtime_id)::uuid IS NULL OR runtime_id = sqlc.narg(runtime_id)::uuid)
+  AND (sqlc.narg(provider)::text IS NULL OR provider = sqlc.narg(provider)::text)
+  AND (sqlc.narg(status)::text IS NULL OR status = sqlc.narg(status)::text)
+  AND (sqlc.narg(project_id)::uuid IS NULL
+       OR EXISTS (SELECT 1 FROM agent_project_access g
+                  WHERE g.agent_id = agents.id AND g.project_id = sqlc.narg(project_id)::uuid))
   AND (sqlc.narg(after_created_at)::timestamptz IS NULL
        OR (created_at, id) < (sqlc.narg(after_created_at)::timestamptz, sqlc.narg(after_id)::uuid))
 ORDER BY created_at DESC, id DESC

@@ -135,11 +135,25 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	fields := map[string]string{}
 	in := ListInput{Limit: page.Limit}
 	query := r.URL.Query()
-	for param, dst := range map[string]*uuid.UUID{"workspace_id": &in.WorkspaceID, "runtime_id": &in.RuntimeID} {
+	for param, dst := range map[string]*uuid.UUID{"workspace_id": &in.WorkspaceID, "runtime_id": &in.RuntimeID, "project_id": &in.ProjectID} {
 		if raw := query.Get(param); raw != "" {
 			if *dst, err = uuid.Parse(raw); err != nil {
 				fields[param] = "must be a UUID"
 			}
+		}
+	}
+	if provider := query.Get("provider"); provider != "" {
+		if !providerPattern.MatchString(provider) || len(provider) > maxProviderLength {
+			fields["provider"] = "must be a provider name: lowercase letters, digits or underscores"
+		}
+		in.Provider = provider
+	}
+	if raw := query.Get("status"); raw != "" {
+		switch s := Status(raw); s {
+		case StatusOnline, StatusOffline, StatusBusy:
+			in.Status = s
+		default:
+			fields["status"] = "must be one of online, offline, busy"
 		}
 	}
 	if page.Cursor != "" {

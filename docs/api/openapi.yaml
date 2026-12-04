@@ -215,10 +215,17 @@ paths:
           $ref: "#/components/responses/Invalid"
     get:
       summary: List a workspace's agents, newest first.
-      description: Every workspace member sees every agent in it.
+      description: |
+        Every workspace member sees every agent in it. This is the call behind
+        the `list_agents` tool. Filters combine with AND and are applied before
+        paging, so the same cursor works with any filter set; send the same
+        filters with every page.
       parameters:
         - { name: workspace_id, in: query, required: true, schema: { type: string, format: uuid } }
         - { name: runtime_id, in: query, required: false, schema: { type: string, format: uuid }, description: Only agents on this runtime. }
+        - { name: provider, in: query, required: false, schema: { type: string, pattern: "^[a-z][a-z0-9_]*$", maxLength: 64 }, description: "Only agents of this provider, for example claude_code." }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [online, offline, busy] }, description: "Only agents with this status. Exact match, lowercase." }
+        - { name: project_id, in: query, required: false, schema: { type: string, format: uuid }, description: "Only agents granted access to this project. A project in another workspace matches nothing." }
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
       responses:
@@ -239,7 +246,7 @@ paths:
         "404":
           $ref: "#/components/responses/WorkspaceNotFound"
         "422":
-          description: workspace_id missing, an id that is not a UUID, or a bad limit or cursor (details.fields).
+          description: workspace_id missing, an id that is not a UUID, a provider or status that is not valid, or a bad limit or cursor (details.fields).
           content:
             application/json:
               schema:
@@ -853,21 +860,22 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
-  /api/v1/projects/{projectId}/blockers:
+  /api/v1/projects/{projectId}/tasks:
     parameters:
       - name: projectId
         in: path
         required: true
         schema: { type: string, format: uuid }
     post:
-      summary: Raise a blocker on a project.
+      summary: Create a task in a project.
       description: |
-        Needs the right to contribute to the project: project maintainers and
-        contributors, workspace owners and admins, or an agent granted
-        `project.contribute`. Viewers get 403. The blocker is raised by the
-        caller; the body cannot name another actor. A blocker, its
-        `blocker.raised` audit entry and a `blocker.created` outbox event are
-        written in one transaction. The event carries ids only, not the text.
+        Project maintainers and contributors (and workspace owners/admins) may
+        create tasks; viewers get 403. `conversation_id` optionally links the
+        task to a conversation in the project's workspace; a conversation that
+        belongs to a different project is rejected. `status` defaults to
+        `todo`. The task row, a `task.created` audit entry and a `task.created`
+        outbox event are written in one transaction. The event carries ids and
+        status, not the title or description.
       requestBody:
         required: true
         content:
@@ -876,43 +884,48 @@ paths:
               type: object
               required: [title]
               properties:
-                title: { type: string, minLength: 1, maxLength: 200, description: Trimmed. }
-                description: { type: string, maxLength: 10000, default: "" }
-                conversation_id:
-                  type: string
-                  format: uuid
-                  description: A conversation in the same project that the blocker came up in.
+                title: { $ref: "#/components/schemas/TaskTitle" }
+                description: { $ref: "#/components/schemas/TaskDescription" }
+                status: { $ref: "#/components/schemas/TaskStatus" }
+                conversation_id: { type: string, format: uuid, nullable: true }
       responses:
         "201":
-          description: The new blocker.
-          headers:
-            Location:
-              schema: { type: string, example: /api/v1/blockers/0b1c3a52-6c52-4f6e-9a54-4d3a1d7f3b11 }
+          description: The created task. `Location` points at it.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/BlockerEnvelope"
+                $ref: "#/components/schemas/TaskEnvelope"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          description: The caller can view the project but cannot contribute to it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "404":
           $ref: "#/components/responses/ProjectNotFound"
         "422":
-          $ref: "#/components/responses/Invalid"
+          description: Malformed body, or title/description/status/conversation_id invalid (details.fields).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
     get:
-      summary: List a project's blockers, newest first.
-      description: Anyone who can view the project may list its blockers.
+      summary: List the tasks in a project, oldest first.
       parameters:
         - name: status
           in: query
-          schema: { type: string, enum: [open, resolved] }
-          description: Only blockers with this status. Omit for both.
+          schema: { $ref: "#/components/schemas/TaskStatus" }
+        - name: conversation_id
+          in: query
+          description: Only tasks linked to this conversation.
+          schema: { type: string, format: uuid }
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
       responses:
         "200":
-          description: A page of blockers.
+          description: One page of tasks.
           content:
             application/json:
               schema:
@@ -921,78 +934,82 @@ paths:
                 properties:
                   data:
                     type: array
-                    items: { $ref: "#/components/schemas/Blocker" }
+                    items: { $ref: "#/components/schemas/Task" }
                   meta: { $ref: "#/components/schemas/PageMeta" }
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "404":
           $ref: "#/components/responses/ProjectNotFound"
         "422":
-          $ref: "#/components/responses/Invalid"
-  /api/v1/blockers/{blockerId}:
+          description: Invalid status, conversation_id, limit or cursor (details.fields).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/tasks/{taskId}:
     parameters:
-      - name: blockerId
+      - name: taskId
         in: path
         required: true
         schema: { type: string, format: uuid }
     get:
-      summary: Get a blocker whose project the caller can view.
+      summary: Get a task in a project the caller can view.
       responses:
         "200":
-          description: The blocker.
+          description: The task.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/BlockerEnvelope"
+                $ref: "#/components/schemas/TaskEnvelope"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "404":
-          description: No such blocker, a malformed id, or a blocker in a project the caller cannot view. All look the same.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
-  /api/v1/blockers/{blockerId}/resolve:
-    parameters:
-      - name: blockerId
-        in: path
-        required: true
-        schema: { type: string, format: uuid }
-    post:
-      summary: Resolve a blocker.
+          $ref: "#/components/responses/TaskNotFound"
+    patch:
+      summary: Change a task's title, description, status or conversation link.
       description: |
-        Needs the right to contribute to the blocker's project (viewers get
-        403). Idempotent: resolving an already resolved blocker returns it
-        unchanged with 200 and emits no second event. The first resolve
-        writes the `blocker.resolved` outbox event and a `blocker.resolved`
-        audit entry in the same transaction as the status change.
+        Maintainers and contributors (and workspace owners/admins) may update;
+        other people who can view the project get 403. Send at least one
+        field; omitted fields are left unchanged and `conversation_id: null`
+        unlinks the task. When something actually changes, a `task.updated`
+        audit entry and a `task.updated` outbox event naming the changed
+        fields are written in the same transaction; an update that changes
+        nothing writes neither.
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
               type: object
+              minProperties: 1
               properties:
-                resolution: { type: string, maxLength: 10000, default: "", description: How it was resolved. Trimmed. }
+                title: { $ref: "#/components/schemas/TaskTitle" }
+                description: { $ref: "#/components/schemas/TaskDescription" }
+                status: { $ref: "#/components/schemas/TaskStatus" }
+                conversation_id: { type: string, format: uuid, nullable: true }
       responses:
         "200":
-          description: The resolved blocker.
+          description: The updated task.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/BlockerEnvelope"
+                $ref: "#/components/schemas/TaskEnvelope"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          description: No such blocker, a malformed id, or a blocker in a project the caller cannot view. All look the same.
+          description: The caller can view the project but cannot contribute to it.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          $ref: "#/components/responses/TaskNotFound"
         "422":
-          $ref: "#/components/responses/Invalid"
+          description: Malformed or empty body, or a field invalid (details.fields).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /api/v1/projects/{projectId}/members:
     parameters:
       - name: projectId
@@ -1075,6 +1092,44 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /api/v1/projects/{projectId}/activity:
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      summary: List a project's activity, newest first.
+      description: |
+        A read-only feed merged from the project's activity sources. Today
+        that is messages posted in the project's conversations
+        (`message.created`); tasks, blockers, decisions and executions join
+        as their sources are added. Anyone who can view the project may read
+        it. Items carry ids and types only, never message content. Items are
+        ordered by `occurred_at` then `id`, both descending; pass the opaque
+        `next_cursor` to continue.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of activity.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/ActivityItem" }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/ProjectNotFound"
+        "422":
+          $ref: "#/components/responses/Invalid"
   /api/v1/projects/{projectId}/members/{userId}:
     parameters:
       - name: projectId
@@ -1719,6 +1774,146 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/projects/{projectId}/blockers:
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      summary: Raise a blocker on a project.
+      description: |
+        Needs the right to contribute to the project: project maintainers and
+        contributors, workspace owners and admins, or an agent granted
+        `project.contribute`. Viewers get 403. The blocker is raised by the
+        caller; the body cannot name another actor. A blocker, its
+        `blocker.raised` audit entry and a `blocker.created` outbox event are
+        written in one transaction. The event carries ids only, not the text.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title: { type: string, minLength: 1, maxLength: 200, description: Trimmed. }
+                description: { type: string, maxLength: 10000, default: "" }
+                conversation_id:
+                  type: string
+                  format: uuid
+                  description: A conversation in the same project that the blocker came up in.
+      responses:
+        "201":
+          description: The new blocker.
+          headers:
+            Location:
+              schema: { type: string, example: /api/v1/blockers/0b1c3a52-6c52-4f6e-9a54-4d3a1d7f3b11 }
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BlockerEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ProjectNotFound"
+        "422":
+          $ref: "#/components/responses/Invalid"
+    get:
+      summary: List a project's blockers, newest first.
+      description: Anyone who can view the project may list its blockers.
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [open, resolved] }
+          description: Only blockers with this status. Omit for both.
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of blockers.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Blocker" }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/ProjectNotFound"
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /api/v1/blockers/{blockerId}:
+    parameters:
+      - name: blockerId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      summary: Get a blocker whose project the caller can view.
+      responses:
+        "200":
+          description: The blocker.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BlockerEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: No such blocker, a malformed id, or a blocker in a project the caller cannot view. All look the same.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/blockers/{blockerId}/resolve:
+    parameters:
+      - name: blockerId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      summary: Resolve a blocker.
+      description: |
+        Needs the right to contribute to the blocker's project (viewers get
+        403). Idempotent: resolving an already resolved blocker returns it
+        unchanged with 200 and emits no second event. The first resolve
+        writes the `blocker.resolved` outbox event and a `blocker.resolved`
+        audit entry in the same transaction as the status change.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                resolution: { type: string, maxLength: 10000, default: "", description: How it was resolved. Trimmed. }
+      responses:
+        "200":
+          description: The resolved blocker.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BlockerEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: No such blocker, a malformed id, or a blocker in a project the caller cannot view. All look the same.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          $ref: "#/components/responses/Invalid"
 components:
   securitySchemes:
     bearerAuth:
@@ -1763,6 +1958,14 @@ components:
       description: |
         The workspace does not exist, the caller is not a member, or the id is
         not a UUID. All three look the same so ids cannot be probed.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    TaskNotFound:
+      description: |
+        The task does not exist, the caller cannot view its project, or the id
+        is not a UUID. All look the same.
       content:
         application/json:
           schema:
@@ -1867,37 +2070,28 @@ components:
       required: [data]
       properties:
         data: { $ref: "#/components/schemas/Project" }
-    BlockerActor:
+    TaskTitle: { type: string, minLength: 1, maxLength: 200 }
+    TaskDescription: { type: string, maxLength: 5000 }
+    TaskStatus: { type: string, enum: [todo, in_progress, done, cancelled] }
+    Task:
       type: object
-      required: [type, id]
-      properties:
-        type: { type: string, enum: [user, agent] }
-        id: { type: string, format: uuid }
-    Blocker:
-      type: object
-      required: [id, workspace_id, project_id, conversation_id, title, description, status, raised_by, resolution, resolved_by, resolved_at, created_at, updated_at]
+      required: [id, workspace_id, project_id, conversation_id, title, description, status, created_by, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         workspace_id: { type: string, format: uuid }
         project_id: { type: string, format: uuid }
-        conversation_id: { type: [string, "null"], format: uuid }
-        title: { type: string }
-        description: { type: string }
-        status: { type: string, enum: [open, resolved] }
-        raised_by: { $ref: "#/components/schemas/BlockerActor" }
-        resolution: { type: string, description: Empty while open or when none was given. }
-        resolved_by:
-          oneOf:
-            - { $ref: "#/components/schemas/BlockerActor" }
-            - { type: "null" }
-        resolved_at: { type: [string, "null"], format: date-time }
+        conversation_id: { type: string, format: uuid, nullable: true }
+        title: { $ref: "#/components/schemas/TaskTitle" }
+        description: { $ref: "#/components/schemas/TaskDescription" }
+        status: { $ref: "#/components/schemas/TaskStatus" }
+        created_by: { type: string, format: uuid }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
-    BlockerEnvelope:
+    TaskEnvelope:
       type: object
       required: [data]
       properties:
-        data: { $ref: "#/components/schemas/Blocker" }
+        data: { $ref: "#/components/schemas/Task" }
     PageMeta:
       type: object
       required: [has_more]
@@ -2034,6 +2228,29 @@ components:
           description: The email the user joined the workspace with; null for memberships created before it was recorded.
         workspace_role: { $ref: "#/components/schemas/Role" }
         joined_at: { type: string, format: date-time, description: When the user joined the project. }
+    ActivityItem:
+      type: object
+      required: [id, kind, occurred_at, actor, resource, details]
+      properties:
+        id: { type: string, format: uuid, description: Unique across sources. }
+        kind: { type: string, description: "Source-specific kind, e.g. message.created.", examples: [message.created] }
+        occurred_at: { type: string, format: date-time }
+        actor:
+          type: object
+          required: [type, id]
+          properties:
+            type: { type: string, description: "user, agent or runtime." }
+            id: { type: string, format: uuid }
+        resource:
+          type: object
+          required: [type, id]
+          properties:
+            type: { type: string, examples: [message] }
+            id: { type: string, format: uuid }
+        details:
+          type: object
+          additionalProperties: true
+          description: Small kind-specific fields (ids and types). For message.created, conversation_id, message_type and optionally parent_id.
     Invitation:
       type: object
       required: [id, workspace_id, email, role, invited_by, expires_at, created_at]
@@ -2076,3 +2293,35 @@ components:
             details:
               type: object
               description: "invalid: {fields: {name: problem}}. unavailable: {failing: [check]}."
+
+    BlockerActor:
+      type: object
+      required: [type, id]
+      properties:
+        type: { type: string, enum: [user, agent] }
+        id: { type: string, format: uuid }
+    Blocker:
+      type: object
+      required: [id, workspace_id, project_id, conversation_id, title, description, status, raised_by, resolution, resolved_by, resolved_at, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        workspace_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        conversation_id: { type: [string, "null"], format: uuid }
+        title: { type: string }
+        description: { type: string }
+        status: { type: string, enum: [open, resolved] }
+        raised_by: { $ref: "#/components/schemas/BlockerActor" }
+        resolution: { type: string, description: Empty while open or when none was given. }
+        resolved_by:
+          oneOf:
+            - { $ref: "#/components/schemas/BlockerActor" }
+            - { type: "null" }
+        resolved_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    BlockerEnvelope:
+      type: object
+      required: [data]
+      properties:
+        data: { $ref: "#/components/schemas/Blocker" }
