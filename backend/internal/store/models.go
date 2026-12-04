@@ -201,6 +201,7 @@ type MessageDelivery struct {
 	CreatedAt      time.Time
 	SentAt         *time.Time
 	AcknowledgedAt *time.Time
+	FrameID        *uuid.UUID
 }
 
 type Notification struct {

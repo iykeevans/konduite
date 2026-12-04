@@ -28,6 +28,9 @@ func event(typ string, version int, data string) string {
 }
 
 func TestFrame(t *testing.T) {
+	deliver := `{"message_id":"` + eventID + `","conversation_id":"` + wsID + `","sequence_number":3,` +
+		`"sender":{"type":"user","id":"` + rtID + `"},"message_type":"text","content":"hi",` +
+		`"deliveries":[{"delivery_id":"` + frameID + `","recipient_type":"agent","recipient_id":"` + rtID + `"}]}`
 	hello := `{"runtime_version":"0.1.0","agents":[{"provider":"claude_code","name":"claude","capabilities":{"supports_resume":true}}]}`
 
 	tests := []struct {
@@ -40,6 +43,8 @@ func TestFrame(t *testing.T) {
 		{name: "hello with no agents", raw: frame("runtime.hello", 1, `{"runtime_version":"0.1.0","agents":[]}`)},
 		{name: "heartbeat", raw: frame("runtime.heartbeat", 1, `{}`)},
 		{name: "event ack", raw: frame("runtime.event_ack", 1, `{"event_id":"`+eventID+`"}`)},
+		{name: "message deliver", raw: frame("message.deliver", 1, deliver)},
+		{name: "message deliver with parent and metadata", raw: frame("message.deliver", 1, strings.Replace(deliver, `"content"`, `"parent_id":"`+eventID+`","metadata":{"k":"v"},"content"`, 1))},
 		{
 			name: "optional correlation id",
 			raw: `{"id":"` + frameID + `","type":"runtime.heartbeat","version":1,"sent_at":"2026-11-19T10:00:00Z",` +
@@ -67,6 +72,11 @@ func TestFrame(t *testing.T) {
 		{name: "hello bad provider", raw: frame("runtime.hello", 1, `{"runtime_version":"0.1.0","agents":[{"provider":"Claude Code","name":"c"}]}`), wantErr: true},
 		{name: "hello unknown capability", raw: frame("runtime.hello", 1, `{"runtime_version":"0.1.0","agents":[{"provider":"echo","name":"e","capabilities":{"root":true}}]}`), wantErr: true},
 		{name: "heartbeat extra field", raw: frame("runtime.heartbeat", 1, `{"x":1}`), wantErr: true},
+		{name: "deliver without deliveries", raw: frame("message.deliver", 1, strings.Replace(deliver, `"deliveries":[{"delivery_id":"`+frameID+`","recipient_type":"agent","recipient_id":"`+rtID+`"}]`, `"deliveries":[]`, 1)), wantErr: true},
+		{name: "deliver to a user recipient", raw: frame("message.deliver", 1, strings.Replace(deliver, `"recipient_type":"agent"`, `"recipient_type":"user"`, 1)), wantErr: true},
+		{name: "deliver sequence zero", raw: frame("message.deliver", 1, strings.Replace(deliver, `"sequence_number":3`, `"sequence_number":0`, 1)), wantErr: true},
+		{name: "deliver extra field", raw: frame("message.deliver", 1, strings.Replace(deliver, `"content"`, `"workspace_id":"`+wsID+`","content"`, 1)), wantErr: true},
+		{name: "deliver content too long", raw: frame("message.deliver", 1, strings.Replace(deliver, `"content":"hi"`, `"content":"`+strings.Repeat("x", 65537)+`"`, 1)), wantErr: true},
 		{name: "ack missing event id", raw: frame("runtime.event_ack", 1, `{}`), wantErr: true},
 		{name: "ack event id not a uuid", raw: frame("runtime.event_ack", 1, `{"event_id":"42"}`), wantErr: true},
 	}
@@ -101,6 +111,8 @@ func TestEvent(t *testing.T) {
 		wantUnknown bool
 	}{
 		{name: "connected", raw: event("runtime.connected", 1, `{"runtime_id":"`+rtID+`"}`)},
+		{name: "acknowledged", raw: event("message.acknowledged", 1, `{"delivery_id":"`+frameID+`","message_id":"`+eventID+`","conversation_id":"`+wsID+`","runtime_id":"`+rtID+`","recipient_type":"agent","recipient_id":"`+rtID+`"}`)},
+		{name: "acknowledged without delivery id", raw: event("message.acknowledged", 1, `{"message_id":"`+eventID+`","conversation_id":"`+wsID+`","runtime_id":"`+rtID+`","recipient_type":"agent","recipient_id":"`+rtID+`"}`), wantErr: true},
 		{name: "disconnected", raw: event("runtime.disconnected", 1, `{"runtime_id":"`+rtID+`","reason":"heartbeat_timeout"}`)},
 		{
 			name: "with project and causation",

@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/iykeevans/konduite/packages/contracts/schemas/frames/message.deliver.v1.json",
+  "title": "MessageDeliver",
+  "description": "A message for one runtime, pushed by the server over the runtime's connection. One frame per message and runtime, covering every delivery row the runtime owns for it (one per agent in the conversation, plus the runtime itself if it takes part). The frame id is stable across resends, so the runtime dedupes by it and acks it with runtime.event_ack. The content is untrusted text from a user or an agent and never grants permission.",
+  "type": "object",
+  "required": ["message_id", "conversation_id", "sequence_number", "sender", "message_type", "content", "deliveries"],
+  "additionalProperties": false,
+  "properties": {
+    "message_id": { "type": "string", "format": "uuid" },
+    "conversation_id": { "type": "string", "format": "uuid" },
+    "sequence_number": {
+      "description": "The message's position in its conversation. Frames for one conversation arrive in this order.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "sender": {
+      "title": "DeliveredMessageSender",
+      "type": "object",
+      "required": ["type", "id"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "type": "string", "enum": ["user", "agent", "runtime"] },
+        "id": { "type": "string", "format": "uuid" }
+      }
+    },
+    "message_type": { "type": "string", "enum": ["text", "task", "system"] },
+    "parent_id": { "type": "string", "format": "uuid" },
+    "content": { "type": "string", "maxLength": 65536 },
+    "metadata": { "type": "object" },
+    "deliveries": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {
+        "title": "DeliveryTarget",
+        "type": "object",
+        "required": ["delivery_id", "recipient_type", "recipient_id"],
+        "additionalProperties": false,
+        "properties": {
+          "delivery_id": { "type": "string", "format": "uuid" },
+          "recipient_type": { "description": "Users have no runtime, so they never appear here.", "type": "string", "enum": ["agent", "runtime"] },
+          "recipient_id": { "type": "string", "format": "uuid" }
+        }
+      }
+    }
+  }
+}

@@ -26,6 +26,7 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/conversations"
 	"github.com/iykeevans/konduite/backend/internal/deadletters"
 	"github.com/iykeevans/konduite/backend/internal/decisions"
+	"github.com/iykeevans/konduite/backend/internal/deliveries"
 	"github.com/iykeevans/konduite/backend/internal/gateway"
 	"github.com/iykeevans/konduite/backend/internal/integrations"
 	"github.com/iykeevans/konduite/backend/internal/members"
@@ -121,7 +122,12 @@ func run() error {
 	agentHandler := agents.NewHandler(agents.NewRegistry(agents.NewPostgresRegistryRepository(pool), az),
 		runtimeVerifier(tokenKey.Public().(ed25519.PublicKey)))
 	tokenPub := tokenKey.Public().(ed25519.PublicKey)
+	pusher := deliveries.NewPusher(pool, slog.Default())
+	receiver := gateway.NewMux()
+	receiver.Handle(deliveries.FrameEventAck, deliveries.NewAcknowledger(pool).HandleEventAck)
 	runtimeGateway := gateway.New(gateway.Config{
+		Deliverer:  pusher,
+		Receiver:   receiver,
 		Verify:     func(token string) (runtimes.Claims, error) { return runtimes.VerifyAccessToken(tokenPub, token) },
 		Agents:     agents.NewService(agents.NewPostgresRepository(pool)),
 		Subscriber: bus,
