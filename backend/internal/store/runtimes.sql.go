@@ -91,7 +91,7 @@ func (q *Queries) GetRuntimeCredential(ctx context.Context, id uuid.UUID) (GetRu
 const insertRuntime = `-- name: InsertRuntime :one
 INSERT INTO agent_runtime_instances (workspace_id, owner_id, name)
 VALUES ($1, $2, $3)
-RETURNING id, workspace_id, owner_id, name, created_at, updated_at
+RETURNING id, workspace_id, owner_id, name, created_at, updated_at, status, last_heartbeat_at
 `
 
 type InsertRuntimeParams struct {
@@ -110,6 +110,8 @@ func (q *Queries) InsertRuntime(ctx context.Context, arg InsertRuntimeParams) (A
 		&i.Name,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Status,
+		&i.LastHeartbeatAt,
 	)
 	return i, err
 }
@@ -203,11 +205,94 @@ func (q *Queries) ListRuntimes(ctx context.Context, arg ListRuntimesParams) ([]L
 	return items, nil
 }
 
+const lockRuntimePresence = `-- name: LockRuntimePresence :one
+SELECT workspace_id, status FROM agent_runtime_instances WHERE id = $1 FOR NO KEY UPDATE
+`
+
+type LockRuntimePresenceRow struct {
+	WorkspaceID uuid.UUID
+	Status      string
+}
+
+func (q *Queries) LockRuntimePresence(ctx context.Context, id uuid.UUID) (LockRuntimePresenceRow, error) {
+	row := q.db.QueryRow(ctx, lockRuntimePresence, id)
+	var i LockRuntimePresenceRow
+	err := row.Scan(&i.WorkspaceID, &i.Status)
+	return i, err
+}
+
+const markRuntimeOffline = `-- name: MarkRuntimeOffline :one
+UPDATE agent_runtime_instances
+SET status = 'offline'
+WHERE id = $1 AND status = 'online'
+RETURNING workspace_id
+`
+
+func (q *Queries) MarkRuntimeOffline(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, markRuntimeOffline, id)
+	var workspace_id uuid.UUID
+	err := row.Scan(&workspace_id)
+	return workspace_id, err
+}
+
+const markRuntimeOnline = `-- name: MarkRuntimeOnline :exec
+UPDATE agent_runtime_instances
+SET status = 'online', last_heartbeat_at = now()
+WHERE id = $1
+`
+
+func (q *Queries) MarkRuntimeOnline(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, markRuntimeOnline, id)
+	return err
+}
+
+const markStaleRuntimesOffline = `-- name: MarkStaleRuntimesOffline :many
+UPDATE agent_runtime_instances
+SET status = 'offline'
+WHERE status = 'online'
+  AND last_heartbeat_at < now() - make_interval(secs => $1::double precision)
+RETURNING id, workspace_id
+`
+
+type MarkStaleRuntimesOfflineRow struct {
+	ID          uuid.UUID
+	WorkspaceID uuid.UUID
+}
+
+func (q *Queries) MarkStaleRuntimesOffline(ctx context.Context, timeoutSeconds float64) ([]MarkStaleRuntimesOfflineRow, error) {
+	rows, err := q.db.Query(ctx, markStaleRuntimesOffline, timeoutSeconds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MarkStaleRuntimesOfflineRow{}
+	for rows.Next() {
+		var i MarkStaleRuntimesOfflineRow
+		if err := rows.Scan(&i.ID, &i.WorkspaceID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const touchRuntimeCredential = `-- name: TouchRuntimeCredential :exec
 UPDATE runtime_credentials SET last_used_at = now() WHERE id = $1
 `
 
 func (q *Queries) TouchRuntimeCredential(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.Exec(ctx, touchRuntimeCredential, id)
+	return err
+}
+
+const touchRuntimeHeartbeat = `-- name: TouchRuntimeHeartbeat :exec
+UPDATE agent_runtime_instances SET last_heartbeat_at = now() WHERE id = $1
+`
+
+func (q *Queries) TouchRuntimeHeartbeat(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, touchRuntimeHeartbeat, id)
 	return err
 }

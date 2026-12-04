@@ -38,6 +38,8 @@ type Conn struct {
 	pumps  sync.WaitGroup
 	frame  lastFrameAt
 
+	announced bool
+
 	closeOnce sync.Once
 	closing   chan struct{}
 	code      websocket.StatusCode
@@ -112,6 +114,7 @@ func (g *Gateway) serve(c *Conn) {
 	}
 	c.cancel()
 	c.pumps.Wait()
+	g.disconnected(c)
 
 	attrs := []any{"runtime_id", c.RuntimeID, "workspace_id", c.WorkspaceID}
 	if d.code != 0 {
@@ -174,6 +177,12 @@ func (g *Gateway) session(c *Conn, frames <-chan []byte, readErr <-chan error) c
 	}
 	c.pumps.Go(func() { c.writePump(g.cfg.WriteTimeout) })
 	c.pumps.Go(func() { c.pinger(g.cfg.PingInterval, g.cfg.PongTimeout) })
+	if g.cfg.Presence != nil {
+		c.announced = true
+		if err := g.cfg.Presence.Connected(c.ctx, c.RuntimeID); err != nil {
+			slog.WarnContext(c.ctx, "runtime presence not recorded on connect", "runtime_id", c.RuntimeID, "error", err)
+		}
+	}
 	if o, ok := g.cfg.Deliverer.(ConnectionObserver); ok {
 		o.Connected(c.ctx, c)
 	}
@@ -198,6 +207,17 @@ func (g *Gateway) session(c *Conn, frames <-chan []byte, readErr <-chan error) c
 		case <-c.closing:
 			return closeDecision{code: c.code, reason: c.reason}
 		}
+	}
+}
+
+func (g *Gateway) disconnected(c *Conn) {
+	if !c.announced || !g.current(c) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.ctx), g.cfg.WriteTimeout)
+	defer cancel()
+	if err := g.cfg.Presence.Disconnected(ctx, c.RuntimeID); err != nil {
+		slog.WarnContext(ctx, "runtime presence not recorded on disconnect", "runtime_id", c.RuntimeID, "error", err)
 	}
 }
 

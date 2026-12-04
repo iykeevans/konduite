@@ -94,6 +94,16 @@ type ConnectionObserver interface {
 	Connected(ctx context.Context, c *Conn)
 }
 
+// PresenceObserver records whether a runtime is online. Connected runs once
+// per connection after runtime.hello is accepted; an error is logged and the
+// connection stays open. Disconnected runs once when a connection that said
+// hello ends, unless a newer connection for the same runtime has replaced it.
+// presence.Service is the production implementation.
+type PresenceObserver interface {
+	Connected(ctx context.Context, runtimeID uuid.UUID) error
+	Disconnected(ctx context.Context, runtimeID uuid.UUID) error
+}
+
 // Receiver gets each frame a runtime sends after runtime.hello, already
 // validated against its contract. An error closes the connection with 1011.
 type Receiver interface {
@@ -114,6 +124,9 @@ type Config struct {
 	Subscriber Subscriber
 	Deliverer  Deliverer
 	Receiver   Receiver
+	// Presence is optional.
+	Presence PresenceObserver
+
 	// Credentials, when set, rejects revoked runtimes at connect time and
 	// again once subscribed. Access tokens outlive a revocation, so
 	// production always sets it.
@@ -278,6 +291,12 @@ func (g *Gateway) untrack(c *Conn) {
 	}
 	g.mu.Unlock()
 	g.wg.Done()
+}
+
+func (g *Gateway) current(c *Conn) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.byID[c.RuntimeID] == c
 }
 
 // register makes c the runtime's connection and closes the one it replaces.

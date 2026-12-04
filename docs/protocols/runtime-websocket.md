@@ -17,7 +17,7 @@ Every message is one text frame holding JSON that validates against `packages/co
 | Direction | Type | Notes |
 | --- | --- | --- |
 | runtime to server | `runtime.hello` | Must be the first frame. Announces the runtime version and its agents. |
-| runtime to server | `runtime.heartbeat` | After hello (RT-005 sends them). |
+| runtime to server | `runtime.heartbeat` | Every 15 seconds after hello, with an empty `data`. See Presence. |
 | runtime to server | `runtime.event_ack` | Receipt ack for a pushed frame; see Acknowledgement. |
 | server to runtime | `message.deliver` | One message for this runtime, with the delivery rows it covers. Carries content; the socket is authenticated and runtime-scoped. |
 
@@ -27,6 +27,16 @@ Every message is one text frame holding JSON that validates against `packages/co
 2. The server closes with 4001 if hello has not arrived within 5 seconds, and with 1008 if the first frame is anything else or is invalid.
 3. After hello the server syncs the announced agents and subscribes to `agenthub.rt.<runtime_id>.>` on NATS. The subscription ends when the connection does.
 4. The server pings every 30 seconds and drops a peer that does not pong within 10 seconds. The client does the same. WebSocket ping/pong is protocol-level and carries no frame.
+
+## Presence
+
+The server stores each runtime's `status` (online/offline) and `last_heartbeat_at` (RT-005).
+
+- A completed hello marks the runtime online and emits `runtime.connected`, also when it was already online.
+- Each `runtime.heartbeat` refreshes `last_heartbeat_at` and emits nothing. A heartbeat from a runtime marked offline brings it back online with `runtime.connected`.
+- A connection that ends, unless a newer one for the runtime replaced it (4002), marks the runtime offline and emits `runtime.disconnected` with reason `closed`.
+- The worker checks every 15 seconds on the database clock and marks runtimes offline after 45 seconds without a heartbeat, with reason `heartbeat_timeout`.
+- Going offline also sets the runtime's agents offline, so their derived status follows.
 
 ## Acknowledgement
 
