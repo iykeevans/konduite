@@ -24,6 +24,7 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/conversations"
 	"github.com/iykeevans/konduite/backend/internal/deadletters"
 	"github.com/iykeevans/konduite/backend/internal/gateway"
+	"github.com/iykeevans/konduite/backend/internal/integrations"
 	"github.com/iykeevans/konduite/backend/internal/members"
 	"github.com/iykeevans/konduite/backend/internal/messages"
 	"github.com/iykeevans/konduite/backend/internal/platform/config"
@@ -94,12 +95,30 @@ func run() error {
 		Subscriber: bus,
 	})
 
+	routes := []func(chi.Router){runtimeHandler.Routes, workspaceHandler.Routes, projectHandler.Routes, conversationHandler.Routes, messageHandler.Routes, memberHandler.Routes, projectMemberHandler.Routes, dlqHandler.Routes, agentHandler.Routes}
+	publicRoutes := []func(chi.Router){runtimeHandler.TokenRoutes, agentHandler.RuntimeRoutes, runtimeGateway.Routes}
+	if cfg.Slack.Enabled() {
+		cipher, err := integrations.NewCipher(cfg.Slack.EncryptionKey.Bytes())
+		if err != nil {
+			return err
+		}
+		slackClient := integrations.NewSlackClient(integrations.SlackConfig{
+			ClientID: cfg.Slack.ClientID, ClientSecret: cfg.Slack.ClientSecret.Value(), RedirectURL: cfg.Slack.RedirectURL,
+		})
+		integrationHandler := integrations.NewHandler(
+			integrations.NewService(integrations.NewPostgresRepository(pool), az, slackClient, cipher), cfg.WebBaseURL)
+		routes = append(routes, integrationHandler.Routes)
+		publicRoutes = append(publicRoutes, integrationHandler.CallbackRoutes)
+	} else {
+		slog.Info("Slack integration disabled: SLACK_* settings not set")
+	}
+
 	srv := &http.Server{
 		Handler: api.NewRouter(api.Deps{
 			ReadinessChecks: map[string]api.Check{"postgres": db.Check(pool)},
 			Authenticate:    auth.Middleware(auth.NewVerifier(auth.SupabaseOptions(cfg.SupabaseURL))),
-			Routes:          []func(chi.Router){runtimeHandler.Routes, workspaceHandler.Routes, projectHandler.Routes, conversationHandler.Routes, messageHandler.Routes, memberHandler.Routes, projectMemberHandler.Routes, dlqHandler.Routes, agentHandler.Routes},
-			PublicRoutes:    []func(chi.Router){runtimeHandler.TokenRoutes, agentHandler.RuntimeRoutes, runtimeGateway.Routes},
+			Routes:          routes,
+			PublicRoutes:    publicRoutes,
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       120 * time.Second,

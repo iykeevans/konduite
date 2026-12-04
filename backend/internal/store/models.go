@@ -84,6 +84,29 @@ type InboundEvent struct {
 	CreatedAt       time.Time
 }
 
+type Integration struct {
+	ID              uuid.UUID
+	WorkspaceID     uuid.UUID
+	Provider        string
+	ExternalID      string
+	ExternalName    string
+	BotUserID       string
+	Scopes          string
+	TokenCiphertext []byte
+	InstalledBy     uuid.UUID
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+type IntegrationOauthState struct {
+	StateHash   []byte
+	WorkspaceID uuid.UUID
+	UserID      uuid.UUID
+	Provider    string
+	ExpiresAt   time.Time
+	CreatedAt   time.Time
+}
+
 type Invitation struct {
 	ID          uuid.UUID
 	WorkspaceID uuid.UUID

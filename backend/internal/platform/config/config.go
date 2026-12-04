@@ -27,6 +27,9 @@ type Config struct {
 	RuntimeTokenKey SigningKey // RUNTIME_TOKEN_SIGNING_KEY: base64 Ed25519 seed (required in production)
 
 	PlatformAdmins []uuid.UUID // PLATFORM_ADMIN_USER_IDS: comma-separated user ids allowed on /api/v1/admin; empty denies everyone
+
+	WebBaseURL string // WEB_BASE_URL: where the browser lands after an OAuth callback
+	Slack      Slack
 }
 
 // SigningKey holds a private key. It formats and marshals as "[redacted]" so
@@ -83,6 +86,8 @@ func Load(getenv func(string) string) (Config, error) {
 	c.WorkerDrainTimeout = duration(or("WORKER_DRAIN_TIMEOUT", "30s"), "WORKER_DRAIN_TIMEOUT", &problems)
 	c.RuntimeTokenKey = signingKey(getenv("RUNTIME_TOKEN_SIGNING_KEY"), c.Env, &problems)
 	c.PlatformAdmins = userIDs(getenv("PLATFORM_ADMIN_USER_IDS"), "PLATFORM_ADMIN_USER_IDS", &problems)
+	c.WebBaseURL = or("WEB_BASE_URL", "http://localhost:3000")
+	c.Slack = slackSettings(getenv, &problems)
 
 	if len(problems) > 0 {
 		return Config{}, fmt.Errorf("invalid configuration: %w", errors.Join(problems...))
