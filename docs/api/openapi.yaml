@@ -2216,6 +2216,134 @@ paths:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
         "422":
           $ref: "#/components/responses/Invalid"
+  /api/v1/integrations/slack/connect:
+    post:
+      summary: Start installing the Slack app into a workspace.
+      description: |
+        Owners and admins of the workspace may connect; other members get
+        403, and non-members 404. The response holds the Slack URL to send the
+        browser to. Its `state` is random, bound to the caller and the
+        workspace, valid for 10 minutes and good for one callback. The server
+        keeps only its SHA-256. The URL is returned with `Cache-Control: no-store`.
+        Available only when the server has the `SLACK_*` settings.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [workspace_id]
+              properties:
+                workspace_id: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Where to send the browser.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [authorize_url]
+                    properties:
+                      authorize_url: { type: string, format: uri }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The caller's role cannot manage integrations.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: The workspace does not exist or the caller is not a member.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: Malformed body or workspace_id.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /integrations/slack/callback:
+    get:
+      summary: Slack's OAuth redirect target. Finishes the install.
+      description: |
+        Not under `/api/v1` and takes no access token, because Slack redirects
+        the browser here without a session. The one-time `state` is the
+        credential. The workspace and installing user come only from the stored
+        state, never from the URL, and the user must still be an owner or admin.
+        The Slack bot token is stored encrypted with AES-256-GCM and is never
+        returned. Installing a Slack team that is connected to another
+        workspace is a 409.
+        On success, or when the user declined, the browser is redirected
+        (303) to `{WEB_BASE_URL}/settings/integrations?slack=connected` or
+        `?slack=denied`.
+      security: []
+      parameters:
+        - { name: code, in: query, schema: { type: string } }
+        - { name: state, in: query, schema: { type: string } }
+        - { name: error, in: query, schema: { type: string }, description: Set by Slack when the user declined. }
+      responses:
+        "303":
+          description: Redirect to the web app.
+          headers:
+            Location:
+              schema: { type: string, format: uri }
+        "403":
+          description: The installing user can no longer manage integrations.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: The installing user is no longer a member of the workspace.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: That Slack team is already connected to another workspace.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: Missing code or state, or a state that is unknown, already used or expired, or Slack rejected the code.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/integrations/{integrationId}:
+    delete:
+      summary: Uninstall an integration.
+      description: |
+        Revokes the bot token at Slack (a failed revoke is logged and does not
+        stop the delete), then deletes the integration. Owners and admins of
+        its workspace may uninstall; other members get 403, and non-members 404.
+      parameters:
+        - { name: integrationId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204":
+          description: Uninstalled.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The caller's role cannot manage integrations.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No such integration, or the caller is not a member of its workspace.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
 components:
   securitySchemes:
     bearerAuth:

@@ -45,18 +45,19 @@ type Action string
 
 // Workspace-scoped actions.
 const (
-	ActionViewWorkspace   Action = "workspace.view"
-	ActionUpdateWorkspace Action = "workspace.update"
-	ActionDeleteWorkspace Action = "workspace.delete"
-	ActionViewMembers     Action = "workspace.members.view"
-	ActionManageMembers   Action = "workspace.members.manage"
-	ActionViewProjects    Action = "workspace.projects.view"
-	ActionCreateProject   Action = "workspace.projects.create"
-	ActionRegisterRuntime Action = "workspace.runtimes.register"
-	ActionViewRuntimes    Action = "workspace.runtimes.view"
-	ActionViewAgents      Action = "workspace.agents.view"
-	ActionManageAgents    Action = "workspace.agents.manage"
-	ActionViewAuditLog    Action = "workspace.audit_log.view"
+	ActionViewWorkspace      Action = "workspace.view"
+	ActionUpdateWorkspace    Action = "workspace.update"
+	ActionDeleteWorkspace    Action = "workspace.delete"
+	ActionViewMembers        Action = "workspace.members.view"
+	ActionManageMembers      Action = "workspace.members.manage"
+	ActionViewProjects       Action = "workspace.projects.view"
+	ActionCreateProject      Action = "workspace.projects.create"
+	ActionRegisterRuntime    Action = "workspace.runtimes.register"
+	ActionViewRuntimes       Action = "workspace.runtimes.view"
+	ActionViewAgents         Action = "workspace.agents.view"
+	ActionManageAgents       Action = "workspace.agents.manage"
+	ActionViewAuditLog       Action = "workspace.audit_log.view"
+	ActionManageIntegrations Action = "workspace.integrations.manage"
 
 	ActionViewConversations  Action = "workspace.conversations.view"
 	ActionCreateConversation Action = "workspace.conversations.create"
@@ -67,18 +68,19 @@ const (
 var everyone = []Role{RoleOwner, RoleAdmin, RoleDeveloper, RoleProjectManager}
 
 var allowed = map[Action][]Role{
-	ActionViewWorkspace:   everyone,
-	ActionUpdateWorkspace: {RoleOwner, RoleAdmin},
-	ActionDeleteWorkspace: {RoleOwner},
-	ActionViewMembers:     everyone,
-	ActionManageMembers:   {RoleOwner, RoleAdmin},
-	ActionViewProjects:    everyone,
-	ActionCreateProject:   {RoleOwner, RoleAdmin, RoleProjectManager},
-	ActionRegisterRuntime: {RoleOwner, RoleAdmin, RoleDeveloper},
-	ActionViewRuntimes:    everyone,
-	ActionViewAgents:      everyone,
-	ActionManageAgents:    {RoleOwner, RoleAdmin, RoleDeveloper},
-	ActionViewAuditLog:    {RoleOwner, RoleAdmin},
+	ActionViewWorkspace:      everyone,
+	ActionUpdateWorkspace:    {RoleOwner, RoleAdmin},
+	ActionDeleteWorkspace:    {RoleOwner},
+	ActionViewMembers:        everyone,
+	ActionManageMembers:      {RoleOwner, RoleAdmin},
+	ActionViewProjects:       everyone,
+	ActionCreateProject:      {RoleOwner, RoleAdmin, RoleProjectManager},
+	ActionRegisterRuntime:    {RoleOwner, RoleAdmin, RoleDeveloper},
+	ActionViewRuntimes:       everyone,
+	ActionViewAgents:         everyone,
+	ActionManageAgents:       {RoleOwner, RoleAdmin, RoleDeveloper},
+	ActionViewAuditLog:       {RoleOwner, RoleAdmin},
+	ActionManageIntegrations: {RoleOwner, RoleAdmin},
 
 	ActionViewConversations:  everyone,
 	ActionCreateConversation: everyone,
