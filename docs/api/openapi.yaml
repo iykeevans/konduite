@@ -1308,11 +1308,13 @@ paths:
       description: |
         Anyone who can read the conversation may list it. Pass `after_seq` with
         the last sequence number you have, or the `cursor` from the previous
-        page, not both. Ordering guarantees beyond ascending sequence number
-        are refined in MSG-011.
+        page, not both. Pass `parent_id` to list only the direct replies to
+        that message, still in sequence order; an id with no replies returns an
+        empty page.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
         - { name: after_seq, in: query, description: Only messages with a higher sequence number., schema: { type: integer, format: int64, minimum: 0, default: 0 } }
+        - { name: parent_id, in: query, description: Only direct replies to this message., schema: { type: string, format: uuid } }
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
       responses:
@@ -1337,7 +1339,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "422":
-          description: A bad after_seq, limit or cursor, or after_seq and cursor together (details.fields).
+          description: A bad after_seq, parent_id, limit or cursor, or after_seq and cursor together (details.fields).
           content:
             application/json:
               schema:

@@ -70,7 +70,8 @@ func (f *fakeMessageRepo) List(_ context.Context, q messages.ListFilter) ([]mess
 	f.listCalls = append(f.listCalls, q)
 	var out []messages.Message
 	for _, m := range f.rows {
-		if m.ConversationID == q.ConversationID && m.SequenceNumber > q.AfterSeq && len(out) < q.Limit {
+		if m.ConversationID == q.ConversationID && m.SequenceNumber > q.AfterSeq && len(out) < q.Limit &&
+			(q.ParentID == nil || (m.ParentID != nil && *m.ParentID == *q.ParentID)) {
 			out = append(out, m)
 		}
 	}

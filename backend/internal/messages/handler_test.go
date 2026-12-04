@@ -197,3 +197,56 @@ func TestListMessages(t *testing.T) {
 		t.Errorf("stranger status = %d, want 404", rec.Code)
 	}
 }
+
+func TestListMessagesByParentReturnsDirectRepliesInSequenceOrder(t *testing.T) {
+	f := newFixture(t)
+	h := router(f, &f.teammate)
+	base := "/api/v1/conversations/" + f.open.String() + "/messages"
+	_, resp := do(t, h, http.MethodPost, base, "root", `{"content":"root"}`)
+	root := decode[messageJSON](t, resp.Data)
+	other := "/api/v1/conversations/" + f.scoped.String() + "/messages"
+	_, resp = do(t, router(f, &f.viewer), http.MethodPost, other, "elsewhere", `{"content":"x"}`)
+	_ = resp
+	do(t, h, http.MethodPost, base, "unrelated", `{"content":"top level"}`)
+	for _, key := range []string{"r1", "r2", "r3"} {
+		body := `{"content":"reply","parent_id":"` + root.ID + `"}`
+		if rec, _ := do(t, h, http.MethodPost, base, key, body); rec.Code != http.StatusCreated {
+			t.Fatalf("reply status = %d", rec.Code)
+		}
+	}
+	ids := func(resp response) []int64 {
+		var out []int64
+		for _, m := range decode[[]messageJSON](t, resp.Data) {
+			if m.ParentID == nil || *m.ParentID != root.ID {
+				t.Errorf("message %d has parent %v, want %s", m.SequenceNumber, m.ParentID, root.ID)
+			}
+			out = append(out, m.SequenceNumber)
+		}
+		return out
+	}
+	rec, resp := do(t, h, http.MethodGet, base+"?parent_id="+root.ID+"&limit=2", "", "")
+	if rec.Code != http.StatusOK || resp.Meta == nil || !resp.Meta.HasMore {
+		t.Fatalf("first page: status %d meta %+v", rec.Code, resp.Meta)
+	}
+	if got := ids(resp); len(got) != 2 || got[0] != 3 || got[1] != 4 {
+		t.Errorf("first page seqs = %v, want [3 4]", got)
+	}
+	_, resp = do(t, h, http.MethodGet, base+"?limit=2&parent_id="+root.ID+"&cursor="+resp.Meta.NextCursor, "", "")
+	if got := ids(resp); len(got) != 1 || got[0] != 5 || resp.Meta.HasMore {
+		t.Errorf("cursor page seqs = %v has_more %v, want [5] and no more", got, resp.Meta.HasMore)
+	}
+	_, resp = do(t, h, http.MethodGet, base+"?parent_id="+uuid.NewString(), "", "")
+	if got := decode[[]messageJSON](t, resp.Data); len(got) != 0 {
+		t.Errorf("unknown parent returned %d messages, want none", len(got))
+	}
+}
+
+func TestListMessagesRejectsAnInvalidParentID(t *testing.T) {
+	f := newFixture(t)
+	h := router(f, &f.teammate)
+	base := "/api/v1/conversations/" + f.open.String() + "/messages"
+	rec, resp := do(t, h, http.MethodGet, base+"?parent_id=nope", "", "")
+	if rec.Code != http.StatusUnprocessableEntity || resp.Error.Details.Fields["parent_id"] == "" {
+		t.Errorf("status = %d fields = %v, want 422 naming parent_id", rec.Code, resp.Error.Details.Fields)
+	}
+}

@@ -85,10 +85,12 @@ type Posting struct {
 }
 
 // ListFilter selects at most Limit messages of a conversation with a
-// sequence number above AfterSeq, in sequence order.
+// sequence number above AfterSeq, in sequence order. A non-nil ParentID
+// keeps only the direct replies to that message.
 type ListFilter struct {
 	ConversationID uuid.UUID
 	AfterSeq       int64
+	ParentID       *uuid.UUID
 	Limit          int
 }
 
