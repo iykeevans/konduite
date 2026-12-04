@@ -267,6 +267,8 @@ type Task struct {
 	CreatedBy      uuid.UUID
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+	AssigneeType   *string
+	AssigneeID     *uuid.UUID
 }
 
 type Workspace struct {

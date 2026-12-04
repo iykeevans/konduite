@@ -875,7 +875,12 @@ paths:
         belongs to a different project is rejected. `status` defaults to
         `todo`. The task row, a `task.created` audit entry and a `task.created`
         outbox event are written in one transaction. The event carries ids and
-        status, not the title or description.
+        status, not the title or description. `assignee` optionally assigns the
+        task to a user or an agent (see `TaskAssignee`); it must be a
+        workspace member who can see the project or an agent granted the
+        project, else 422 on `assignee`. An assignee adds a `task.assigned`
+        outbox event in the same transaction, and a user assignee other than
+        the caller gets a `task_assigned` notification.
       requestBody:
         required: true
         content:
@@ -888,6 +893,7 @@ paths:
                 description: { $ref: "#/components/schemas/TaskDescription" }
                 status: { $ref: "#/components/schemas/TaskStatus" }
                 conversation_id: { type: string, format: uuid, nullable: true }
+                assignee: { $ref: "#/components/schemas/TaskAssignee" }
       responses:
         "201":
           description: The created task. `Location` points at it.
@@ -966,15 +972,17 @@ paths:
         "404":
           $ref: "#/components/responses/TaskNotFound"
     patch:
-      summary: Change a task's title, description, status or conversation link.
+      summary: Change a task's title, description, status, conversation link or assignee.
       description: |
         Maintainers and contributors (and workspace owners/admins) may update;
         other people who can view the project get 403. Send at least one
         field; omitted fields are left unchanged and `conversation_id: null`
-        unlinks the task. When something actually changes, a `task.updated`
-        audit entry and a `task.updated` outbox event naming the changed
-        fields are written in the same transaction; an update that changes
-        nothing writes neither.
+        unlinks the task and `assignee: null` unassigns it. Setting a different
+        assignee follows the rules of create and also writes a `task.assigned`
+        outbox event; unassigning does not. When something actually changes, a
+        `task.updated` audit entry and a `task.updated` outbox event naming the
+        changed fields (`assignee` among them) are written in the same
+        transaction; an update that changes nothing writes neither.
       requestBody:
         required: true
         content:
@@ -987,6 +995,7 @@ paths:
                 description: { $ref: "#/components/schemas/TaskDescription" }
                 status: { $ref: "#/components/schemas/TaskStatus" }
                 conversation_id: { type: string, format: uuid, nullable: true }
+                assignee: { $ref: "#/components/schemas/TaskAssignee" }
       responses:
         "200":
           description: The updated task.
@@ -2556,9 +2565,16 @@ components:
     TaskTitle: { type: string, minLength: 1, maxLength: 200 }
     TaskDescription: { type: string, maxLength: 5000 }
     TaskStatus: { type: string, enum: [todo, in_progress, done, cancelled] }
+    TaskAssignee:
+      type: object
+      nullable: true
+      required: [type, id]
+      properties:
+        type: { type: string, enum: [user, agent] }
+        id: { type: string, format: uuid }
     Task:
       type: object
-      required: [id, workspace_id, project_id, conversation_id, title, description, status, created_by, created_at, updated_at]
+      required: [id, workspace_id, project_id, conversation_id, title, description, status, assignee, created_by, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         workspace_id: { type: string, format: uuid }
@@ -2567,6 +2583,7 @@ components:
         title: { $ref: "#/components/schemas/TaskTitle" }
         description: { $ref: "#/components/schemas/TaskDescription" }
         status: { $ref: "#/components/schemas/TaskStatus" }
+        assignee: { $ref: "#/components/schemas/TaskAssignee" }
         created_by: { type: string, format: uuid }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }

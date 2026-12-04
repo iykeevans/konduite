@@ -10,6 +10,7 @@ export type * from "./events.message.created.v1";
 export type * from "./events.runtime.connected.v1";
 export type * from "./events.runtime.deliver.v1";
 export type * from "./events.runtime.disconnected.v1";
+export type * from "./events.task.assigned.v1";
 export type * from "./events.task.created.v1";
 export type * from "./events.task.updated.v1";
 export type * from "./frame";

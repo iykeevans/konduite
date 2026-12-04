@@ -1,6 +1,8 @@
 package tasks
 
 import (
+	"github.com/google/uuid"
+
 	"github.com/iykeevans/konduite/backend/internal/events"
 	"github.com/iykeevans/konduite/packages/contracts"
 )
@@ -34,6 +36,19 @@ func UpdatedEvent(t Task, changed []string) events.Event {
 		Changed:        elems,
 	}
 	return event("task.updated", t, data)
+}
+
+// AssignedEvent is the task.assigned event for t, which must have an
+// assignee, set by assignedBy.
+func AssignedEvent(t Task, assignedBy uuid.UUID) events.Event {
+	data := contracts.TaskAssigned{
+		TaskID:       t.ID.String(),
+		ProjectID:    t.ProjectID.String(),
+		AssigneeType: contracts.TaskAssignedAssigneeType(t.Assignee.Type),
+		AssigneeID:   t.Assignee.ID.String(),
+		AssignedBy:   assignedBy.String(),
+	}
+	return event("task.assigned", t, data)
 }
 
 func event(typ string, t Task, data any) events.Event {

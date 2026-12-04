@@ -45,6 +45,7 @@ func (s *Service) Create(ctx context.Context, p auth.Principal, projectID uuid.U
 	checkTitle(fields, in.Title)
 	checkDescription(fields, in.Description)
 	checkStatus(fields, "status", in.Status)
+	checkAssigneeShape(fields, in.Assignee)
 	if len(fields) > 0 {
 		return Task{}, errs.Invalid("invalid task", fields)
 	}
@@ -53,7 +54,7 @@ func (s *Service) Create(ctx context.Context, p auth.Principal, projectID uuid.U
 	}
 	task, err := s.repo.Create(ctx, NewTask{
 		ProjectID: projectID, CreatorID: p.ID, Title: in.Title, Description: in.Description,
-		Status: in.Status, ConversationID: in.ConversationID,
+		Status: in.Status, ConversationID: in.ConversationID, Assignee: in.Assignee,
 	})
 	return task, domainError(err)
 }
@@ -117,8 +118,9 @@ func (s *Service) Update(ctx context.Context, p auth.Principal, id uuid.UUID, in
 	if in.Status != nil {
 		checkStatus(fields, "status", *in.Status)
 	}
-	if in.Title == nil && in.Description == nil && in.Status == nil && !in.ConversationID.Set {
-		return Task{}, errs.Invalid("provide a title, description, status or conversation_id to update", nil)
+	checkAssigneeShape(fields, in.Assignee.Value)
+	if in.Title == nil && in.Description == nil && in.Status == nil && !in.ConversationID.Set && !in.Assignee.Set {
+		return Task{}, errs.Invalid("provide a title, description, status, conversation_id or assignee to update", nil)
 	}
 	if len(fields) > 0 {
 		return Task{}, errs.Invalid("invalid task", fields)
@@ -186,6 +188,17 @@ func checkStatus(fields map[string]string, name, status string) {
 	}
 }
 
+func checkAssigneeShape(fields map[string]string, a *Assignee) {
+	if a == nil {
+		return
+	}
+	if a.Type != AssigneeUser && a.Type != AssigneeAgent {
+		fields["assignee"] = "type must be user or agent"
+	} else if a.ID == uuid.Nil {
+		fields["assignee"] = "id is required"
+	}
+}
+
 func domainError(err error) error {
 	switch {
 	case errors.Is(err, ErrNotFound):
@@ -193,6 +206,10 @@ func domainError(err error) error {
 	case errors.Is(err, ErrConversationInvalid):
 		return errs.Invalid("invalid task", map[string]string{
 			"conversation_id": "must be a conversation in this project's workspace, not in another project",
+		})
+	case errors.Is(err, ErrAssigneeInvalid):
+		return errs.Invalid("invalid task", map[string]string{
+			"assignee": "must be a workspace member with access to this project, or an agent granted this project",
 		})
 	}
 	return err
