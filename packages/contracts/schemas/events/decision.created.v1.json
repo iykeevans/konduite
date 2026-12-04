@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/iykeevans/konduite/packages/contracts/schemas/events/decision.created.v1.json",
+  "title": "DecisionCreated",
+  "description": "A decision was opened in a project. Carries ids only: consumers read the decision by id.",
+  "type": "object",
+  "required": ["decision_id", "project_id", "created_by"],
+  "additionalProperties": false,
+  "properties": {
+    "decision_id": { "type": "string", "format": "uuid" },
+    "project_id": { "type": "string", "format": "uuid" },
+    "created_by": { "type": "string", "format": "uuid" }
+  }
+}

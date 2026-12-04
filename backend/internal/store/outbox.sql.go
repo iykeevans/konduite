@@ -13,18 +13,19 @@ import (
 )
 
 const insertOutboxEvent = `-- name: InsertOutboxEvent :one
-INSERT INTO outbox_events (id, event_type, aggregate_id, workspace_id, payload, subject)
-VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, event_type, aggregate_id, workspace_id, payload, created_at, published_at, subject
+INSERT INTO outbox_events (id, event_type, aggregate_id, workspace_id, payload, subject, trace_context)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+RETURNING id, event_type, aggregate_id, workspace_id, payload, created_at, published_at, subject, trace_context
 `
 
 type InsertOutboxEventParams struct {
-	ID          uuid.UUID
-	EventType   string
-	AggregateID uuid.UUID
-	WorkspaceID *uuid.UUID
-	Payload     json.RawMessage
-	Subject     *string
+	ID           uuid.UUID
+	EventType    string
+	AggregateID  uuid.UUID
+	WorkspaceID  *uuid.UUID
+	Payload      json.RawMessage
+	Subject      *string
+	TraceContext []byte
 }
 
 func (q *Queries) InsertOutboxEvent(ctx context.Context, arg InsertOutboxEventParams) (OutboxEvent, error) {
@@ -35,6 +36,7 @@ func (q *Queries) InsertOutboxEvent(ctx context.Context, arg InsertOutboxEventPa
 		arg.WorkspaceID,
 		arg.Payload,
 		arg.Subject,
+		arg.TraceContext,
 	)
 	var i OutboxEvent
 	err := row.Scan(
@@ -46,12 +48,13 @@ func (q *Queries) InsertOutboxEvent(ctx context.Context, arg InsertOutboxEventPa
 		&i.CreatedAt,
 		&i.PublishedAt,
 		&i.Subject,
+		&i.TraceContext,
 	)
 	return i, err
 }
 
 const listUnpublishedOutboxEvents = `-- name: ListUnpublishedOutboxEvents :many
-SELECT id, event_type, aggregate_id, workspace_id, payload, created_at, published_at, subject FROM outbox_events
+SELECT id, event_type, aggregate_id, workspace_id, payload, created_at, published_at, subject, trace_context FROM outbox_events
 WHERE published_at IS NULL
 ORDER BY created_at
 LIMIT $1
@@ -75,6 +78,7 @@ func (q *Queries) ListUnpublishedOutboxEvents(ctx context.Context, limit int32) 
 			&i.CreatedAt,
 			&i.PublishedAt,
 			&i.Subject,
+			&i.TraceContext,
 		); err != nil {
 			return nil, err
 		}

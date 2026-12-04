@@ -33,6 +33,101 @@ type AnnouncedAgent struct {
 	Version *string `json:"version,omitempty,omitzero"`
 }
 
+type BlockerActor struct {
+	// ID corresponds to the JSON schema field "id".
+	ID string `json:"id"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type BlockerCreatedRaisedByType `json:"type"`
+}
+
+// A user or agent raised a blocker on a project. Carries ids only: consumers read
+// the blocker by id, so untrusted text never travels on the bus.
+type BlockerCreated struct {
+	// BlockerID corresponds to the JSON schema field "blocker_id".
+	BlockerID string `json:"blocker_id"`
+
+	// ConversationID corresponds to the JSON schema field "conversation_id".
+	ConversationID *string `json:"conversation_id,omitempty,omitzero"`
+
+	// ProjectID corresponds to the JSON schema field "project_id".
+	ProjectID string `json:"project_id"`
+
+	// RaisedBy corresponds to the JSON schema field "raised_by".
+	RaisedBy BlockerActor `json:"raised_by"`
+}
+
+type BlockerCreatedRaisedByType string
+
+const BlockerCreatedRaisedByTypeAgent BlockerCreatedRaisedByType = "agent"
+const BlockerCreatedRaisedByTypeUser BlockerCreatedRaisedByType = "user"
+
+// A blocker was resolved. Carries ids only: consumers read the blocker by id.
+type BlockerResolved struct {
+	// BlockerID corresponds to the JSON schema field "blocker_id".
+	BlockerID string `json:"blocker_id"`
+
+	// ConversationID corresponds to the JSON schema field "conversation_id".
+	ConversationID *string `json:"conversation_id,omitempty,omitzero"`
+
+	// ProjectID corresponds to the JSON schema field "project_id".
+	ProjectID string `json:"project_id"`
+
+	// ResolvedBy corresponds to the JSON schema field "resolved_by".
+	ResolvedBy BlockerResolver `json:"resolved_by"`
+}
+
+type BlockerResolvedResolvedByType string
+
+const BlockerResolvedResolvedByTypeAgent BlockerResolvedResolvedByType = "agent"
+const BlockerResolvedResolvedByTypeUser BlockerResolvedResolvedByType = "user"
+
+type BlockerResolver struct {
+	// ID corresponds to the JSON schema field "id".
+	ID string `json:"id"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type BlockerResolvedResolvedByType `json:"type"`
+}
+
+// A decision was opened in a project. Carries ids only: consumers read the
+// decision by id.
+type DecisionCreated struct {
+	// CreatedBy corresponds to the JSON schema field "created_by".
+	CreatedBy string `json:"created_by"`
+
+	// DecisionID corresponds to the JSON schema field "decision_id".
+	DecisionID string `json:"decision_id"`
+
+	// ProjectID corresponds to the JSON schema field "project_id".
+	ProjectID string `json:"project_id"`
+}
+
+// A decision was accepted, rejected or withdrawn. Carries ids and the status, not
+// the outcome text: consumers read the decision by id.
+type DecisionResolved struct {
+	// AcceptedProposalID corresponds to the JSON schema field "accepted_proposal_id".
+	AcceptedProposalID *string `json:"accepted_proposal_id,omitempty,omitzero"`
+
+	// DecisionID corresponds to the JSON schema field "decision_id".
+	DecisionID string `json:"decision_id"`
+
+	// ProjectID corresponds to the JSON schema field "project_id".
+	ProjectID string `json:"project_id"`
+
+	// ResolvedBy corresponds to the JSON schema field "resolved_by".
+	ResolvedBy string `json:"resolved_by"`
+
+	// Status corresponds to the JSON schema field "status".
+	Status DecisionResolvedStatus `json:"status"`
+}
+
+type DecisionResolvedStatus string
+
+const DecisionResolvedStatusAccepted DecisionResolvedStatus = "accepted"
+const DecisionResolvedStatusRejected DecisionResolvedStatus = "rejected"
+const DecisionResolvedStatusWithdrawn DecisionResolvedStatus = "withdrawn"
+
 // An event published to NATS on subject agenthub.<type>. The workspace comes from
 // the server-side write that produced the event, never from client input.
 type Envelope struct {
@@ -195,3 +290,62 @@ type RuntimeHello struct {
 	// RuntimeVersion corresponds to the JSON schema field "runtime_version".
 	RuntimeVersion string `json:"runtime_version"`
 }
+
+// A task was created in a project. Carries ids and status, not the title or
+// description: consumers read the task by id.
+type TaskCreated struct {
+	// ConversationID corresponds to the JSON schema field "conversation_id".
+	ConversationID *string `json:"conversation_id,omitempty,omitzero"`
+
+	// CreatedBy corresponds to the JSON schema field "created_by".
+	CreatedBy string `json:"created_by"`
+
+	// ProjectID corresponds to the JSON schema field "project_id".
+	ProjectID string `json:"project_id"`
+
+	// Status corresponds to the JSON schema field "status".
+	Status TaskCreatedStatus `json:"status"`
+
+	// TaskID corresponds to the JSON schema field "task_id".
+	TaskID string `json:"task_id"`
+}
+
+type TaskCreatedStatus string
+
+const TaskCreatedStatusCancelled TaskCreatedStatus = "cancelled"
+const TaskCreatedStatusDone TaskCreatedStatus = "done"
+const TaskCreatedStatusInProgress TaskCreatedStatus = "in_progress"
+const TaskCreatedStatusTodo TaskCreatedStatus = "todo"
+
+// A task changed. Names the fields that changed and the resulting status;
+// consumers read the task by id.
+type TaskUpdated struct {
+	// Changed corresponds to the JSON schema field "changed".
+	Changed []TaskUpdatedChangedElem `json:"changed"`
+
+	// ConversationID corresponds to the JSON schema field "conversation_id".
+	ConversationID *string `json:"conversation_id,omitempty,omitzero"`
+
+	// ProjectID corresponds to the JSON schema field "project_id".
+	ProjectID string `json:"project_id"`
+
+	// Status corresponds to the JSON schema field "status".
+	Status TaskUpdatedStatus `json:"status"`
+
+	// TaskID corresponds to the JSON schema field "task_id".
+	TaskID string `json:"task_id"`
+}
+
+type TaskUpdatedChangedElem string
+
+const TaskUpdatedChangedElemConversationID TaskUpdatedChangedElem = "conversation_id"
+const TaskUpdatedChangedElemDescription TaskUpdatedChangedElem = "description"
+const TaskUpdatedChangedElemStatus TaskUpdatedChangedElem = "status"
+const TaskUpdatedChangedElemTitle TaskUpdatedChangedElem = "title"
+
+type TaskUpdatedStatus string
+
+const TaskUpdatedStatusCancelled TaskUpdatedStatus = "cancelled"
+const TaskUpdatedStatusDone TaskUpdatedStatus = "done"
+const TaskUpdatedStatusInProgress TaskUpdatedStatus = "in_progress"
+const TaskUpdatedStatusTodo TaskUpdatedStatus = "todo"

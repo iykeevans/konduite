@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/iykeevans/konduite/packages/contracts/schemas/events/blocker.created.v1.json",
+  "title": "BlockerCreated",
+  "description": "A user or agent raised a blocker on a project. Carries ids only: consumers read the blocker by id, so untrusted text never travels on the bus.",
+  "type": "object",
+  "required": ["blocker_id", "project_id", "raised_by"],
+  "additionalProperties": false,
+  "properties": {
+    "blocker_id": { "type": "string", "format": "uuid" },
+    "project_id": { "type": "string", "format": "uuid" },
+    "conversation_id": { "type": "string", "format": "uuid" },
+    "raised_by": {
+      "title": "BlockerActor",
+      "type": "object",
+      "required": ["type", "id"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "type": "string", "enum": ["user", "agent"] },
+        "id": { "type": "string", "format": "uuid" }
+      }
+    }
+  }
+}

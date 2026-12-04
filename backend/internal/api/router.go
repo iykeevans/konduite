@@ -8,6 +8,7 @@ import (
 
 	"github.com/iykeevans/konduite/backend/internal/platform/httpx"
 	"github.com/iykeevans/konduite/backend/internal/platform/log"
+	"github.com/iykeevans/konduite/backend/internal/platform/telemetry"
 )
 
 // Deps are the collaborators the router needs.
@@ -28,7 +29,7 @@ type Deps struct {
 // NewRouter returns the API's root handler.
 func NewRouter(deps Deps) http.Handler {
 	r := chi.NewRouter()
-	r.Use(log.Middleware, recoverer)
+	r.Use(telemetry.HTTPMiddleware, log.Middleware, recoverer)
 	r.Get("/healthz", healthz)
 	r.Get("/readyz", readyz(deps.ReadinessChecks))
 	r.NotFound(notFound)
