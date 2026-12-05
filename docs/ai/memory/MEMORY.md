@@ -32,6 +32,7 @@ Read this index at task startup, then load the notes relevant to the work. Proje
 - [Adapter interface](adapter-interface.md) — AgentAdapter contract: Start/handle/events, cancel by context, resume in Start, shared adaptertest suite.
 - [Codex adapter](codex-adapter.md) — codex exec --json per message, read-only sandbox pinned, prompt after `--`, resume by session id, fake-runner seam; live CLI flags unverified.
 - [Agent sessions](agent-sessions.md) — runtime.session.* frames, upsert rules, nothing on the bus, read routes.
+- [Session resumption](session-resumption.md) — runtime half of ADP-005: conversation+agent → session in the Dispatcher, resume only when SupportsResume, one fresh retry on failure, in-memory store; server linkage still missing.
 - [Audit logs](audit-logs.md) — audit.Write, allowed metadata, append-only trigger, owner/admin read API, platform-scope rows (WritePlatform) for dead-letter replay.
 - [Delivery sweeper](delivery-sweeper.md) — worker retries unacked deliveries and fails stale ones: attempts, TTL, late-ack revival.
 - [Runtime reconnection](runtime-reconnection.md) — agenthub start supervisor, backoff, which close codes stop it.
