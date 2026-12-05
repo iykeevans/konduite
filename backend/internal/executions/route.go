@@ -49,7 +49,7 @@ func (s *RouteStarter) StartForDelivery(ctx context.Context, q *store.Queries, c
 	if rt.ApprovalMode != nil && *rt.ApprovalMode == string(ModeAuto) {
 		runtimeMode = ModeAuto
 	}
-	_, created, err := startLocked(ctx, q, NewExecution{
+	run, created, err := startLocked(ctx, q, NewExecution{
 		WorkspaceID:    c.WorkspaceID,
 		ProjectID:      c.ProjectID,
 		ConversationID: c.ConversationID,
@@ -61,6 +61,15 @@ func (s *RouteStarter) StartForDelivery(ctx context.Context, q *store.Queries, c
 	})
 	if err != nil || !created {
 		return nil, err
+	}
+	// A run queued at routing time was allowed to run then. The modes may flip
+	// before the delivery is pushed, and the runtime would then hold it with no
+	// decision coming. The approval recorded here releases it if it is held,
+	// and is ignored if the runtime already runs it.
+	if run.Status == StatusQueued {
+		if err := enqueueDecision(ctx, q, run, StatusQueued); err != nil {
+			return nil, err
+		}
 	}
 	provider := unknownProvider
 	if agent, err := q.GetAgent(ctx, c.AgentID); err == nil && agent.Provider != "" {

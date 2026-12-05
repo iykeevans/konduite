@@ -43,7 +43,7 @@ Read this index at task startup, then load the notes relevant to the work. Proje
 - [Delivery sweeper](delivery-sweeper.md) — worker retries unacked deliveries and fails stale ones: attempts, TTL, late-ack revival.
 - [Runtime reconnection](runtime-reconnection.md) — agenthub start supervisor, backoff, which close codes stop it.
 - [Runtime agent id mapping](runtime-agent-id-mapping.md) — deliver recipient agent uuid → (provider, name) via a runtime-side cache over GET /v1/runtime/agents, refresh on miss; frame schema unchanged.
-- [M1 round-trip gate](m1-roundtrip-gate.md) — MSG-013 e2e in backend/e2e on runtime/runtimetest (real connection, inbox, echo); echo reply still a user post; Quiesce before counting runs; mutation results.
+- [M1 round-trip gate](m1-roundtrip-gate.md) — MSG-013 e2e in backend/e2e on runtime/runtimetest (real connection, inbox, echo); echo reply still a user post; Quiesce before counting runs and before flipping a fault (sweeper re-push flake); mutation results.
 - [M1 round-trip gate](m1-roundtrip-gate.md) — MSG-013 e2e in backend/e2e: what is real vs a frame-level test client, no polling rules, cases covered.
 - [Load test](load-test.md) — OBS-008 runtime/delivery load test: Go test on the e2e stack under the load tag, paced posts, P95 2s budget, measured fan-out limit.
 - [Runtime reconciliation](runtime-reconciliation.md) — runtime.reconcile after each connect lists held/running frame ids; server acks them via the ack path; 1000-id cap; resends never run twice.
@@ -51,6 +51,7 @@ Read this index at task startup, then load the notes relevant to the work. Proje
 - [Task execution dispatch](task-execution-dispatch.md) — runtime dispatcher: run or hold (auto only when runtime and server stamp allow), decisions from the server, holds persisted in the inbox, failures final, cancel by context; known gaps.
 - [Agent executions](agent-executions.md) — server side of a run: one per message and agent, state machine (awaiting_approval reserved), receipt apart from status, cancel rules, ids-only execution events with project_id.
 - [Execution approvals](execution-approvals.md) — SEC-006 both halves: stricter-of mode and delivery stamp, runtime-credential approve path (registering user's role), execution.decision transport and reconnect, persisted holds; non-task holds and no outcome report are gaps.
+- [Execution cancel](execution-cancel.md) — execution.cancel frame for queued/running cancels: execution_cancels table, push and ack like decisions, runtime stops or drops and reports cancelled; queued-at-routing approval closes the mode-flip hole.
 - [Execution metrics](execution-metrics.md) — OBS-005 execution metrics recorded in-process after commit (not from the bus), bounded provider/state labels, approval wait from history, silent until runtime transitions land.
 - [Failure suite](failure-suite.md) — MSG-014 faults: router stop/start, commit-then-fail, aborted tx trigger, dropped DB connections, NATS outage via Toxiproxy (not a container restart), poison to DLQ, sweeper expiry.
 - [Custom adapters](custom-adapters.md) — third-party agents declared under adapters: in the runtime config, child process over stdin/stdout JSON, env allow-list, adapters subtree exempt from the secret-key scan.

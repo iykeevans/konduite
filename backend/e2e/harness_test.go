@@ -477,6 +477,9 @@ type runtimeClient struct {
 	// approval is the runtime's local mode; empty means auto. Set it before
 	// the first connect.
 	approval runtimetest.Mode
+	// blocking serves the runtime's agent with runs that stay open until
+	// canceled. Set it before the first connect.
+	blocking bool
 	// decided carries the id of each execution.decision frame that arrives.
 	decided chan string
 
@@ -515,6 +518,12 @@ const (
 )
 
 func (c *runtimeClient) setMode(m ackMode) {
+	// The test sees a frame when the runtime observes it, which is before the
+	// inbox sends the ack. Wait for that ack under the old mode, or it leaves
+	// under the new one.
+	if err := c.rtm.Quiesce(within(c.s.t)); err != nil {
+		c.s.t.Fatalf("%s: quiesce before fault change: %v", c.name, err)
+	}
 	fault := map[ackMode]runtimetest.Fault{
 		ackNormally: runtimetest.Healthy,
 		ackNever:    runtimetest.DropAcks,
@@ -558,6 +567,7 @@ func (c *runtimeClient) newClient() {
 			return tok.Token, nil
 		},
 		Approval: c.approval,
+		Blocking: c.blocking,
 		Hello: contracts.RuntimeHello{
 			RuntimeVersion: "e2e",
 			ApprovalMode:   ptrTo(helloMode(c.approval)),
@@ -635,7 +645,12 @@ func (c *runtimeClient) crash() {
 // observe sees every frame before the inbox does.
 func (c *runtimeClient) observe(f contracts.Frame) {
 	if f.Type == deliveries.FrameDecision {
-		c.decided <- f.ID
+		// Auto runs get a decision too (a queued run's approval), so a full
+		// buffer must not stall the connection.
+		select {
+		case c.decided <- f.ID:
+		default:
+		}
 		return
 	}
 	if f.Type != deliveries.FrameDeliver {

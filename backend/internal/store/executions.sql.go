@@ -12,6 +12,24 @@ import (
 	"github.com/google/uuid"
 )
 
+const acknowledgeExecutionCancel = `-- name: AcknowledgeExecutionCancel :execrows
+UPDATE execution_cancels SET acked_at = now()
+WHERE id = $1 AND runtime_id = $2 AND acked_at IS NULL
+`
+
+type AcknowledgeExecutionCancelParams struct {
+	ID        uuid.UUID
+	RuntimeID uuid.UUID
+}
+
+func (q *Queries) AcknowledgeExecutionCancel(ctx context.Context, arg AcknowledgeExecutionCancelParams) (int64, error) {
+	result, err := q.db.Exec(ctx, acknowledgeExecutionCancel, arg.ID, arg.RuntimeID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const acknowledgeExecutionDecision = `-- name: AcknowledgeExecutionDecision :execrows
 UPDATE execution_decisions SET acked_at = now()
 WHERE id = $1 AND runtime_id = $2 AND acked_at IS NULL
@@ -214,6 +232,43 @@ func (q *Queries) InsertAgentExecutionEvent(ctx context.Context, arg InsertAgent
 	return err
 }
 
+const insertExecutionCancel = `-- name: InsertExecutionCancel :one
+INSERT INTO execution_cancels (workspace_id, runtime_id, execution_id, message_id, agent_id)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING id, workspace_id, runtime_id, execution_id, message_id, agent_id, created_at, sent_at, acked_at
+`
+
+type InsertExecutionCancelParams struct {
+	WorkspaceID uuid.UUID
+	RuntimeID   uuid.UUID
+	ExecutionID uuid.UUID
+	MessageID   uuid.UUID
+	AgentID     uuid.UUID
+}
+
+func (q *Queries) InsertExecutionCancel(ctx context.Context, arg InsertExecutionCancelParams) (ExecutionCancel, error) {
+	row := q.db.QueryRow(ctx, insertExecutionCancel,
+		arg.WorkspaceID,
+		arg.RuntimeID,
+		arg.ExecutionID,
+		arg.MessageID,
+		arg.AgentID,
+	)
+	var i ExecutionCancel
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.RuntimeID,
+		&i.ExecutionID,
+		&i.MessageID,
+		&i.AgentID,
+		&i.CreatedAt,
+		&i.SentAt,
+		&i.AckedAt,
+	)
+	return i, err
+}
+
 const insertExecutionDecision = `-- name: InsertExecutionDecision :one
 INSERT INTO execution_decisions (workspace_id, runtime_id, execution_id, message_id, agent_id, decision)
 VALUES ($1, $2, $3, $4, $5, $6)
@@ -340,6 +395,63 @@ func (q *Queries) ListRuntimeAwaitingApproval(ctx context.Context, arg ListRunti
 	return items, nil
 }
 
+const listUnackedExecutionCancels = `-- name: ListUnackedExecutionCancels :many
+SELECT c.id, c.workspace_id, c.runtime_id, c.execution_id, c.message_id, c.agent_id, c.created_at, c.sent_at, c.acked_at FROM execution_cancels c
+WHERE c.runtime_id = $1
+  AND c.acked_at IS NULL
+  AND ($2::boolean OR c.sent_at IS NULL)
+  AND (c.created_at, c.id) > ($3::timestamptz, $4::uuid)
+ORDER BY c.created_at, c.id
+LIMIT $5
+`
+
+type ListUnackedExecutionCancelsParams struct {
+	RuntimeID      uuid.UUID
+	IncludeSent    bool
+	AfterCreatedAt time.Time
+	AfterID        uuid.UUID
+	RowLimit       int32
+}
+
+// A runtime's cancels it has not acked, oldest first, keyset-paged on
+// (created_at, id). Without include_sent it lists only cancels never sent on
+// this connection; the connect pass sets it so every unacked one is resent.
+func (q *Queries) ListUnackedExecutionCancels(ctx context.Context, arg ListUnackedExecutionCancelsParams) ([]ExecutionCancel, error) {
+	rows, err := q.db.Query(ctx, listUnackedExecutionCancels,
+		arg.RuntimeID,
+		arg.IncludeSent,
+		arg.AfterCreatedAt,
+		arg.AfterID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ExecutionCancel{}
+	for rows.Next() {
+		var i ExecutionCancel
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.RuntimeID,
+			&i.ExecutionID,
+			&i.MessageID,
+			&i.AgentID,
+			&i.CreatedAt,
+			&i.SentAt,
+			&i.AckedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUnackedExecutionDecisions = `-- name: ListUnackedExecutionDecisions :many
 SELECT e.id, e.workspace_id, e.runtime_id, e.execution_id, e.message_id, e.agent_id, e.decision, e.created_at, e.sent_at, e.acked_at FROM execution_decisions e
 WHERE e.runtime_id = $1
@@ -406,6 +518,22 @@ func (q *Queries) ListUnackedExecutionDecisions(ctx context.Context, arg ListUna
 		return nil, err
 	}
 	return items, nil
+}
+
+const markExecutionCancelsSent = `-- name: MarkExecutionCancelsSent :exec
+UPDATE execution_cancels
+SET sent_at = COALESCE(sent_at, now())
+WHERE id = ANY($1::uuid[]) AND runtime_id = $2 AND acked_at IS NULL
+`
+
+type MarkExecutionCancelsSentParams struct {
+	Ids       []uuid.UUID
+	RuntimeID uuid.UUID
+}
+
+func (q *Queries) MarkExecutionCancelsSent(ctx context.Context, arg MarkExecutionCancelsSentParams) error {
+	_, err := q.db.Exec(ctx, markExecutionCancelsSent, arg.Ids, arg.RuntimeID)
+	return err
 }
 
 const markExecutionDecisionsSent = `-- name: MarkExecutionDecisionsSent :exec

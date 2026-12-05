@@ -30,12 +30,19 @@ var (
 	ErrNotRunning = errors.New("execution: no running execution with this delivery id")
 )
 
+// inRun is a started execution: how to stop it and the input it started with.
+type inRun struct {
+	cancel context.CancelFunc
+	in     adapters.AgentInput
+}
+
 // Frame types the dispatcher handles.
 const (
 	frameDeliver   = "message.deliver"
 	frameDecision  = "execution.decision"
 	frameStatus    = "execution.status"
 	frameStatusAck = "execution.status_ack"
+	frameCancel    = "execution.cancel"
 )
 
 // DefaultHoldTTL is how long a held run waits for a decision when Options sets
@@ -152,7 +159,7 @@ type Dispatcher struct {
 	mu      sync.Mutex
 	seen    map[string]struct{}
 	held    map[string]held
-	running map[string]context.CancelFunc
+	running map[string]inRun
 	// flight maps the delivery id of each held or running execution to the
 	// frame that carried it. InFlight reads it.
 	flight map[string]string
@@ -173,7 +180,7 @@ func New(opts Options) *Dispatcher {
 		opts:    opts,
 		seen:    map[string]struct{}{},
 		held:    map[string]held{},
-		running: map[string]context.CancelFunc{},
+		running: map[string]inRun{},
 		flight:  map[string]string{},
 	}
 }
@@ -191,6 +198,8 @@ func (d *Dispatcher) Dispatch(ctx context.Context, f contracts.Frame) error {
 		return d.decide(f)
 	case frameStatusAck:
 		return d.statusAcked(f)
+	case frameCancel:
+		return d.cancelFrame(f)
 	}
 	return nil
 }
@@ -490,7 +499,7 @@ func (d *Dispatcher) decide(f contracts.Frame) error {
 	if err := json.Unmarshal(f.Data, &dec); err != nil {
 		return fmt.Errorf("execution: decode execution.decision: %w", err)
 	}
-	deliveryID, ok := d.heldFor(dec.MessageID, dec.AgentID)
+	deliveryID, _, ok := d.heldFor(dec.MessageID, dec.AgentID)
 	if !ok {
 		d.opts.Logger.Info("decision for no held execution", "message_id", dec.MessageID, "decision", dec.Decision)
 		return nil
@@ -507,15 +516,54 @@ func (d *Dispatcher) decide(f contracts.Frame) error {
 	return nil
 }
 
-func (d *Dispatcher) heldFor(messageID, agentID string) (string, bool) {
+func (d *Dispatcher) heldFor(messageID, agentID string) (string, held, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for id, h := range d.held {
 		if h.in.MessageID == messageID && h.in.AgentID == agentID {
-			return id, true
+			return id, h, true
 		}
 	}
-	return "", false
+	return "", held{}, false
+}
+
+// runningDelivery returns the delivery id of the running execution for the
+// message and agent, or "" when none is running.
+func (d *Dispatcher) runningDelivery(messageID, agentID string) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for id, r := range d.running {
+		if r.in.MessageID == messageID && r.in.AgentID == agentID {
+			return id
+		}
+	}
+	return ""
+}
+
+// cancelFrame applies a user's cancel of a run the server moved to cancelled.
+// A running execution is stopped and a held one is dropped without running.
+// Either way the runtime reports cancelled, which the server takes as a no-op
+// when it already has that status. A run this runtime does not hold has nothing
+// to stop, and the frame is acked alone.
+func (d *Dispatcher) cancelFrame(f contracts.Frame) error {
+	var c contracts.ExecutionCancel
+	if err := json.Unmarshal(f.Data, &c); err != nil {
+		return fmt.Errorf("execution: decode execution.cancel: %w", err)
+	}
+	if in, ok := d.stop(d.runningDelivery(c.MessageID, c.AgentID)); ok {
+		d.report(in, contracts.ExecutionStatusStatusCancelled)
+		return nil
+	}
+	deliveryID, h, ok := d.heldFor(c.MessageID, c.AgentID)
+	if !ok {
+		d.opts.Logger.Info("cancel for no running or held execution", "message_id", c.MessageID)
+		return nil
+	}
+	if err := d.Deny(deliveryID); err != nil {
+		return fmt.Errorf("drop held execution: %w", err)
+	}
+	d.report(h.in, contracts.ExecutionStatusStatusCancelled)
+	return nil
 }
 
 // InFlight returns the frame ids of deliveries that are held for approval or
@@ -558,7 +606,7 @@ func (d *Dispatcher) start(in adapters.AgentInput, adapter adapters.AgentAdapter
 	d.report(in, contracts.ExecutionStatusStatusRunning)
 	d.recordSession(ctx, in, h.SessionID())
 	d.mu.Lock()
-	d.running[in.DeliveryID] = cancel
+	d.running[in.DeliveryID] = inRun{cancel: cancel, in: in}
 	d.mu.Unlock()
 	d.wg.Add(1)
 	go func() {
@@ -667,15 +715,24 @@ func (d *Dispatcher) Deny(deliveryID string) error {
 // Cancel stops a running execution by canceling the context its adapter was
 // started with.
 func (d *Dispatcher) Cancel(deliveryID string) error {
+	if _, ok := d.stop(deliveryID); !ok {
+		return ErrNotRunning
+	}
+	return nil
+}
+
+// stop cancels a running execution and forgets it. It returns the input the
+// execution started with, and false when nothing is running under that id.
+func (d *Dispatcher) stop(deliveryID string) (adapters.AgentInput, bool) {
 	d.mu.Lock()
-	cancel, ok := d.running[deliveryID]
+	r, ok := d.running[deliveryID]
 	delete(d.running, deliveryID)
 	d.mu.Unlock()
 	if !ok {
-		return ErrNotRunning
+		return adapters.AgentInput{}, false
 	}
-	cancel()
-	return nil
+	r.cancel()
+	return r.in, true
 }
 
 // Wait blocks until every started execution has emitted its last event. Cancel

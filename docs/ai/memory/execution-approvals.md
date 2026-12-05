@@ -25,5 +25,5 @@ Rule source: ADR-009. Server code: `backend/internal/executions` (`policy.go`, `
 - **Follow-up (2026-12-05), see [[approvals-followup]]:** every agent delivery now gets its run row from the router (so a text message in required mode has something to approve), the runtime reports running and the final status, holds expire after `hold_ttl`, and decisions stop resending once they cannot matter.
 - **Gaps:**
   - Generic approvals (COL-005) are a separate model with their own table and kind registry, not this one. See [[generic-approvals]].
-  - Cancelling a running execution on the server does not tell the runtime, so the adapter keeps going and its later report is ignored (the run is already terminal).
-  - A mode flipped between routing and push can leave a `queued` run whose delivery is stamped `required`: the runtime holds it with no decision to come, until `hold_ttl` expires it.
+  - Cancel of a running run reaches the runtime now (`execution.cancel`, see [[execution-cancel]]).
+  - A mode flip between routing and push used to leave a `queued` run held with no decision coming. Fixed by an `approved` decision recorded for each run queued at routing.
