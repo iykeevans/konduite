@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/iykeevans/konduite/packages/contracts/schemas/frames/runtime.session.updated.v1.json",
+  "title": "RuntimeSessionUpdated",
+  "description": "A provider session's state changed; status ended ends it. Same shape and rules as runtime.session.discovered: no tenant fields, and the server never logs session_id or title or puts them on the event bus.",
+  "type": "object",
+  "required": ["provider", "agent_name", "session_id", "status", "observed_at"],
+  "additionalProperties": false,
+  "properties": {
+    "provider": {
+      "description": "Adapter that runs the agent, as announced in runtime.hello.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "maxLength": 64
+    },
+    "agent_name": {
+      "description": "Name of the agent, as announced in runtime.hello.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "session_id": {
+      "description": "The provider's own id for the session. Identifies it within the agent.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "status": {
+      "description": "ended is final: a session never reopens.",
+      "type": "string",
+      "enum": ["active", "idle", "ended"]
+    },
+    "title": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "observed_at": {
+      "description": "When the runtime saw this state. An observation older than the stored one is ignored.",
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

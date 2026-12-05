@@ -47,6 +47,23 @@ type AgentRuntimeInstance struct {
 	LastHeartbeatAt *time.Time
 }
 
+type AgentSession struct {
+	ID                uuid.UUID
+	WorkspaceID       uuid.UUID
+	AgentID           uuid.UUID
+	RuntimeID         uuid.UUID
+	ProviderSessionID string
+	Status            string
+	Title             *string
+	ProjectID         *uuid.UUID
+	ConversationID    *uuid.UUID
+	StartedAt         time.Time
+	LastActivityAt    time.Time
+	EndedAt           *time.Time
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+}
+
 type AuditLog struct {
 	ID           uuid.UUID
 	WorkspaceID  *uuid.UUID
