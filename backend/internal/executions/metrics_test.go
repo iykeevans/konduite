@@ -11,10 +11,10 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
-func newMetricsFixture(t *testing.T, access string) (*fixture, *sdkmetric.ManualReader) {
+func newMetricsFixture(t *testing.T) (*fixture, *sdkmetric.ManualReader) {
 	t.Helper()
 	r := sdkmetric.NewManualReader()
-	f := newFixtureWith(t, access, WithMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(r))))
+	f := newFixtureWith(t, "contribute", WithMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(r))))
 	return f, r
 }
 
@@ -49,7 +49,7 @@ func seriesCount(t *testing.T, r *sdkmetric.ManualReader, name string, want map[
 	case metricdata.Histogram[float64]:
 		for _, dp := range data.DataPoints {
 			if matches(t, dp.Attributes, want) {
-				return int64(dp.Count)
+				return int64(dp.Count) //nolint:gosec // a sample count will not reach 2^63 in a test
 			}
 		}
 	}
@@ -83,7 +83,7 @@ func TestStartCountsOnlyCreatedRuns(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f, r := newMetricsFixture(t, "contribute")
+			f, r := newMetricsFixture(t)
 			f.start(t)
 			for range tt.retries {
 				if _, created, err := f.svc.Start(t.Context(), f.user, StartInput{MessageID: f.messageID, AgentID: f.agentID}); err != nil || created {
@@ -99,7 +99,7 @@ func TestStartCountsOnlyCreatedRuns(t *testing.T) {
 }
 
 func TestCancelRecordsCompletionAndDuration(t *testing.T) {
-	f, r := newMetricsFixture(t, "contribute")
+	f, r := newMetricsFixture(t)
 	e := f.start(t)
 	if _, err := f.svc.Cancel(t.Context(), f.user, e.ID); err != nil {
 		t.Fatal(err)
@@ -128,7 +128,7 @@ func TestApprovalWaitRecordsTheWaitOnExit(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f, r := newMetricsFixture(t, "contribute")
+			f, r := newMetricsFixture(t)
 			e := f.start(t)
 			if _, _, _, err := f.repo.Transition(t.Context(), e.ID, StatusAwaitingApproval); err != nil {
 				t.Fatal(err)
@@ -166,7 +166,7 @@ func TestTerminalStatesAreCountedWithTheirState(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f, r := newMetricsFixture(t, "contribute")
+			f, r := newMetricsFixture(t)
 			e := f.start(t)
 			finished := e.CreatedAt.Add(42 * time.Second)
 			e.Status = tt.state
@@ -187,7 +187,7 @@ func TestTerminalStatesAreCountedWithTheirState(t *testing.T) {
 func TestNonTerminalStatesAreNotCompletions(t *testing.T) {
 	for _, s := range []Status{StatusQueued, StatusRunning, StatusAwaitingApproval} {
 		t.Run(string(s), func(t *testing.T) {
-			f, r := newMetricsFixture(t, "contribute")
+			f, r := newMetricsFixture(t)
 			e := f.start(t)
 			e.Status = s
 			f.svc.observeTransition(t.Context(), e, StatusQueued)
@@ -199,7 +199,7 @@ func TestNonTerminalStatesAreNotCompletions(t *testing.T) {
 }
 
 func TestAnUnreadableProviderIsLabelledUnknown(t *testing.T) {
-	f, r := newMetricsFixture(t, "contribute")
+	f, r := newMetricsFixture(t)
 	f.repo.providerErr = errors.New("database unavailable")
 	e := f.start(t)
 	if _, err := f.svc.Cancel(t.Context(), f.user, e.ID); err != nil {
@@ -211,7 +211,7 @@ func TestAnUnreadableProviderIsLabelledUnknown(t *testing.T) {
 }
 
 func TestARefusedTransitionIsNotCounted(t *testing.T) {
-	f, r := newMetricsFixture(t, "contribute")
+	f, r := newMetricsFixture(t)
 	e := f.start(t)
 	f.setStatus(e.ID, StatusSucceeded)
 	if _, err := f.svc.Cancel(t.Context(), f.user, e.ID); err == nil {
