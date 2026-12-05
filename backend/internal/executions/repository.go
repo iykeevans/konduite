@@ -412,7 +412,7 @@ func (r postgresRepository) Events(ctx context.Context, id uuid.UUID, afterSeq i
 	}
 	out := make([]Event, len(rows))
 	for i, row := range rows {
-		out[i] = Event{Seq: row.Seq, To: Status(row.ToStatus), OccurredAt: row.OccurredAt}
+		out[i] = Event{Seq: row.Seq, To: Status(row.ToStatus), OccurredAt: row.OccurredAt, Reason: reasonPtr(row.Reason)}
 		if row.FromStatus != nil {
 			from := Status(*row.FromStatus)
 			out[i].From = &from
@@ -441,7 +441,16 @@ func fromRow(r store.AgentExecution) Execution {
 		Status: Status(r.Status), RequestedBy: r.RequestedBy,
 		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 		StartedAt: r.StartedAt, FinishedAt: r.FinishedAt,
+		FailureReason: reasonPtr(r.FailureReason),
 	}
+}
+
+func reasonPtr(s *string) *FailureReason {
+	if s == nil {
+		return nil
+	}
+	r := FailureReason(*s)
+	return &r
 }
 
 func (r postgresRepository) FailRunningNotIn(ctx context.Context, runtimeID uuid.UUID, keep []RunRef) ([]StatusReport, error) {

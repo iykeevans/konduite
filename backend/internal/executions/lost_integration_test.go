@@ -128,6 +128,19 @@ func TestFailRunningNotInFailsOnlyTheMissingRunsOfThatRuntime(t *testing.T) {
 	if err := pool.QueryRow(t.Context(), `SELECT reason FROM agent_execution_events WHERE execution_id = $1 AND to_status = 'failed'`, lost.ID).Scan(&eventReason); err != nil || eventReason != "runtime_lost" {
 		t.Fatalf("history reason = %q, %v; want runtime_lost", eventReason, err)
 	}
+	if last := history[len(history)-1]; last.Reason == nil || *last.Reason != executions.ReasonRuntimeLost {
+		t.Fatalf("Events reason = %v, want runtime_lost", last.Reason)
+	}
+	if first := history[0]; first.Reason != nil {
+		t.Fatalf("creation event reason = %v, want nil", first.Reason)
+	}
+	got, err := repo.Get(t.Context(), lost.ID)
+	if err != nil || got.FailureReason == nil || *got.FailureReason != executions.ReasonRuntimeLost {
+		t.Fatalf("Get failure reason = %v, %v; want runtime_lost", got.FailureReason, err)
+	}
+	if k, err := repo.Get(t.Context(), kept.ID); err != nil || k.FailureReason != nil {
+		t.Fatalf("kept run failure reason = %v, %v; want nil", k.FailureReason, err)
+	}
 	var data string
 	if err := pool.QueryRow(t.Context(), `SELECT payload::text FROM outbox_events WHERE event_type = 'agent_execution.updated' AND aggregate_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1`, lost.ID).Scan(&data); err != nil {
 		t.Fatal(err)

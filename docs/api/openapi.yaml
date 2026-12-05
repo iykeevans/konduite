@@ -2031,12 +2031,17 @@ paths:
                         type: array
                         items:
                           type: object
-                          required: [seq, from_status, to_status, occurred_at]
+                          required: [seq, from_status, to_status, occurred_at, reason]
                           properties:
                             seq: { type: integer }
                             from_status: { type: string, nullable: true }
                             to_status: { type: string }
                             occurred_at: { type: string, format: date-time }
+                            reason:
+                              type: string
+                              enum: [runtime_lost, runtime_restarted]
+                              nullable: true
+                              description: Why the run failed, on the row that moved it to failed; null otherwise.
                       next_after_seq: { type: integer, nullable: true }
         "401":
           $ref: "#/components/responses/Unauthenticated"
@@ -3975,7 +3980,7 @@ components:
         id: { type: string, format: uuid }
     AgentExecution:
       type: object
-      required: [id, workspace_id, conversation_id, message_id, agent_id, correlation_id, status, requested_by, created_at, updated_at, receipt]
+      required: [id, workspace_id, conversation_id, message_id, agent_id, correlation_id, status, requested_by, created_at, updated_at, failure_reason, receipt]
       properties:
         id: { type: string, format: uuid }
         workspace_id: { type: string, format: uuid }
@@ -3989,6 +3994,11 @@ components:
         updated_at: { type: string, format: date-time }
         started_at: { type: string, format: date-time, nullable: true }
         finished_at: { type: string, format: date-time, nullable: true }
+        failure_reason:
+          type: string
+          enum: [runtime_lost, runtime_restarted]
+          nullable: true
+          description: Why the run failed when something other than its adapter ended it. Null unless status is failed, and null for a failure the adapter reported.
         receipt:
           type: object
           nullable: true
