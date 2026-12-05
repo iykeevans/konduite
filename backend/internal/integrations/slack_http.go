@@ -1,6 +1,7 @@
 package integrations
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -138,4 +139,50 @@ func sanitize(code string) string {
 		return "unknown_error"
 	}
 	return code
+}
+
+// SlackAPIError is a refusal Slack returned with HTTP 200 and ok false. Code
+// is Slack's error code only, never the response body.
+type SlackAPIError struct {
+	Code string
+}
+
+func (e *SlackAPIError) Error() string { return "slack chat.postMessage: " + e.Code }
+
+type postMessageBody struct {
+	Channel string `json:"channel"`
+	Text    string `json:"text"`
+}
+
+type postMessageResponse struct {
+	OK    bool   `json:"ok"`
+	Error string `json:"error"`
+	TS    string `json:"ts"`
+}
+
+// PostMessage posts text to channel as the bot whose token is given, and
+// returns Slack's ts for the message. The token travels in the Authorization
+// header and the text in a JSON body, never in the URL.
+func (c *SlackClient) PostMessage(ctx context.Context, token, channel, text string) (string, error) {
+	raw, err := json.Marshal(postMessageBody{Channel: channel, Text: text})
+	if err != nil {
+		return "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.APIBase+"/chat.postMessage", bytes.NewReader(raw)) //nolint:gosec // APIBase is server config, not request input
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json; charset=utf-8")
+	var resp postMessageResponse
+	if err := c.do(req, &resp); err != nil {
+		return "", err
+	}
+	if !resp.OK {
+		return "", &SlackAPIError{Code: sanitize(resp.Error)}
+	}
+	if resp.TS == "" {
+		return "", errors.New("slack chat.postMessage returned no ts")
+	}
+	return resp.TS, nil
 }
