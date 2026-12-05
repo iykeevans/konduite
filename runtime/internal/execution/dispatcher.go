@@ -57,6 +57,8 @@ type Options struct {
 	Logger *slog.Logger
 	// OnEvent sees every execution event. Content is untrusted: do not log it.
 	OnEvent func(adapters.AgentInput, adapters.ExecutionEvent)
+	// Sessions enables resumption. Nil starts every execution fresh.
+	Sessions SessionStore
 }
 
 // HeldExecution describes work waiting for approval. It carries ids only.
@@ -185,12 +187,13 @@ func (d *Dispatcher) start(in adapters.AgentInput, adapter adapters.AgentAdapter
 		runCtx = context.Background()
 	}
 	ctx, cancel := context.WithCancel(runCtx)
-	h, err := adapter.Start(ctx, in)
+	h, err := d.startAdapter(ctx, in, adapter)
 	if err != nil {
 		cancel()
 		d.forget(in.DeliveryID)
 		return fmt.Errorf("start %s: %w", in.DeliveryID, err)
 	}
+	d.recordSession(ctx, in, h.SessionID())
 	d.mu.Lock()
 	d.running[in.DeliveryID] = cancel
 	d.mu.Unlock()
@@ -213,6 +216,42 @@ func (d *Dispatcher) start(in adapters.AgentInput, adapter adapters.AgentAdapter
 		}
 	}()
 	return nil
+}
+
+// startAdapter resumes the conversation's stored session when the adapter
+// supports it. A failed resume is retried once as a fresh start, so a stale
+// session does not strand the message. A canceled context is not retried.
+func (d *Dispatcher) startAdapter(ctx context.Context, in adapters.AgentInput, adapter adapters.AgentAdapter) (adapters.ExecutionHandle, error) {
+	if d.opts.Sessions == nil || in.ConversationID == "" || !adapter.Capabilities().SupportsResume {
+		return adapter.Start(ctx, in)
+	}
+	stored, ok, err := d.opts.Sessions.Session(ctx, in.ConversationID, in.AgentID)
+	if err != nil {
+		d.opts.Logger.Warn("session lookup failed, starting fresh", "delivery_id", in.DeliveryID, "error", err)
+	}
+	if !ok || err != nil {
+		return adapter.Start(ctx, in)
+	}
+	in.SessionID = stored
+	h, err := adapter.Start(ctx, in)
+	if err == nil || ctx.Err() != nil {
+		return h, err
+	}
+	d.opts.Logger.Warn("resume failed, starting fresh", "delivery_id", in.DeliveryID, "message_id", in.MessageID)
+	in.SessionID = ""
+	return adapter.Start(ctx, in)
+}
+
+// recordSession stores the session an execution started in, so the next one
+// in the conversation can resume it. A failed write is logged, not returned:
+// the execution is already running.
+func (d *Dispatcher) recordSession(ctx context.Context, in adapters.AgentInput, sessionID string) {
+	if d.opts.Sessions == nil || in.ConversationID == "" || sessionID == "" {
+		return
+	}
+	if err := d.opts.Sessions.SetSession(ctx, in.ConversationID, in.AgentID, sessionID); err != nil {
+		d.opts.Logger.Warn("session record failed", "delivery_id", in.DeliveryID, "error", err)
+	}
 }
 
 // Held lists executions waiting for approval.
