@@ -183,13 +183,14 @@ type Server struct {
 	RuntimeID   string
 	Credential  string
 
-	mux     *http.ServeMux
-	mu      sync.Mutex
-	names   []string
-	revoked []string
-	tokens  []string
-	urls    []string
-	agents  []Agent
+	mux      *http.ServeMux
+	mu       sync.Mutex
+	names    []string
+	revoked  []string
+	tokens   []string
+	urls     []string
+	agents   []Agent
+	sessions []Session
 }
 
 // Agent is an agent registered with the fake.
@@ -201,6 +202,45 @@ type Agent struct {
 	DisplayName string `json:"display_name,omitempty"`
 	Description string `json:"description,omitempty"`
 	Status      string `json:"status"`
+}
+
+// Session is a session record the fake serves on GET /v1/runtime/sessions.
+type Session struct {
+	ID                string
+	AgentProvider     string
+	AgentName         string
+	ProviderSessionID string
+	Status            string
+	Title             string
+	LastActivityAt    string
+}
+
+// AddSession makes the fake report sess.
+func (s *Server) AddSession(sess Session) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sessions = append(s.sessions, sess)
+}
+
+func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.runtimeAuthorized(w, r) {
+		return
+	}
+	out := make([]map[string]any, 0, len(s.sessions))
+	for _, sess := range s.sessions {
+		row := map[string]any{
+			"id": sess.ID, "agent_provider": sess.AgentProvider, "agent_name": sess.AgentName,
+			"provider_session_id": sess.ProviderSessionID, "status": sess.Status, "last_activity_at": sess.LastActivityAt,
+			"title": nil,
+		}
+		if sess.Title != "" {
+			row["title"] = sess.Title
+		}
+		out = append(out, row)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": out, "meta": map[string]any{"has_more": false}})
 }
 
 // NewServer starts a fake Konduite API that accepts userToken.
@@ -220,6 +260,7 @@ func NewServer(t *testing.T, userToken string) *Server {
 	mux.HandleFunc("GET /v1/runtime/self", s.self)
 	mux.HandleFunc("POST /v1/runtime/agents", s.registerAgent)
 	mux.HandleFunc("GET /v1/runtime/agents", s.listAgents)
+	mux.HandleFunc("GET /v1/runtime/sessions", s.listSessions)
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		s.urls = append(s.urls, r.URL.String())

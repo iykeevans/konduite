@@ -3,6 +3,8 @@
 export type * from "./envelope";
 export type * from "./events.agent.access.granted.v1";
 export type * from "./events.agent.access.revoked.v1";
+export type * from "./events.agent_session.created.v1";
+export type * from "./events.agent_session.updated.v1";
 export type * from "./events.blocker.created.v1";
 export type * from "./events.blocker.resolved.v1";
 export type * from "./events.decision.created.v1";
@@ -21,3 +23,5 @@ export type * from "./frames.message.deliver.v1";
 export type * from "./frames.runtime.event_ack.v1";
 export type * from "./frames.runtime.heartbeat.v1";
 export type * from "./frames.runtime.hello.v1";
+export type * from "./frames.runtime.session.discovered.v1";
+export type * from "./frames.runtime.session.updated.v1";
