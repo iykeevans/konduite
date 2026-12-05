@@ -129,8 +129,8 @@ func TestStartAcksAPushedFrameAndShutsDownCleanly(t *testing.T) {
 
 	select {
 	case h := <-hello:
-		if h.RuntimeVersion != "1.2.3" || h.Agents == nil || len(h.Agents) != 0 {
-			t.Errorf("hello = %+v, want the version and an empty agent list", h)
+		if h.RuntimeVersion != "1.2.3" || len(h.Agents) != 1 || h.Agents[0].Provider != "echo" || h.Agents[0].Name != "echo" {
+			t.Errorf("hello = %+v, want the version and the built-in echo agent", h)
 		}
 	case <-time.After(startWait):
 		t.Fatal("no hello")
