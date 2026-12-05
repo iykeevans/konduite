@@ -24,6 +24,6 @@ Rule source: ADR-009. Server code: `backend/internal/executions` (`policy.go`, `
 - **Audit and metrics** are unchanged: `approval_wait` is recorded from awaiting on approve and deny.
 - **Follow-up (2026-12-05), see [[approvals-followup]]:** every agent delivery now gets its run row from the router (so a text message in required mode has something to approve), the runtime reports running and the final status, holds expire after `hold_ttl`, and decisions stop resending once they cannot matter.
 - **Gaps:**
-  - Generic approvals (COL-005, other requested actions) are not built. They need approval kinds, a requested-action payload and their own table; the run approval here is the only kind.
+  - Generic approvals (COL-005) are a separate model with their own table and kind registry, not this one. See [[generic-approvals]].
   - Cancel of a running run reaches the runtime now (`execution.cancel`, see [[execution-cancel]]).
   - A mode flip between routing and push used to leave a `queued` run held with no decision coming. Fixed by an `approved` decision recorded for each run queued at routing.

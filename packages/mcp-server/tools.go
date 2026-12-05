@@ -32,6 +32,7 @@ func New(c *Client, version string) *mcp.Server {
 	add(s, "resolve_blocker", "Mark a blocker resolved.", t.resolveBlocker)
 	add(s, "propose_decision", "Open a decision in a project, optionally with the options to choose from.", t.proposeDecision)
 	add(s, "resolve_decision", "Accept one proposal, reject the decision or withdraw it.", t.resolveDecision)
+	add(s, "request_approval", "Ask an owner or admin to approve an action on a project. The request waits for their decision; it is never approved by its own text.", t.requestApproval)
 	return s
 }
 
@@ -283,6 +284,26 @@ func (t tools) resolveDecision(ctx context.Context, in resolveDecisionInput) ([]
 	set(body, "proposal_id", in.ProposalID)
 	set(body, "outcome", in.Outcome)
 	return t.c.do(ctx, request{method: http.MethodPost, path: "/v1/runtime/decisions/" + in.DecisionID + "/resolution", body: body})
+}
+
+type requestApprovalInput struct {
+	ProjectID      string            `json:"project_id" jsonschema:"project the action belongs to"`
+	Kind           string            `json:"kind" jsonschema:"external_action or data_export"`
+	Payload        map[string]string `json:"payload,omitempty" jsonschema:"the action as flat string fields, at most 16"`
+	IdempotencyKey string            `json:"idempotency_key,omitempty" jsonschema:"reuse the same key to retry without creating a second request"`
+}
+
+func (t tools) requestApproval(ctx context.Context, in requestApprovalInput) ([]byte, error) {
+	if err := ids(map[string]string{"project_id": in.ProjectID}); err != nil {
+		return nil, err
+	}
+	body := map[string]any{"kind": in.Kind}
+	if in.Payload != nil {
+		body["payload"] = in.Payload
+	}
+	return t.c.do(ctx, request{
+		method: http.MethodPost, path: "/v1/runtime/projects/" + in.ProjectID + "/approvals", body: body, idempotencyKey: in.IdempotencyKey,
+	})
 }
 
 // ids checks that required ids (the first map) are UUIDs, and optional ones

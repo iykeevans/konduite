@@ -3022,6 +3022,324 @@ paths:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
         "422":
           $ref: "#/components/responses/Invalid"
+  /api/v1/projects/{projectId}/approvals:
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      summary: Ask for an approval of an action on a project.
+      description: |
+        Any user or agent who can view the project may ask (COL-005). The
+        request starts `pending` and expires 24 hours later; the server sets
+        the expiry and a request cannot choose a longer one. The request, an
+        `approval.requested` audit row and an `approval.requested` outbox event
+        are written in one transaction. The payload describes the action as a
+        flat object of strings: at most 16 fields, keys matching
+        `^[a-z][a-z0-9_]*$` (at most 64 characters), values at most 256 bytes,
+        at most 2048 bytes in all. The payload never grants approval. Only an
+        owner or admin decides, and the requester performs the action after the
+        decision; Konduite does not run it.
+
+        Send an `Idempotency-Key` header to make a retry safe, as for decisions.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind]
+              properties:
+                kind: { type: string, enum: [external_action, data_export] }
+                payload:
+                  type: object
+                  additionalProperties: { type: string }
+      responses:
+        "201":
+          description: The pending request.
+          headers:
+            Location:
+              schema: { type: string, example: /api/v1/approvals/0b6f3c2a-1d4e-4f6b-8a9c-3e2d1f0a9b8c }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/ApprovalRequest" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/ProjectNotFound"
+        "422":
+          $ref: "#/components/responses/Invalid"
+    get:
+      summary: List a project's approval requests, newest first.
+      description: |
+        Anyone who can view the project may list its requests. `status` filters
+        on the status shown: `pending` leaves out requests past their expiry,
+        and `expired` includes them. `limit` is 1 to 100 and is refused, not
+        clamped, above that. This is one page with no cursor yet.
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: "#/components/schemas/ApprovalStatus" }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        "200":
+          description: Up to `limit` requests.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/ApprovalRequest" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/ProjectNotFound"
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /api/v1/approvals/{approvalId}:
+    parameters:
+      - name: approvalId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      summary: Get an approval request.
+      description: |
+        Anyone who can view the request's project may read it. This is how a
+        requester learns the decision; the `approval.decided` event carries ids
+        and status for consumers. A pending request past its expiry is shown as
+        `expired` even before the stored row is moved.
+      responses:
+        "200":
+          description: The request.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/ApprovalRequest" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: No such request, or the caller cannot view its project. All look the same.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/approvals/{approvalId}/approve:
+    parameters:
+      - name: approvalId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      summary: Approve a pending request.
+      description: |
+        Owners and admins of the workspace only (`workspace.approvals.decide`).
+        Writes an `approval.granted` audit row and an `approval.decided` event
+        in the same transaction. Approving a request already approved returns it
+        unchanged. A request that is denied, cancelled or expired gets 409, and
+        so does a pending request past its expiry (it is marked expired first).
+      responses:
+        "200":
+          description: The request, approved or unchanged.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/ApprovalRequest" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The caller is a workspace member without the approval right.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No such request, the caller is not a workspace member, or the caller is an agent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The request is no longer pending, or it has expired.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/approvals/{approvalId}/deny:
+    parameters:
+      - name: approvalId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      summary: Deny a pending request.
+      description: As for approve, with an `approval.denied` audit row and status `denied`.
+      responses:
+        "200":
+          description: The request, denied or unchanged.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/ApprovalRequest" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The caller is a workspace member without the approval right.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No such request, the caller is not a workspace member, or the caller is an agent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The request is no longer pending, or it has expired.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/approvals/{approvalId}/cancel:
+    parameters:
+      - name: approvalId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      summary: Cancel a pending request you made.
+      description: |
+        Only the user or agent that made the request may cancel it, and it must
+        still be pending and viewable. Writes an `approval.cancelled` audit row
+        and an `approval.decided` event. Cancelling a request already cancelled
+        returns it unchanged.
+      responses:
+        "200":
+          description: The request, cancelled or unchanged.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/ApprovalRequest" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The caller is not the requester.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          $ref: "#/components/responses/ProjectNotFound"
+        "409":
+          description: The request is no longer pending, or it has expired.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/runtime/projects/{projectId}/approvals:
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      summary: Agent asks for an approval on a project.
+      description: |
+        The agent principal comes from the runtime access token and `X-Agent-ID`,
+        as for agent posting. Same rules and body as
+        `POST /api/v1/projects/{projectId}/approvals`; the agent must be able to
+        view the project through its grant. An agent cannot decide, so the
+        request waits for an owner or admin. The agent reads the outcome with
+        `GET /v1/runtime/approvals/{approvalId}`.
+      security: []
+      parameters:
+        - { name: Authorization, in: header, required: true, schema: { type: string }, description: "Bearer runtime access token" }
+        - { name: X-Agent-ID, in: header, required: true, schema: { type: string, format: uuid } }
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind]
+              properties:
+                kind: { type: string, enum: [external_action, data_export] }
+                payload:
+                  type: object
+                  additionalProperties: { type: string }
+      responses:
+        "201":
+          description: The pending request.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/ApprovalRequest" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/ProjectNotFound"
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /v1/runtime/approvals/{approvalId}:
+    parameters:
+      - name: approvalId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      summary: Agent reads an approval request.
+      description: Same visibility as `GET /api/v1/approvals/{approvalId}`, for the agent principal.
+      security: []
+      parameters:
+        - { name: Authorization, in: header, required: true, schema: { type: string }, description: "Bearer runtime access token" }
+        - { name: X-Agent-ID, in: header, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The request.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/ApprovalRequest" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: No such request, or the agent cannot view its project.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /api/v1/integrations:
     get:
       summary: List a workspace's integrations with their health.
@@ -4055,6 +4373,28 @@ components:
             history:
               type: array
               items: { $ref: "#/components/schemas/DecisionHistoryEntry" }
+    ApprovalStatus:
+      type: string
+      enum: [pending, approved, denied, cancelled, expired]
+    ApprovalRequest:
+      type: object
+      required: [id, workspace_id, project_id, kind, status, payload, requested_by_type, requested_by_id, expires_at, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        workspace_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        kind: { type: string, enum: [external_action, data_export] }
+        status: { $ref: "#/components/schemas/ApprovalStatus" }
+        payload:
+          type: object
+          additionalProperties: { type: string }
+        requested_by_type: { type: string, enum: [user, agent] }
+        requested_by_id: { type: string, format: uuid }
+        decided_by: { type: string, format: uuid, nullable: true }
+        decided_at: { type: string, format: date-time, nullable: true }
+        expires_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     IntegrationStatus:
       type: object
       required: [id, provider, external_name, status, created_at]

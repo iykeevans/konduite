@@ -35,6 +35,7 @@ agent, using its runtime's credential.
 | `resolve_blocker` | `POST /v1/runtime/blockers/{id}/resolve` | added |
 | `propose_decision` | `POST /v1/runtime/projects/{id}/decisions`, then `POST /v1/runtime/decisions/{id}/proposals` per option | added |
 | `resolve_decision` | `POST /v1/runtime/decisions/{id}/resolution` | added |
+| `request_approval` | `POST /v1/runtime/projects/{id}/approvals` | added |
 
 The added routes mount the existing handlers behind `runtimeauth.Middleware`, so
 validation, idempotency and authz are the user routes' own.

@@ -187,6 +187,56 @@ type AnnouncedAgent struct {
 	Version *string `json:"version,omitempty,omitzero"`
 }
 
+// An approval request reached a final status. Ids and status only: the requester
+// reads the request by id to see it.
+type ApprovalDecided struct {
+	// ApprovalID corresponds to the JSON schema field "approval_id".
+	ApprovalID string `json:"approval_id"`
+
+	// DecidedBy corresponds to the JSON schema field "decided_by".
+	DecidedBy *string `json:"decided_by,omitempty,omitzero"`
+
+	// Kind corresponds to the JSON schema field "kind".
+	Kind string `json:"kind"`
+
+	// ProjectID corresponds to the JSON schema field "project_id".
+	ProjectID string `json:"project_id"`
+
+	// Status corresponds to the JSON schema field "status".
+	Status ApprovalDecidedStatus `json:"status"`
+}
+
+type ApprovalDecidedStatus string
+
+const ApprovalDecidedStatusApproved ApprovalDecidedStatus = "approved"
+const ApprovalDecidedStatusCancelled ApprovalDecidedStatus = "cancelled"
+const ApprovalDecidedStatusDenied ApprovalDecidedStatus = "denied"
+const ApprovalDecidedStatusExpired ApprovalDecidedStatus = "expired"
+
+// An approval was requested for an action on a project. Carries ids and the kind,
+// never the payload: consumers read the request by id.
+type ApprovalRequested struct {
+	// ApprovalID corresponds to the JSON schema field "approval_id".
+	ApprovalID string `json:"approval_id"`
+
+	// Kind corresponds to the JSON schema field "kind".
+	Kind string `json:"kind"`
+
+	// ProjectID corresponds to the JSON schema field "project_id".
+	ProjectID string `json:"project_id"`
+
+	// RequestedByID corresponds to the JSON schema field "requested_by_id".
+	RequestedByID string `json:"requested_by_id"`
+
+	// RequestedByType corresponds to the JSON schema field "requested_by_type".
+	RequestedByType ApprovalRequestedRequestedByType `json:"requested_by_type"`
+}
+
+type ApprovalRequestedRequestedByType string
+
+const ApprovalRequestedRequestedByTypeAgent ApprovalRequestedRequestedByType = "agent"
+const ApprovalRequestedRequestedByTypeUser ApprovalRequestedRequestedByType = "user"
+
 type BlockerActor struct {
 	// ID corresponds to the JSON schema field "id".
 	ID string `json:"id"`

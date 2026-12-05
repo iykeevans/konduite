@@ -69,6 +69,10 @@ const (
 	// ActionApproveExecution decides approvals for agent runs (SEC-006). Owners
 	// and admins only; message content never grants it.
 	ActionApproveExecution Action = "workspace.executions.approve"
+
+	// ActionDecideApproval decides generic approval requests (COL-005). Owners
+	// and admins only, like ActionApproveExecution.
+	ActionDecideApproval Action = "workspace.approvals.decide"
 )
 
 // Conversation-scoped actions. Check them against Conversation(id, ...). A
@@ -104,6 +108,7 @@ var allowed = map[Action][]Role{
 	ActionViewNotifications: everyone,
 
 	ActionApproveExecution: {RoleOwner, RoleAdmin},
+	ActionDecideApproval:   {RoleOwner, RoleAdmin},
 }
 
 // Resource is what an action targets. Build it with Workspace or Project.
