@@ -174,7 +174,7 @@ func actorOf(p auth.Principal) (Actor, bool) {
 	switch p.Kind {
 	case auth.KindUser:
 		return Actor{Kind: ActorUser, ID: p.ID}, true
-	case KindAgent:
+	case auth.KindAgent:
 		return Actor{Kind: ActorAgent, ID: p.ID}, true
 	}
 	return Actor{}, false

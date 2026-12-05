@@ -19,6 +19,8 @@ Every message is one text frame holding JSON that validates against `packages/co
 | runtime to server | `runtime.hello` | Must be the first frame. Announces the runtime version and its agents. |
 | runtime to server | `runtime.heartbeat` | Every 15 seconds after hello, with an empty `data`. See Presence. |
 | runtime to server | `runtime.event_ack` | Receipt ack for a pushed frame; see Acknowledgement. |
+| runtime to server | `runtime.session.discovered` | A provider session found for one of the runtime's agents; see Sessions. |
+| runtime to server | `runtime.session.updated` | A session changed state; `status: ended` ends it. See Sessions. |
 | server to runtime | `message.deliver` | One message for this runtime, with the delivery rows it covers. Carries content; the socket is authenticated and runtime-scoped. |
 
 ## Lifecycle
@@ -46,10 +48,20 @@ The runtime records each event it must act on in a local bbolt file (`runtime/in
 - A `message.deliver` frame id is derived from the runtime and the delivery ids it covers, and recorded on those rows (`message_deliveries.frame_id`) before the frame is sent. The ack finds the rows by `(runtime, frame id)`; the runtime comes from the verified token, so a runtime can only ack its own rows. A repeat or unknown ack changes nothing.
 - On connect the server pushes everything the runtime has not acknowledged, including rows sent on an earlier connection. Within a conversation, frames go out in sequence order.
 - Rows that join a message later (for example after a dead-letter replay) go out as a new frame with a new id, never under the old one.
+- The worker resends a delivery that stays unacknowledged for 30 seconds, under the same frame id, up to 5 pushes. After that the delivery is marked failed and the sender is notified (`message.delivery_failed`). A delivery that sits unsent for 7 days also fails. An ack that arrives after a failure for too many attempts still counts and clears the failure; an ack for an expired delivery does not.
 - A duplicate is acked again and not dispatched again.
 - If the ack could not be sent, the next copy of the frame is acked and dispatched.
 - If dispatch failed, the event is not retried automatically, since the work may have started. State reconciliation after a reconnect is RT-009.
 - Only one `agenthub` process can use the state file at a time.
+
+## Sessions
+
+Both session frames carry `provider`, `agent_name`, `session_id`, `status` (`active`, `idle` or `ended`), an optional `title` (at most 200 characters) and `observed_at`. They carry no workspace, runtime, project or conversation id: the server finds the agent by provider and name inside the connection's runtime, so a runtime cannot touch another runtime's agent (AGENT-006).
+
+- Both frames upsert the session keyed by `(agent, session_id)`. A frame applies only when `observed_at` is not older than the stored activity time, an `ended` session never reopens, and a repeat writes nothing. An `observed_at` more than a minute in the future is treated as now.
+- A new session and a status change enqueue `agent_session.created` or `agent_session.updated` in the same transaction. Events carry ids and status only.
+- `session_id` and `title` may contain prompt text. The server never logs them and keeps them off the event bus.
+- A frame for an agent the runtime has not announced is logged (without the session text) and dropped. Only a database error closes the connection.
 
 ## Close codes
 
@@ -57,11 +69,17 @@ The runtime records each event it must act on in a local bbolt file (`runtime/in
 | --- | --- | --- |
 | 1000 | Runtime shutting down normally | n/a |
 | 1001 | Server shutting down | reconnect |
-| 1008 | Invalid or unexpected frame, or binary message | fix the bug, then reconnect |
+| 1008 | Invalid or unexpected frame, or binary message | reconnect with backoff, logged at error (a bug, not an auth problem) |
 | 1011 | Server error | reconnect |
 | 4001 | No `runtime.hello` within 5 seconds | reconnect |
-| 4002 | Replaced by a newer connection for the same runtime | not reconnect |
-| 4003 | The token's runtime no longer exists | re-login |
-| 4004 | The runtime's credential was revoked | not reconnect, re-login |
+| 4002 | Replaced by a newer connection for the same runtime | stop; `agenthub start` exits non-zero |
+| 4003 | The token's runtime no longer exists | stop, run `agenthub login` |
+| 4004 | The runtime's credential was revoked | stop, run `agenthub login` |
 
-Reconnect backoff is RT-006. A revoked runtime's access token is rejected at connect (401), at `GET /v1/runtime/self` and on `/v1/runtime/agents` (401), and a live connection closes with 4004 when the API instance holding it sees the `runtime.revoked` event.
+## Reconnection
+
+`agenthub start` (RT-006, `runtime/internal/supervisor`) keeps the connection up. Before every dial it exchanges the stored credential for a fresh access token, so an expired token is never presented. After a drop it waits a random time between zero and `min(30s, 500ms * 2^n)` (full jitter) and dials again. The count resets only after a connection stayed up for 30 seconds, so a server that accepts and then drops cannot cause a reconnect storm. Everything except the stop cases above, including a handler error and any dial error, is retried. A 401 at connect with a fresh token, a missing credential and a rejected credential stop with "run agenthub login".
+
+The runtime announces an empty agent list in `runtime.hello` until adapters are wired (RT-008). The server resends unacknowledged frames on each connect under the same ids, so the supervisor keeps no delivery state.
+
+A revoked runtime's access token is rejected at connect (401), at `GET /v1/runtime/self` and on `/v1/runtime/agents` (401), and a live connection closes with 4004 when the API instance holding it sees the `runtime.revoked` event.

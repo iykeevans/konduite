@@ -68,6 +68,22 @@ func Path(flag string, getenv func(string) string) (string, error) {
 	return filepath.Join(home, ".config", "agenthub", "config.yaml"), nil
 }
 
+// InboxPath is the runtime's inbox file: $XDG_STATE_HOME/agenthub/inbox.db,
+// then ~/.local/state/agenthub/inbox.db.
+func InboxPath(getenv func(string) string) (string, error) {
+	if xdg := getenv("XDG_STATE_HOME"); xdg != "" && filepath.IsAbs(xdg) {
+		return filepath.Join(xdg, "agenthub", "inbox.db"), nil
+	}
+	home := getenv("HOME")
+	if home == "" {
+		home = getenv("USERPROFILE")
+	}
+	if home == "" {
+		return "", errors.New("cannot locate the inbox: HOME is not set; set XDG_STATE_HOME")
+	}
+	return filepath.Join(home, ".local", "state", "agenthub", "inbox.db"), nil
+}
+
 // Load reads path over the defaults. A missing file yields the defaults.
 func Load(path string) (Config, error) {
 	cfg := Default()

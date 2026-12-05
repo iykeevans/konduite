@@ -125,3 +125,42 @@ func TestDeletingAProjectRemovesItsGrants(t *testing.T) {
 		t.Errorf("%d grants left after deleting the project, want 0", n)
 	}
 }
+
+func TestGrantDefaultsToViewOnly(t *testing.T) {
+	pool := dbtest.New(t)
+	ws := newWorkspace(t, pool, "acme")
+	agent := newAgent(t, pool, ws, newRuntime(t, pool, ws))
+	project := newProject(t, pool, ws)
+	mustExec(t, pool, grantAccess, agent, project, ws, alice)
+
+	var got []string
+	if err := pool.QueryRow(t.Context(), `SELECT permissions FROM agent_project_access WHERE agent_id = $1`, agent).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] != "project.view" {
+		t.Errorf("permissions = %v, want [project.view]", got)
+	}
+}
+
+func TestGrantPermissionsAreChecked(t *testing.T) {
+	pool := dbtest.New(t)
+	ws := newWorkspace(t, pool, "acme")
+	agent := newAgent(t, pool, ws, newRuntime(t, pool, ws))
+	project := newProject(t, pool, ws)
+	const insert = `INSERT INTO agent_project_access (agent_id, project_id, workspace_id, granted_by, permissions) VALUES ($1, $2, $3, $4, $5)`
+
+	for name, perms := range map[string][]string{
+		"empty":             {},
+		"delete":            {"project.view", "project.delete"},
+		"agents manage":     {"project.agents.manage"},
+		"members manage":    {"project.members.manage"},
+		"update":            {"project.update"},
+		"unknown":           {"project.fly"},
+		"valid plus a typo": {"project.contribute", "project.contribut"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			wantCode(t, exec(t, pool, insert, agent, project, ws, alice, perms), checkViolation)
+		})
+	}
+	mustExec(t, pool, insert, agent, project, ws, alice, []string{"project.contribute", "project.view"})
+}

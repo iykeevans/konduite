@@ -18,9 +18,10 @@ const (
 	stageMarkSent = "mark_sent"
 	stageSend     = "send"
 	stageAck      = "ack"
+	stageSweep    = "sweep"
 )
 
-// Option configures a Pusher or an Acknowledger.
+// Option configures a Pusher, an Acknowledger or a Sweeper.
 type Option func(*options)
 
 type options struct{ meterProvider metric.MeterProvider }
@@ -42,8 +43,10 @@ func newOptions(opts ...Option) options {
 // metrics carry only a bounded stage attribute: runtime, message and delivery
 // ids would make every series unbounded.
 type metrics struct {
-	latency  metric.Float64Histogram
-	failures metric.Int64Counter
+	latency     metric.Float64Histogram
+	failures    metric.Int64Counter
+	redelivered metric.Int64Counter
+	failed      metric.Int64Counter
 }
 
 func newMetrics(mp metric.MeterProvider) *metrics {
@@ -61,7 +64,30 @@ func newMetrics(mp metric.MeterProvider) *metrics {
 	if err != nil {
 		panic("deliveries: metrics: " + err.Error())
 	}
-	return &metrics{latency: latency, failures: failures}
+	redelivered, err := m.Int64Counter("konduite.delivery.redelivered",
+		metric.WithDescription("Sent deliveries the sweeper put back to pending because the ack was overdue."),
+		metric.WithUnit("{delivery}"))
+	if err != nil {
+		panic("deliveries: metrics: " + err.Error())
+	}
+	failed, err := m.Int64Counter("konduite.delivery.failed",
+		metric.WithDescription("Deliveries the sweeper gave up on, by reason."),
+		metric.WithUnit("{delivery}"))
+	if err != nil {
+		panic("deliveries: metrics: " + err.Error())
+	}
+	return &metrics{latency: latency, failures: failures, redelivered: redelivered, failed: failed}
+}
+
+func (m *metrics) observeSweep(ctx context.Context, requeued int64, failedByReason map[string]int64) {
+	if requeued > 0 {
+		m.redelivered.Add(ctx, requeued)
+	}
+	for reason, n := range failedByReason {
+		if n > 0 {
+			m.failed.Add(ctx, n, metric.WithAttributes(attribute.String("reason", reason)))
+		}
+	}
 }
 
 func (m *metrics) fail(ctx context.Context, stage string) {

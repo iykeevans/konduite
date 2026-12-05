@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/iykeevans/konduite/packages/contracts/schemas/events/agent_session.updated.v1.json",
+  "title": "AgentSessionUpdated",
+  "description": "A stored session changed status, including ending. Ids and status only: the title and the provider session id never reach the bus.",
+  "type": "object",
+  "required": ["session_id", "agent_id", "runtime_id", "status"],
+  "additionalProperties": false,
+  "properties": {
+    "session_id": { "type": "string", "format": "uuid" },
+    "agent_id": { "type": "string", "format": "uuid" },
+    "runtime_id": { "type": "string", "format": "uuid" },
+    "status": { "type": "string", "enum": ["active", "idle", "ended"] }
+  }
+}

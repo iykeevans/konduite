@@ -57,6 +57,29 @@ func (c Client) Agents(ctx context.Context, cfg config.Config) ([]RemoteAgent, e
 	return out.Data, err
 }
 
+// RemoteSession is the server's view of one session on this runtime. Title and
+// ProviderSessionID come from local provider files and may contain prompt text.
+type RemoteSession struct {
+	ID                string  `json:"id"`
+	AgentProvider     string  `json:"agent_provider"`
+	AgentName         string  `json:"agent_name"`
+	ProviderSessionID string  `json:"provider_session_id"`
+	Status            string  `json:"status"`
+	Title             *string `json:"title"`
+	LastActivityAt    string  `json:"last_activity_at"`
+}
+
+// Sessions lists the most recently active sessions on this machine's runtime.
+func (c Client) Sessions(ctx context.Context, cfg config.Config) ([]RemoteSession, error) {
+	var out struct {
+		Data []RemoteSession `json:"data"`
+	}
+	err := c.asRuntime(ctx, cfg, func(ctx context.Context, srv server, h http.Header) error {
+		return do(ctx, srv.http, http.MethodGet, srv.url+"/v1/runtime/sessions", h, nil, &out)
+	})
+	return out.Data, err
+}
+
 // asRuntime exchanges the stored credential for an access token and calls fn
 // with it in an Authorization header.
 func (c Client) asRuntime(ctx context.Context, cfg config.Config, fn func(context.Context, server, http.Header) error) error {

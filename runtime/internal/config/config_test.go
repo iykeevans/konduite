@@ -39,6 +39,30 @@ func TestPath(t *testing.T) {
 	}
 }
 
+func TestInboxPath(t *testing.T) {
+	tests := []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"home default", map[string]string{"HOME": "/home/ada"}, "/home/ada/.local/state/agenthub/inbox.db"},
+		{"xdg over home", map[string]string{"HOME": "/home/ada", "XDG_STATE_HOME": "/xdg"}, "/xdg/agenthub/inbox.db"},
+		{"relative xdg ignored", map[string]string{"HOME": "/home/ada", "XDG_STATE_HOME": "rel"}, "/home/ada/.local/state/agenthub/inbox.db"},
+	}
+	for _, tt := range tests {
+		got, err := InboxPath(envFrom(tt.env))
+		if err != nil {
+			t.Fatalf("%s: %v", tt.name, err)
+		}
+		if got != filepath.FromSlash(tt.want) {
+			t.Errorf("%s: InboxPath = %q, want %q", tt.name, got, tt.want)
+		}
+	}
+	if _, err := InboxPath(envFrom(nil)); err == nil {
+		t.Error("InboxPath with no HOME or XDG_STATE_HOME: want error")
+	}
+}
+
 func TestPathWithoutHome(t *testing.T) {
 	if _, err := Path("", envFrom(nil)); err == nil {
 		t.Fatal("Path with no HOME, XDG_CONFIG_HOME or override: want error")

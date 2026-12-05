@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/iykeevans/konduite/packages/contracts/schemas/events/message.delivery_failed.v1.json",
+  "title": "MessageDeliveryFailed",
+  "description": "The delivery sweeper gave up on a delivery: the runtime never acknowledged it within the attempt limit, or it sat unsent past the pending TTL. Carries ids, the reason and the attempt count only. One event per delivery that changed to failed.",
+  "type": "object",
+  "required": ["delivery_id", "message_id", "conversation_id", "runtime_id", "recipient_type", "recipient_id", "reason", "attempts"],
+  "additionalProperties": false,
+  "properties": {
+    "delivery_id": { "type": "string", "format": "uuid" },
+    "message_id": { "type": "string", "format": "uuid" },
+    "conversation_id": { "type": "string", "format": "uuid" },
+    "runtime_id": { "type": "string", "format": "uuid" },
+    "recipient_type": { "type": "string", "enum": ["agent", "runtime"] },
+    "recipient_id": { "type": "string", "format": "uuid" },
+    "reason": { "type": "string", "enum": ["max_attempts", "expired"] },
+    "attempts": { "type": "integer", "minimum": 0 }
+  }
+}

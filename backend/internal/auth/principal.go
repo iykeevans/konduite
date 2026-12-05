@@ -13,6 +13,12 @@ type Kind string
 // KindUser is a person signed in through Supabase Auth.
 const KindUser Kind = "user"
 
+// KindAgent is an agent. Nothing mints a Principal of this kind yet; when
+// something does, it must build it from a verified runtime credential.
+// authz.WithGrants(KindAgent, ...) is what lets such a principal act in a
+// project.
+const KindAgent Kind = "agent"
+
 // Principal is the authenticated caller of a request.
 type Principal struct {
 	Kind Kind

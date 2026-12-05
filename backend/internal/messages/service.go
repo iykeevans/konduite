@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 
 	"github.com/google/uuid"
 
@@ -99,7 +100,36 @@ func (s *Service) Post(ctx context.Context, p auth.Principal, conversationID uui
 	case errors.Is(err, ErrParentNotFound):
 		return Message{}, false, errs.Invalid("invalid message", map[string]string{"parent_id": "not found in this conversation"})
 	}
+	if err == nil && !created && !sameRequest(m, n) {
+		return Message{}, false, errs.IdempotencyKeyReused("Idempotency-Key was already used with a different message")
+	}
 	return m, created, err
+}
+
+func sameRequest(m Message, n NewMessage) bool {
+	if m.Content != n.Content || m.Type != n.Type || !sameParent(m.ParentID, n.ParentID) {
+		return false
+	}
+	return sameJSON(m.Metadata, n.Metadata)
+}
+
+func sameParent(a, b *uuid.UUID) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+// sameJSON compares two JSON objects by value; an absent object is {}.
+func sameJSON(a, b json.RawMessage) bool {
+	var x, y map[string]any
+	if len(a) > 0 && json.Unmarshal(a, &x) != nil {
+		return false
+	}
+	if len(b) > 0 && json.Unmarshal(b, &y) != nil {
+		return false
+	}
+	return reflect.DeepEqual(x, y) || (len(x) == 0 && len(y) == 0)
 }
 
 // List returns a page of the conversation's messages in sequence order. p

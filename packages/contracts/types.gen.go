@@ -5,6 +5,39 @@ package contracts
 import "encoding/json"
 import "time"
 
+// An agent was given access to a project, or its permissions there changed.
+// Carries ids and the agent's full permission set only.
+type AgentAccessGranted struct {
+	// AgentID corresponds to the JSON schema field "agent_id".
+	AgentID string `json:"agent_id"`
+
+	// GrantedBy corresponds to the JSON schema field "granted_by".
+	GrantedBy string `json:"granted_by"`
+
+	// Permissions corresponds to the JSON schema field "permissions".
+	Permissions []AgentAccessGrantedPermissionsElem `json:"permissions"`
+
+	// ProjectID corresponds to the JSON schema field "project_id".
+	ProjectID string `json:"project_id"`
+}
+
+type AgentAccessGrantedPermissionsElem string
+
+const AgentAccessGrantedPermissionsElemProjectContribute AgentAccessGrantedPermissionsElem = "project.contribute"
+const AgentAccessGrantedPermissionsElemProjectView AgentAccessGrantedPermissionsElem = "project.view"
+
+// An agent's access to a project was removed. Carries ids only.
+type AgentAccessRevoked struct {
+	// AgentID corresponds to the JSON schema field "agent_id".
+	AgentID string `json:"agent_id"`
+
+	// ProjectID corresponds to the JSON schema field "project_id".
+	ProjectID string `json:"project_id"`
+
+	// RevokedBy corresponds to the JSON schema field "revoked_by".
+	RevokedBy string `json:"revoked_by"`
+}
+
 type AgentCapabilities struct {
 	// SessionScope corresponds to the JSON schema field "session_scope".
 	SessionScope *string `json:"session_scope,omitempty,omitzero"`
@@ -18,6 +51,50 @@ type AgentCapabilities struct {
 	// SupportsStreaming corresponds to the JSON schema field "supports_streaming".
 	SupportsStreaming *bool `json:"supports_streaming,omitempty,omitzero"`
 }
+
+// A session record was stored for an agent. Ids and status only: the title and the
+// provider session id never reach the bus.
+type AgentSessionCreated struct {
+	// AgentID corresponds to the JSON schema field "agent_id".
+	AgentID string `json:"agent_id"`
+
+	// RuntimeID corresponds to the JSON schema field "runtime_id".
+	RuntimeID string `json:"runtime_id"`
+
+	// SessionID corresponds to the JSON schema field "session_id".
+	SessionID string `json:"session_id"`
+
+	// Status corresponds to the JSON schema field "status".
+	Status AgentSessionCreatedStatus `json:"status"`
+}
+
+type AgentSessionCreatedStatus string
+
+const AgentSessionCreatedStatusActive AgentSessionCreatedStatus = "active"
+const AgentSessionCreatedStatusEnded AgentSessionCreatedStatus = "ended"
+const AgentSessionCreatedStatusIdle AgentSessionCreatedStatus = "idle"
+
+// A stored session changed status, including ending. Ids and status only: the
+// title and the provider session id never reach the bus.
+type AgentSessionUpdated struct {
+	// AgentID corresponds to the JSON schema field "agent_id".
+	AgentID string `json:"agent_id"`
+
+	// RuntimeID corresponds to the JSON schema field "runtime_id".
+	RuntimeID string `json:"runtime_id"`
+
+	// SessionID corresponds to the JSON schema field "session_id".
+	SessionID string `json:"session_id"`
+
+	// Status corresponds to the JSON schema field "status".
+	Status AgentSessionUpdatedStatus `json:"status"`
+}
+
+type AgentSessionUpdatedStatus string
+
+const AgentSessionUpdatedStatusActive AgentSessionUpdatedStatus = "active"
+const AgentSessionUpdatedStatusEnded AgentSessionUpdatedStatus = "ended"
+const AgentSessionUpdatedStatusIdle AgentSessionUpdatedStatus = "idle"
 
 type AnnouncedAgent struct {
 	// Capabilities corresponds to the JSON schema field "capabilities".
@@ -342,6 +419,46 @@ const MessageDeliverSenderTypeAgent MessageDeliverSenderType = "agent"
 const MessageDeliverSenderTypeRuntime MessageDeliverSenderType = "runtime"
 const MessageDeliverSenderTypeUser MessageDeliverSenderType = "user"
 
+// The delivery sweeper gave up on a delivery: the runtime never acknowledged it
+// within the attempt limit, or it sat unsent past the pending TTL. Carries ids,
+// the reason and the attempt count only. One event per delivery that changed to
+// failed.
+type MessageDeliveryFailed struct {
+	// Attempts corresponds to the JSON schema field "attempts".
+	Attempts int `json:"attempts"`
+
+	// ConversationID corresponds to the JSON schema field "conversation_id".
+	ConversationID string `json:"conversation_id"`
+
+	// DeliveryID corresponds to the JSON schema field "delivery_id".
+	DeliveryID string `json:"delivery_id"`
+
+	// MessageID corresponds to the JSON schema field "message_id".
+	MessageID string `json:"message_id"`
+
+	// Reason corresponds to the JSON schema field "reason".
+	Reason MessageDeliveryFailedReason `json:"reason"`
+
+	// RecipientID corresponds to the JSON schema field "recipient_id".
+	RecipientID string `json:"recipient_id"`
+
+	// RecipientType corresponds to the JSON schema field "recipient_type".
+	RecipientType MessageDeliveryFailedRecipientType `json:"recipient_type"`
+
+	// RuntimeID corresponds to the JSON schema field "runtime_id".
+	RuntimeID string `json:"runtime_id"`
+}
+
+type MessageDeliveryFailedReason string
+
+const MessageDeliveryFailedReasonExpired MessageDeliveryFailedReason = "expired"
+const MessageDeliveryFailedReasonMaxAttempts MessageDeliveryFailedReason = "max_attempts"
+
+type MessageDeliveryFailedRecipientType string
+
+const MessageDeliveryFailedRecipientTypeAgent MessageDeliveryFailedRecipientType = "agent"
+const MessageDeliveryFailedRecipientTypeRuntime MessageDeliveryFailedRecipientType = "runtime"
+
 type MessageSender struct {
 	// ID corresponds to the JSON schema field "id".
 	ID string `json:"id"`
@@ -421,6 +538,68 @@ type RuntimeRevoked struct {
 	// RuntimeID corresponds to the JSON schema field "runtime_id".
 	RuntimeID string `json:"runtime_id"`
 }
+
+// The runtime found a provider session for one of its agents. The server resolves
+// the agent from provider and agent_name inside the connection's runtime, so the
+// frame carries no tenant fields. session_id and title come from local provider
+// files and may hold prompt text: the server never logs them and keeps them off
+// the event bus.
+type RuntimeSessionDiscovered struct {
+	// Name of the agent, as announced in runtime.hello.
+	AgentName string `json:"agent_name"`
+
+	// When the runtime saw this state. An observation older than the stored one is
+	// ignored.
+	ObservedAt time.Time `json:"observed_at"`
+
+	// Adapter that runs the agent, as announced in runtime.hello.
+	Provider string `json:"provider"`
+
+	// The provider's own id for the session. Identifies it within the agent.
+	SessionID string `json:"session_id"`
+
+	// ended is final: a session never reopens.
+	Status RuntimeSessionDiscoveredStatus `json:"status"`
+
+	// Title corresponds to the JSON schema field "title".
+	Title *string `json:"title,omitempty,omitzero"`
+}
+
+type RuntimeSessionDiscoveredStatus string
+
+const RuntimeSessionDiscoveredStatusActive RuntimeSessionDiscoveredStatus = "active"
+const RuntimeSessionDiscoveredStatusEnded RuntimeSessionDiscoveredStatus = "ended"
+const RuntimeSessionDiscoveredStatusIdle RuntimeSessionDiscoveredStatus = "idle"
+
+// A provider session's state changed; status ended ends it. Same shape and rules
+// as runtime.session.discovered: no tenant fields, and the server never logs
+// session_id or title or puts them on the event bus.
+type RuntimeSessionUpdated struct {
+	// Name of the agent, as announced in runtime.hello.
+	AgentName string `json:"agent_name"`
+
+	// When the runtime saw this state. An observation older than the stored one is
+	// ignored.
+	ObservedAt time.Time `json:"observed_at"`
+
+	// Adapter that runs the agent, as announced in runtime.hello.
+	Provider string `json:"provider"`
+
+	// The provider's own id for the session. Identifies it within the agent.
+	SessionID string `json:"session_id"`
+
+	// ended is final: a session never reopens.
+	Status RuntimeSessionUpdatedStatus `json:"status"`
+
+	// Title corresponds to the JSON schema field "title".
+	Title *string `json:"title,omitempty,omitzero"`
+}
+
+type RuntimeSessionUpdatedStatus string
+
+const RuntimeSessionUpdatedStatusActive RuntimeSessionUpdatedStatus = "active"
+const RuntimeSessionUpdatedStatusEnded RuntimeSessionUpdatedStatus = "ended"
+const RuntimeSessionUpdatedStatusIdle RuntimeSessionUpdatedStatus = "idle"
 
 // A task was assigned to a user or an agent, at creation or by a later change.
 // Carries ids only: consumers read the task by id. Unassigning emits task.updated

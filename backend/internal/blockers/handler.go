@@ -11,6 +11,7 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/auth"
 	"github.com/iykeevans/konduite/backend/internal/platform/errs"
 	"github.com/iykeevans/konduite/backend/internal/platform/httpx"
+	"github.com/iykeevans/konduite/backend/internal/platform/idempotency"
 )
 
 const maxBodyBytes = 64 << 10
@@ -18,7 +19,8 @@ const maxBodyBytes = 64 << 10
 // Handler serves /api/v1/projects/{projectID}/blockers and
 // /api/v1/blockers/{blockerID}.
 type Handler struct {
-	svc *Service
+	svc  *Service
+	idem *idempotency.Guard
 }
 
 // NewHandler returns a Handler backed by svc.
@@ -26,11 +28,17 @@ func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
 }
 
+// WithIdempotency makes the create routes honor an Idempotency-Key header.
+func (h *Handler) WithIdempotency(g *idempotency.Guard) *Handler {
+	h.idem = g
+	return h
+}
+
 // Routes mounts the blocker routes. They must sit behind the Supabase auth
 // middleware (api.Deps.Routes) and are registered by full path so they can
 // share the /projects prefix with the projects package.
 func (h *Handler) Routes(r chi.Router) {
-	r.Post("/projects/{projectID}/blockers", h.raise)
+	r.With(h.idem.Handler).Post("/projects/{projectID}/blockers", h.raise)
 	r.Get("/projects/{projectID}/blockers", h.list)
 	r.Get("/blockers/{blockerID}", h.get)
 	r.Post("/blockers/{blockerID}/resolve", h.resolve)
