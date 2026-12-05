@@ -201,6 +201,27 @@ type Frame struct {
 	Version int `json:"version"`
 }
 
+// A signed provider event (Slack) was stored in inbound_events. Carries ids and
+// the event type only: consumers read the stored payload by id, so untrusted
+// provider text never travels on the bus.
+type IntegrationEventReceived struct {
+	// EventType corresponds to the JSON schema field "event_type".
+	EventType string `json:"event_type"`
+
+	// InboundEventID corresponds to the JSON schema field "inbound_event_id".
+	InboundEventID string `json:"inbound_event_id"`
+
+	// IntegrationID corresponds to the JSON schema field "integration_id".
+	IntegrationID string `json:"integration_id"`
+
+	// Provider corresponds to the JSON schema field "provider".
+	Provider IntegrationEventReceivedProvider `json:"provider"`
+}
+
+type IntegrationEventReceivedProvider string
+
+const IntegrationEventReceivedProviderSlack IntegrationEventReceivedProvider = "slack"
+
 // A runtime acknowledged a delivery: it has durably recorded the message. This is
 // receipt, not execution. Carries ids only; consumers read the delivery or message
 // by id. One event per delivery row that changed state, so a repeated ack emits

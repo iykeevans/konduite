@@ -18,6 +18,8 @@ func slackEnv(extra map[string]string) func(string) string {
 		"SLACK_CLIENT_ID":            "123.456",
 		"SLACK_CLIENT_SECRET":        "client-secret-value",
 		"SLACK_REDIRECT_URL":         "https://api.example.com/integrations/slack/callback",
+		"SLACK_SIGNING_SECRET":       "signing-secret-value",
+		"SLACK_APP_ID":               "A0123ABC",
 		"INTEGRATION_ENCRYPTION_KEY": base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{9}, 32)),
 		"WEB_BASE_URL":               "https://app.example.com",
 	}
@@ -49,13 +51,16 @@ func TestLoadReadsSlackSettings(t *testing.T) {
 	if got := c.Slack.EncryptionKey.Bytes(); !bytes.Equal(got, bytes.Repeat([]byte{9}, 32)) {
 		t.Errorf("encryption key = %x", got)
 	}
+	if c.Slack.SigningSecret.Value() != "signing-secret-value" || c.Slack.AppID != "A0123ABC" {
+		t.Error("signing secret or app id not loaded")
+	}
 	if c.Slack.ClientSecret.Value() != "client-secret-value" {
 		t.Error("client secret not loaded")
 	}
 }
 
 func TestLoadRequiresEverySlackSettingOnceOneIsSet(t *testing.T) {
-	for _, missing := range []string{"SLACK_CLIENT_ID", "SLACK_CLIENT_SECRET", "SLACK_REDIRECT_URL", "INTEGRATION_ENCRYPTION_KEY"} {
+	for _, missing := range []string{"SLACK_CLIENT_ID", "SLACK_CLIENT_SECRET", "SLACK_REDIRECT_URL", "SLACK_SIGNING_SECRET", "SLACK_APP_ID", "INTEGRATION_ENCRYPTION_KEY"} {
 		t.Run(missing, func(t *testing.T) {
 			_, err := config.Load(slackEnv(map[string]string{missing: ""}))
 			if err == nil || !strings.Contains(err.Error(), missing) {
@@ -83,7 +88,7 @@ func TestLoadRedactsSlackSecrets(t *testing.T) {
 	}
 	b, _ := json.Marshal(c)
 	out := fmt.Sprintf("%v %+v %#v %s", c, c, c, b)
-	for _, secret := range []string{"client-secret-value", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{9}, 32))} {
+	for _, secret := range []string{"client-secret-value", "signing-secret-value", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{9}, 32))} {
 		if strings.Contains(out, secret) {
 			t.Errorf("formatted config leaks %q", secret)
 		}

@@ -50,3 +50,14 @@ RETURNING *;
 
 -- name: DeleteIntegrationMapping :one
 DELETE FROM integration_mappings WHERE id = @id AND integration_id = @integration_id RETURNING *;
+
+-- name: GetIntegrationByExternal :one
+SELECT id, workspace_id FROM integrations WHERE provider = @provider AND external_id = @external_id;
+
+-- name: InsertInboundEvent :one
+-- A retry or replay of an event the provider already delivered matches the
+-- unique key and returns no row.
+INSERT INTO inbound_events (provider, external_event_id, workspace_id, integration_id, event_type, payload)
+VALUES (@provider, @external_event_id, @workspace_id, @integration_id, @event_type, @payload)
+ON CONFLICT (provider, external_event_id) DO NOTHING
+RETURNING id;

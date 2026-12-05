@@ -161,7 +161,10 @@ func run() error {
 		integrationHandler := integrations.NewHandler(
 			integrations.NewService(integrations.NewPostgresRepository(pool), az, slackClient, cipher), cfg.WebBaseURL)
 		routes = append(routes, integrationHandler.Routes)
-		publicRoutes = append(publicRoutes, integrationHandler.CallbackRoutes)
+		eventsHandler := integrations.NewEventsHandler(integrations.EventsConfig{
+			Store: integrations.NewPostgresInbound(pool), SigningSecret: cfg.Slack.SigningSecret.Bytes(), AppID: cfg.Slack.AppID,
+		})
+		publicRoutes = append(publicRoutes, integrationHandler.CallbackRoutes, eventsHandler.EventsRoutes)
 	} else {
 		slog.Info("Slack integration disabled: SLACK_* settings not set")
 	}
