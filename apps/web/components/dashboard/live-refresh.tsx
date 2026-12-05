@@ -4,7 +4,20 @@ import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useDashboardSocket } from "@/lib/realtime/use-dashboard-socket";
 
-const REFRESH_TYPES = new Set(["message.created", "runtime.connected", "runtime.disconnected"]);
+const REFRESH_TYPES = new Set([
+  "message.created",
+  "runtime.connected",
+  "runtime.disconnected",
+  "task.created",
+  "task.updated",
+  "task.assigned",
+  "blocker.created",
+  "blocker.resolved",
+  "decision.created",
+  "decision.resolved",
+  "agent_session.created",
+  "agent_session.updated",
+]);
 
 export function LiveRefresh({ workspaceId }: { workspaceId: string }) {
   const router = useRouter();

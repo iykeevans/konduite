@@ -64,6 +64,19 @@ var forwarded = map[string]bool{
 	"message.created":      true,
 	"runtime.connected":    true,
 	"runtime.disconnected": true,
+
+	"task.created":  true,
+	"task.updated":  true,
+	"task.assigned": true,
+
+	"blocker.created":  true,
+	"blocker.resolved": true,
+
+	"decision.created":  true,
+	"decision.resolved": true,
+
+	"agent_session.created": true,
+	"agent_session.updated": true,
 }
 
 // Authorizer is authz.Authorizer's Can.
