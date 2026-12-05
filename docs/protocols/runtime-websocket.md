@@ -57,7 +57,7 @@ The runtime records each event it must act on in a local bbolt file (`runtime/in
 
 ## Sessions
 
-Both session frames carry `provider`, `agent_name`, `session_id`, `status` (`active`, `idle` or `ended`), an optional `title` (at most 200 characters) and `observed_at`. They carry no workspace, runtime, project or conversation id: the server finds the agent by provider and name inside the connection's runtime, so a runtime cannot touch another runtime's agent (AGENT-006).
+After each connection's `runtime.hello`, the runtime lists sessions for every announced agent whose adapter can list them and sends one `runtime.session.discovered` per session, with `status: idle`. Both session frames carry `provider`, `agent_name`, `session_id`, `status` (`active`, `idle` or `ended`), an optional `title` (at most 200 characters) and `observed_at`. They carry no workspace, runtime, project or conversation id: the server finds the agent by provider and name inside the connection's runtime, so a runtime cannot touch another runtime's agent (AGENT-006).
 
 - Both frames upsert the session keyed by `(agent, session_id)`. A frame applies only when `observed_at` is not older than the stored activity time, an `ended` session never reopens, and a repeat writes nothing. An `observed_at` more than a minute in the future is treated as now.
 - A new session and a status change enqueue `agent_session.created` or `agent_session.updated` in the same transaction. Events carry ids and status only.

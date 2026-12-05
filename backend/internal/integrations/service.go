@@ -128,6 +128,16 @@ func (s *Service) Disconnect(ctx context.Context, p auth.Principal, id uuid.UUID
 	return notFound(s.repo.Delete(ctx, id, p.ID))
 }
 
+// ListHealth returns the workspace's integrations with their recorded
+// health. Only owners and admins see it, and a workspace the caller is not
+// in gets the same error as any other denied read.
+func (s *Service) ListHealth(ctx context.Context, p auth.Principal, workspaceID uuid.UUID) ([]IntegrationStatus, error) {
+	if err := s.az.Can(ctx, p, authz.ActionManageIntegrations, authz.Workspace(workspaceID)); err != nil {
+		return nil, err
+	}
+	return s.repo.ListWithHealth(ctx, workspaceID)
+}
+
 func notFound(err error) error {
 	if errors.Is(err, ErrNotFound) {
 		return errs.NotFound("integration not found")

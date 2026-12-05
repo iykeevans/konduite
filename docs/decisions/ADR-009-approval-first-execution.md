@@ -10,7 +10,7 @@ A message to an agent can make it run code, edit files and call tools on a devel
 
 ## Decision
 
-- Execution is approval-first by default. An execution waits in `awaiting_approval` until the runtime's owner approves it.
+- Execution is approval-first by default. An execution waits in `awaiting_approval` until a workspace owner or admin approves it.
 - The effective mode is the stricter of the runtime's local config and the workspace policy, so neither side alone can loosen it.
 - The runtime re-checks its local mode before running, even after the server has marked an execution approved.
 - Owners approve or deny from the dashboard or with `agenthub approvals list|approve|deny`.

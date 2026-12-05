@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/iykeevans/konduite/runtime/internal/discovery"
 	"github.com/iykeevans/konduite/runtime/internal/execution"
 	"github.com/iykeevans/konduite/runtime/internal/inbox"
+	"github.com/iykeevans/konduite/runtime/internal/sessionreport"
 	"github.com/iykeevans/konduite/runtime/internal/supervisor"
 	"github.com/iykeevans/konduite/runtime/internal/version"
 )
@@ -58,6 +60,16 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 			c := client(cmd)
 
 			echoAdapter := echo.New()
+			custom, err := customAdapters(cfg.Adapters)
+			if err != nil {
+				return err
+			}
+			adapterMap := map[execution.Key]adapters.AgentAdapter{{Provider: echo.Provider}: echoAdapter}
+			detectors := []discovery.Detector{echoAdapter}
+			for _, a := range custom {
+				adapterMap[execution.Key{Provider: a.Provider()}] = a
+				detectors = append(detectors, a)
+			}
 			runCtx, stopRuns := context.WithCancel(cmd.Context())
 			disp := execution.New(execution.Options{
 				Resolver: agentmap.New(func(ctx context.Context) ([]agentmap.Agent, error) {
@@ -71,7 +83,7 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 					}
 					return out, nil
 				}),
-				Adapters: map[execution.Key]adapters.AgentAdapter{{Provider: echo.Provider}: echoAdapter},
+				Adapters: adapterMap,
 				Mode:     execution.Mode(cfg.ApprovalMode),
 				Run:      runCtx,
 				Logger:   log,
@@ -85,8 +97,9 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 			hello := contracts.RuntimeHello{
 				RuntimeVersion: ver.Version,
 				Agents: discovery.Run(cmd.Context(), log, discovery.DefaultTimeout,
-					[]discovery.Detector{echoAdapter}),
+					detectors),
 			}
+			listers := sessionreport.Listers(detectors)
 			sup = supervisor.New(supervisor.Options{
 				Token: func(ctx context.Context) (string, error) {
 					tok, err := c.AccessToken(ctx, cfg)
@@ -106,6 +119,8 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 					if err != nil {
 						return nil, err
 					}
+					go sessionreport.Report(cmd.Context(), log, sessionreport.ListTimeout, time.Now,
+						hello.Agents, listers, conn)
 					return conn, nil
 				},
 				Backoff: supervisor.DefaultBackoff(),

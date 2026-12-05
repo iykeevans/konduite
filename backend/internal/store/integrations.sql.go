@@ -115,7 +115,7 @@ func (q *Queries) GetInboundEvent(ctx context.Context, id uuid.UUID) (GetInbound
 }
 
 const getIntegration = `-- name: GetIntegration :one
-SELECT id, workspace_id, provider, external_id, external_name, bot_user_id, scopes, token_ciphertext, installed_by, created_at, updated_at FROM integrations WHERE id = $1
+SELECT id, workspace_id, provider, external_id, external_name, bot_user_id, scopes, token_ciphertext, installed_by, created_at, updated_at, health, revoked_at, last_event_at, last_error_at, last_error_code FROM integrations WHERE id = $1
 `
 
 func (q *Queries) GetIntegration(ctx context.Context, id uuid.UUID) (Integration, error) {
@@ -133,6 +133,11 @@ func (q *Queries) GetIntegration(ctx context.Context, id uuid.UUID) (Integration
 		&i.InstalledBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Health,
+		&i.RevokedAt,
+		&i.LastEventAt,
+		&i.LastErrorAt,
+		&i.LastErrorCode,
 	)
 	return i, err
 }
@@ -183,6 +188,28 @@ func (q *Queries) GetIntegrationMapping(ctx context.Context, arg GetIntegrationM
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
+	return i, err
+}
+
+const getIntegrationOutboundDelivery = `-- name: GetIntegrationOutboundDelivery :one
+SELECT id, status FROM integration_outbound_deliveries
+WHERE integration_id = $1 AND message_id = $2
+`
+
+type GetIntegrationOutboundDeliveryParams struct {
+	IntegrationID uuid.UUID
+	MessageID     uuid.UUID
+}
+
+type GetIntegrationOutboundDeliveryRow struct {
+	ID     uuid.UUID
+	Status string
+}
+
+func (q *Queries) GetIntegrationOutboundDelivery(ctx context.Context, arg GetIntegrationOutboundDeliveryParams) (GetIntegrationOutboundDeliveryRow, error) {
+	row := q.db.QueryRow(ctx, getIntegrationOutboundDelivery, arg.IntegrationID, arg.MessageID)
+	var i GetIntegrationOutboundDeliveryRow
+	err := row.Scan(&i.ID, &i.Status)
 	return i, err
 }
 
@@ -287,6 +314,27 @@ func (q *Queries) InsertIntegrationMapping(ctx context.Context, arg InsertIntegr
 	return i, err
 }
 
+const insertIntegrationOutboundDelivery = `-- name: InsertIntegrationOutboundDelivery :one
+INSERT INTO integration_outbound_deliveries (integration_id, workspace_id, message_id)
+VALUES ($1, $2, $3)
+ON CONFLICT (integration_id, message_id) DO NOTHING
+RETURNING id
+`
+
+type InsertIntegrationOutboundDeliveryParams struct {
+	IntegrationID uuid.UUID
+	WorkspaceID   uuid.UUID
+	MessageID     uuid.UUID
+}
+
+// A redelivered event matches the unique key and returns no row.
+func (q *Queries) InsertIntegrationOutboundDelivery(ctx context.Context, arg InsertIntegrationOutboundDeliveryParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, insertIntegrationOutboundDelivery, arg.IntegrationID, arg.WorkspaceID, arg.MessageID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const insertOAuthState = `-- name: InsertOAuthState :exec
 INSERT INTO integration_oauth_states (state_hash, workspace_id, user_id, provider, expires_at)
 VALUES ($1, $2, $3, $4, $5)
@@ -309,6 +357,38 @@ func (q *Queries) InsertOAuthState(ctx context.Context, arg InsertOAuthStatePara
 		arg.ExpiresAt,
 	)
 	return err
+}
+
+const listChannelMappingsForConversation = `-- name: ListChannelMappingsForConversation :many
+SELECT integration_id, workspace_id, external_id FROM integration_mappings
+WHERE conversation_id = $1 AND kind = 'channel'
+ORDER BY integration_id
+`
+
+type ListChannelMappingsForConversationRow struct {
+	IntegrationID uuid.UUID
+	WorkspaceID   uuid.UUID
+	ExternalID    string
+}
+
+func (q *Queries) ListChannelMappingsForConversation(ctx context.Context, conversationID *uuid.UUID) ([]ListChannelMappingsForConversationRow, error) {
+	rows, err := q.db.Query(ctx, listChannelMappingsForConversation, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListChannelMappingsForConversationRow{}
+	for rows.Next() {
+		var i ListChannelMappingsForConversationRow
+		if err := rows.Scan(&i.IntegrationID, &i.WorkspaceID, &i.ExternalID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listIntegrationMappings = `-- name: ListIntegrationMappings :many
@@ -359,6 +439,45 @@ func (q *Queries) MarkInboundEventProcessed(ctx context.Context, id uuid.UUID) (
 	return result.RowsAffected(), nil
 }
 
+const markIntegrationOutboundFailed = `-- name: MarkIntegrationOutboundFailed :execrows
+UPDATE integration_outbound_deliveries
+SET status = 'failed', attempts = attempts + 1, last_error = $1, updated_at = now()
+WHERE id = $2 AND status = 'pending'
+`
+
+type MarkIntegrationOutboundFailedParams struct {
+	LastError *string
+	ID        uuid.UUID
+}
+
+func (q *Queries) MarkIntegrationOutboundFailed(ctx context.Context, arg MarkIntegrationOutboundFailedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markIntegrationOutboundFailed, arg.LastError, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const markIntegrationOutboundSent = `-- name: MarkIntegrationOutboundSent :execrows
+UPDATE integration_outbound_deliveries
+SET status = 'sent', external_ts = $1, sent_at = now(), attempts = attempts + 1,
+    last_error = NULL, updated_at = now()
+WHERE id = $2 AND status = 'pending'
+`
+
+type MarkIntegrationOutboundSentParams struct {
+	ExternalTs *string
+	ID         uuid.UUID
+}
+
+func (q *Queries) MarkIntegrationOutboundSent(ctx context.Context, arg MarkIntegrationOutboundSentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markIntegrationOutboundSent, arg.ExternalTs, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const purgeExpiredOAuthStates = `-- name: PurgeExpiredOAuthStates :exec
 DELETE FROM integration_oauth_states WHERE expires_at <= now()
 `
@@ -366,6 +485,25 @@ DELETE FROM integration_oauth_states WHERE expires_at <= now()
 func (q *Queries) PurgeExpiredOAuthStates(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, purgeExpiredOAuthStates)
 	return err
+}
+
+const recordIntegrationOutboundAttempt = `-- name: RecordIntegrationOutboundAttempt :execrows
+UPDATE integration_outbound_deliveries
+SET attempts = attempts + 1, last_error = $1, updated_at = now()
+WHERE id = $2 AND status = 'pending'
+`
+
+type RecordIntegrationOutboundAttemptParams struct {
+	LastError *string
+	ID        uuid.UUID
+}
+
+func (q *Queries) RecordIntegrationOutboundAttempt(ctx context.Context, arg RecordIntegrationOutboundAttemptParams) (int64, error) {
+	result, err := q.db.Exec(ctx, recordIntegrationOutboundAttempt, arg.LastError, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const updateIntegrationMappingMode = `-- name: UpdateIntegrationMappingMode :one
@@ -411,7 +549,7 @@ SET external_name = EXCLUDED.external_name,
     installed_by = EXCLUDED.installed_by,
     updated_at = now()
 WHERE integrations.workspace_id = EXCLUDED.workspace_id
-RETURNING id, workspace_id, provider, external_id, external_name, bot_user_id, scopes, token_ciphertext, installed_by, created_at, updated_at
+RETURNING id, workspace_id, provider, external_id, external_name, bot_user_id, scopes, token_ciphertext, installed_by, created_at, updated_at, health, revoked_at, last_event_at, last_error_at, last_error_code
 `
 
 type UpsertIntegrationParams struct {
@@ -451,6 +589,11 @@ func (q *Queries) UpsertIntegration(ctx context.Context, arg UpsertIntegrationPa
 		&i.InstalledBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Health,
+		&i.RevokedAt,
+		&i.LastEventAt,
+		&i.LastErrorAt,
+		&i.LastErrorCode,
 	)
 	return i, err
 }

@@ -23,12 +23,20 @@ Read this index at task startup, then load the notes relevant to the work. Proje
 - [Notifications](notifications.md) — event-type to notification rule registry, UNIQUE(user_id, event_id) dedupe, ids-only rows; how to wire a new event.
 - [Activity feed](activity-feed.md) — project feed merges sources by (occurred_at, id); add tasks/blockers/decisions as one file plus one line in DefaultSources.
 - [Slack OAuth](slack-oauth.md) — one-time state, public callback, AES-GCM token at rest, SLACK_* config all-or-nothing.
+- [Integration health](integration-health.md) — Slack healthy/degraded/revoked derived from one row, written by ingress, the processor and install; health_changed on transitions; owners and admins notified; GET /api/v1/integrations.
+- [Slack rate limits](slack-rate-limits.md) — inside the slack-outbound consumer: per-workspace Retry-After window, nats.RetryAfter delayed nak without charging the row, revoked token marks the integration and is permanent.
+- [Slack outbound delivery](slack-outbound-delivery.md) — message.created to mapped Slack channels: one row per (integration, message), Slack-origin echo skip, escaped text, permanent vs transient codes, duplicate window and no-authz-in-worker gaps.
 - [Slack inbound processing](slack-inbound-processing.md) — stored Slack event to message: posts as the mapped member, skips are final, trigger mode is "/" or "<@", idempotency key slack:<inbound id>.
+- [Slack loop prevention](slack-loop-prevention.md) — echo guards on inbound (bot_id, bot user id, konduite_origin marker), IsSlackOrigin for outbound mirrors (SLACK-005 must set the marker).
 - [Tracing](tracing.md) — trace context API → outbox row → NATS headers → consumer; stops at the WebSocket and runtime (frame.json forbids extra fields).
 - [Agent discovery](agent-discovery.md) — startup Detect under a 5 s budget, only installed valid providers in runtime.hello, name = provider, local paths never announced.
 - [Runtime presence](runtime-presence.md) — online/offline from connect, heartbeat, close and sweep; a replaced connection stays online; a heartbeat can revive an offline runtime.
+- [Claude Code adapter](claude-code-adapter.md) — claude -p stream-json, prompt on stdin, output and terminal mapping, SIGINT then kill on cancel, capabilities cancel+streaming only; stream shape not yet live-verified.
 - [Adapter interface](adapter-interface.md) — AgentAdapter contract: Start/handle/events, cancel by context, resume in Start, shared adaptertest suite.
+- [Agent sessions](agent-sessions.md) — runtime.session.* frames, upsert rules, nothing on the bus, read routes, session discovery on connect (ADP-004).
+- [Codex adapter](codex-adapter.md) — codex exec --json per message, read-only sandbox pinned, prompt after `--`, resume by session id, fake-runner seam; live CLI flags unverified.
 - [Agent sessions](agent-sessions.md) — runtime.session.* frames, upsert rules, nothing on the bus, read routes.
+- [Session resumption](session-resumption.md) — runtime half of ADP-005: conversation+agent → session in the Dispatcher, resume only when SupportsResume, one fresh retry on failure, in-memory store; server linkage still missing.
 - [Audit logs](audit-logs.md) — audit.Write, allowed metadata, append-only trigger, owner/admin read API, platform-scope rows (WritePlatform) for dead-letter replay.
 - [Delivery sweeper](delivery-sweeper.md) — worker retries unacked deliveries and fails stale ones: attempts, TTL, late-ack revival.
 - [Runtime reconnection](runtime-reconnection.md) — agenthub start supervisor, backoff, which close codes stop it.
@@ -41,4 +49,6 @@ Read this index at task startup, then load the notes relevant to the work. Proje
 - [Task execution dispatch](task-execution-dispatch.md) — runtime dispatcher: resolve agent, adapter by (provider, name), approval hold (default required), failures final, cancel by context; known gaps.
 - [Agent executions](agent-executions.md) — server side of a run: one per message and agent, state machine (awaiting_approval reserved), receipt apart from status, cancel rules, ids-only execution events with project_id.
 - [Execution approvals](execution-approvals.md) — SEC-006: stricter-of effective mode, execution_policies table, owner/admin approve/deny with audit, runtime half not built yet.
+- [Execution metrics](execution-metrics.md) — OBS-005 execution metrics recorded in-process after commit (not from the bus), bounded provider/state labels, approval wait from history, silent until runtime transitions land.
 - [Failure suite](failure-suite.md) — MSG-014 faults: router stop/start, commit-then-fail, aborted tx trigger, dropped DB connections, NATS outage via Toxiproxy (not a container restart), poison to DLQ, sweeper expiry.
+- [Custom adapters](custom-adapters.md) — third-party agents declared under adapters: in the runtime config, child process over stdin/stdout JSON, env allow-list, adapters subtree exempt from the secret-key scan.

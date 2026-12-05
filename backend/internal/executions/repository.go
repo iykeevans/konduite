@@ -79,8 +79,9 @@ func (r postgresRepository) Get(ctx context.Context, id uuid.UUID) (Execution, e
 	return fromRow(row), nil
 }
 
-func (r postgresRepository) Transition(ctx context.Context, id uuid.UUID, to Status) (Execution, bool, error) {
+func (r postgresRepository) Transition(ctx context.Context, id uuid.UUID, to Status) (Execution, Status, bool, error) {
 	var out Execution
+	var from Status
 	var changed bool
 	err := db.WithTx(ctx, r.pool, func(ctx context.Context, tx pgx.Tx) error {
 		q := store.New(tx)
@@ -88,7 +89,8 @@ func (r postgresRepository) Transition(ctx context.Context, id uuid.UUID, to Sta
 		if err != nil {
 			return err
 		}
-		if Status(row.Status) == to {
+		from = Status(row.Status)
+		if from == to {
 			out = fromRow(row)
 			return nil
 		}
@@ -96,7 +98,15 @@ func (r postgresRepository) Transition(ctx context.Context, id uuid.UUID, to Sta
 		changed = err == nil
 		return err
 	})
-	return out, changed, err
+	return out, from, changed, err
+}
+
+func (r postgresRepository) AgentProvider(ctx context.Context, agentID uuid.UUID) (string, error) {
+	agent, err := store.New(r.pool).GetAgent(ctx, agentID)
+	if err != nil {
+		return "", err
+	}
+	return agent.Provider, nil
 }
 
 func (r postgresRepository) Decide(ctx context.Context, id uuid.UUID, d Decision, actor uuid.UUID) (Execution, bool, error) {

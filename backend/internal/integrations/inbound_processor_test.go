@@ -17,11 +17,24 @@ import (
 
 type fakeProcessorStore struct {
 	inbound   map[uuid.UUID]InboundRecord
+	botUserID string
 	channels  map[string]ChannelMapping
 	users     map[string]uuid.UUID
 	marked    []uuid.UUID
 	markErr   error
 	lookupErr error
+	health    map[uuid.UUID]Health
+	healthErr error
+}
+
+func (f *fakeProcessorStore) RecordHealth(_ context.Context, integrationID uuid.UUID, change func(*Health)) error {
+	if f.healthErr != nil {
+		return f.healthErr
+	}
+	h := f.health[integrationID]
+	change(&h)
+	f.health[integrationID] = h
+	return nil
 }
 
 func (f *fakeProcessorStore) InboundEvent(_ context.Context, id uuid.UUID) (InboundRecord, error) {
@@ -52,6 +65,13 @@ func (f *fakeProcessorStore) UserMapping(_ context.Context, _ uuid.UUID, userID 
 		return uuid.Nil, ErrNotFound
 	}
 	return u, nil
+}
+
+func (f *fakeProcessorStore) BotUserID(_ context.Context, _ uuid.UUID) (string, error) {
+	if f.lookupErr != nil {
+		return "", f.lookupErr
+	}
+	return f.botUserID, nil
 }
 
 func (f *fakeProcessorStore) MarkProcessed(_ context.Context, id uuid.UUID) error {
@@ -92,9 +112,11 @@ func newInboundFixture(t *testing.T, mode Mode) inboundFixture {
 	t.Helper()
 	f := inboundFixture{integrationID: uuid.New(), conversationID: uuid.New(), userID: uuid.New()}
 	f.store = &fakeProcessorStore{
-		inbound:  map[uuid.UUID]InboundRecord{},
-		channels: map[string]ChannelMapping{"C1": {ConversationID: f.conversationID, Mode: mode}},
-		users:    map[string]uuid.UUID{"U1": f.userID},
+		inbound:   map[uuid.UUID]InboundRecord{},
+		channels:  map[string]ChannelMapping{"C1": {ConversationID: f.conversationID, Mode: mode}},
+		users:     map[string]uuid.UUID{"U1": f.userID},
+		health:    map[uuid.UUID]Health{},
+		botUserID: "UBOT",
 	}
 	f.poster = &fakePoster{}
 	f.processor = NewInboundProcessor(f.store, f.poster, nil)
@@ -149,6 +171,96 @@ func TestSkipReason(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := skipReason(tt.event); got != tt.want {
 				t.Errorf("skipReason = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// slackEcho is the event Slack sends for a message Konduite itself posted.
+// Konduite marks its own posts with OriginEventType in Slack message metadata,
+// so the echo is recognised even when the post used a user token.
+func slackEcho(extra map[string]any) map[string]any {
+	ev := map[string]any{
+		"type": "message", "user": "UBOT", "channel": "C1", "text": "from konduite", "ts": "1700000000.000200",
+		"metadata": map[string]any{"event_type": OriginEventType, "event_payload": map[string]any{"message_id": "m1"}},
+	}
+	for k, v := range extra {
+		ev[k] = v
+	}
+	return ev
+}
+
+func TestKonduiteOwnPostsAreNeverReingested(t *testing.T) {
+	tests := []struct {
+		name  string
+		event map[string]any
+	}{
+		{"bot-token echo", slackEcho(map[string]any{"bot_id": "B1", "subtype": "bot_message"})},
+		{"user-token echo with origin marker", slackEcho(map[string]any{"user": "U1"})},
+		{"bot user without bot_id", map[string]any{"type": "message", "user": "UBOT", "channel": "C1", "text": "hi"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newInboundFixture(t, ModeMirror)
+			id := f.record(t, tt.event)
+			if err := f.processor.Handle(t.Context(), deliveryFor(t, id)); err != nil {
+				t.Fatalf("Handle = %v", err)
+			}
+			if len(f.poster.calls) != 0 {
+				t.Errorf("posted %d messages, want 0", len(f.poster.calls))
+			}
+			if len(f.store.marked) != 1 {
+				t.Errorf("marked = %d, want 1 (echoes are final)", len(f.store.marked))
+			}
+		})
+	}
+}
+
+func TestEchoLoopRoundTripStopsAtTheFirstHop(t *testing.T) {
+	f := newInboundFixture(t, ModeMirror)
+	id := f.record(t, message("hello from slack"))
+	if err := f.processor.Handle(t.Context(), deliveryFor(t, id)); err != nil {
+		t.Fatalf("Handle = %v", err)
+	}
+	if len(f.poster.calls) != 1 {
+		t.Fatalf("posts = %d, want 1", len(f.poster.calls))
+	}
+	if !IsSlackOrigin(f.poster.calls[0].in.Metadata) {
+		t.Fatal("forwarded message is not Slack-origin, so an outbound mirror would echo it back")
+	}
+
+	// Slack echoes Konduite's own post back as an event. Ingesting it again
+	// would post a second copy, so the echo must add nothing.
+	echo := f.record(t, slackEcho(map[string]any{"bot_id": "B1", "subtype": "bot_message"}))
+	if err := f.processor.Handle(t.Context(), deliveryFor(t, echo)); err != nil {
+		t.Fatalf("Handle(echo) = %v", err)
+	}
+	if len(f.poster.calls) != 1 {
+		t.Errorf("posts after echo = %d, want 1", len(f.poster.calls))
+	}
+}
+
+func TestIsSlackOrigin(t *testing.T) {
+	tests := []struct {
+		name     string
+		metadata string
+		want     bool
+	}{
+		{"forwarded slack message", `{"source":"slack","untrusted":true,"slack":{"channel_id":"C1"}}`, true},
+		{"source only", `{"source":"slack"}`, true},
+		{"platform message", `{}`, false},
+		{"nil metadata", ``, false},
+		{"other source", `{"source":"runtime"}`, false},
+		{"unreadable metadata fails toward not mirroring", `{"source":`, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var raw json.RawMessage
+			if tt.metadata != "" {
+				raw = json.RawMessage(tt.metadata)
+			}
+			if got := IsSlackOrigin(raw); got != tt.want {
+				t.Errorf("IsSlackOrigin(%q) = %v, want %v", tt.metadata, got, tt.want)
 			}
 		})
 	}

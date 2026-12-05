@@ -12,6 +12,7 @@ export type * from "./events.blocker.resolved.v1";
 export type * from "./events.decision.created.v1";
 export type * from "./events.decision.resolved.v1";
 export type * from "./events.integration.event_received.v1";
+export type * from "./events.integration.health_changed.v1";
 export type * from "./events.message.acknowledged.v1";
 export type * from "./events.message.created.v1";
 export type * from "./events.message.delivery_failed.v1";

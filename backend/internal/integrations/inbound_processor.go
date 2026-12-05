@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -25,6 +26,10 @@ import (
 const (
 	inboundDurable   = "slack-inbound"
 	inboundEventType = "integration.event_received"
+	// OriginEventType is the Slack message metadata event type Konduite sets on
+	// every message it posts to Slack. Slack returns it on the echo, which
+	// catches a post made with a user token that has no bot_id.
+	OriginEventType = "konduite_origin"
 )
 
 // InboundRecord is a stored provider event as the processor reads it.
@@ -52,8 +57,13 @@ type ProcessorStore interface {
 	// UserMapping returns the workspace member a provider user is linked to,
 	// or ErrNotFound.
 	UserMapping(ctx context.Context, integrationID uuid.UUID, userID string) (uuid.UUID, error)
+	// BotUserID returns the Slack user id of the app's bot for an integration.
+	BotUserID(ctx context.Context, integrationID uuid.UUID) (string, error)
 	// MarkProcessed records that the event needs no further work.
 	MarkProcessed(ctx context.Context, id uuid.UUID) error
+	// RecordHealth applies change to the integration's health in its own
+	// transaction.
+	RecordHealth(ctx context.Context, integrationID uuid.UUID, change func(*Health)) error
 }
 
 // Poster posts a message as a user. *messages.Service satisfies it.
@@ -118,6 +128,10 @@ func (p *InboundProcessor) Handle(ctx context.Context, d nats.Delivery) error {
 
 	outcome, err := p.process(ctx, rec)
 	if err != nil {
+		p.noteFailure(ctx, rec)
+		return err
+	}
+	if err := p.store.RecordHealth(ctx, rec.IntegrationID, func(h *Health) { h.RecordSuccess() }); err != nil {
 		return err
 	}
 	if err := p.store.MarkProcessed(ctx, rec.ID); err != nil {
@@ -125,6 +139,17 @@ func (p *InboundProcessor) Handle(ctx context.Context, d nats.Delivery) error {
 	}
 	p.logger.InfoContext(ctx, "slack inbound processed", "inbound_event_id", rec.ID, "integration_id", rec.IntegrationID, "outcome", outcome)
 	return nil
+}
+
+// noteFailure records a failed attempt in the integration's health. The
+// attempt's own error is what the consumer acts on, so a failure to record
+// it is logged and not returned.
+func (p *InboundProcessor) noteFailure(ctx context.Context, rec InboundRecord) {
+	at := time.Now().UTC()
+	err := p.store.RecordHealth(ctx, rec.IntegrationID, func(h *Health) { h.RecordFailure(at, ErrCodePostFailed) })
+	if err != nil {
+		p.logger.WarnContext(ctx, "slack integration health not recorded", "integration_id", rec.IntegrationID, "err", err)
+	}
 }
 
 // process decides what one stored event becomes and returns the outcome for
@@ -137,6 +162,13 @@ func (p *InboundProcessor) process(ctx context.Context, rec InboundRecord) (stri
 	e := payload.Event
 	if reason := skipReason(e); reason != "" {
 		return "skipped:" + reason, nil
+	}
+	botUserID, err := p.store.BotUserID(ctx, rec.IntegrationID)
+	if err != nil {
+		return "", err
+	}
+	if botUserID != "" && e.User == botUserID {
+		return "skipped:bot_user", nil
 	}
 	ch, err := p.store.ChannelMapping(ctx, rec.IntegrationID, e.Channel)
 	if errors.Is(err, ErrNotFound) {
@@ -191,6 +223,8 @@ func skipReason(e slackEvent) string {
 		return "not_message"
 	case e.Subtype != "" || e.BotID != "":
 		return "bot_or_subtype"
+	case e.Metadata != nil && e.Metadata.EventType == OriginEventType:
+		return "konduite_origin"
 	case e.User == "" || e.Channel == "" || strings.TrimSpace(e.Text) == "":
 		return "incomplete"
 	}
@@ -210,14 +244,37 @@ type slackPayload struct {
 }
 
 type slackEvent struct {
-	Type     string `json:"type"`
-	Subtype  string `json:"subtype"`
-	BotID    string `json:"bot_id"`
-	User     string `json:"user"`
-	Channel  string `json:"channel"`
-	Text     string `json:"text"`
-	TS       string `json:"ts"`
-	ThreadTS string `json:"thread_ts"`
+	Type     string              `json:"type"`
+	Subtype  string              `json:"subtype"`
+	BotID    string              `json:"bot_id"`
+	User     string              `json:"user"`
+	Channel  string              `json:"channel"`
+	Text     string              `json:"text"`
+	TS       string              `json:"ts"`
+	ThreadTS string              `json:"thread_ts"`
+	Metadata *slackEventMetadata `json:"metadata"`
+}
+
+type slackEventMetadata struct {
+	EventType string `json:"event_type"`
+}
+
+// IsSlackOrigin reports whether a message's metadata says it came from Slack,
+// so an outbound mirror must not post it back. Metadata is writable through
+// the messages API, so a forged marker only suppresses a mirror, never grants
+// anything. Unreadable metadata also counts as Slack-origin: the failure mode
+// is a message not mirrored, never a loop.
+func IsSlackOrigin(metadata json.RawMessage) bool {
+	if len(metadata) == 0 {
+		return false
+	}
+	var m struct {
+		Source string `json:"source"`
+	}
+	if err := json.Unmarshal(metadata, &m); err != nil {
+		return true
+	}
+	return m.Source == "slack"
 }
 
 // inboundMetadata marks a forwarded message as Slack-origin and untrusted.
@@ -288,6 +345,21 @@ func (s postgresProcessorStore) mapping(ctx context.Context, integrationID uuid.
 		return row, ErrNotFound
 	}
 	return row, err
+}
+
+func (s postgresProcessorStore) RecordHealth(ctx context.Context, integrationID uuid.UUID, change func(*Health)) error {
+	return recordHealth(ctx, s.pool, integrationID, change)
+}
+
+func (s postgresProcessorStore) BotUserID(ctx context.Context, integrationID uuid.UUID) (string, error) {
+	row, err := store.New(s.pool).GetIntegration(ctx, integrationID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	return row.BotUserID, nil
 }
 
 func (s postgresProcessorStore) MarkProcessed(ctx context.Context, id uuid.UUID) error {

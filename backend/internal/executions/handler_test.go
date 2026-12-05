@@ -150,7 +150,7 @@ func TestEventsPagingAndParamValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, to := range []Status{StatusRunning, StatusSucceeded} {
-		if _, _, err := f.repo.Transition(t.Context(), e.ID, to); err != nil {
+		if _, _, _, err := f.repo.Transition(t.Context(), e.ID, to); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -28,6 +28,11 @@ type fixture struct {
 
 func newFixture(t *testing.T, access string) *fixture {
 	t.Helper()
+	return newFixtureWith(t, access)
+}
+
+func newFixtureWith(t *testing.T, access string, opts ...Option) *fixture {
+	t.Helper()
 	f := &fixture{
 		workspaceID:    uuid.New(),
 		conversationID: uuid.New(),
@@ -42,7 +47,7 @@ func newFixture(t *testing.T, access string) *fixture {
 	convs := &fakeConvs{f: f}
 	msgs := &fakeMsgs{f: f}
 	f.az = &fakeAuthz{role: "owner"}
-	f.svc = NewService(f.repo, convs, msgs, f.az)
+	f.svc = NewService(f.repo, convs, msgs, f.az, opts...)
 	return f
 }
 
@@ -89,9 +94,11 @@ func (m *fakeMsgs) Get(_ context.Context, id uuid.UUID) (messages.Message, error
 }
 
 type fakeRepo struct {
-	rows    map[uuid.UUID]Execution
-	history map[uuid.UUID][]Event
-	receipt *Receipt
+	rows        map[uuid.UUID]Execution
+	history     map[uuid.UUID][]Event
+	receipt     *Receipt
+	provider    string
+	providerErr error
 	// mode is the workspace policy; empty means no row (required).
 	mode Mode
 	// decisions records the audit kinds written by Decide, in order.
@@ -119,13 +126,13 @@ func (r *fakeRepo) Decide(_ context.Context, id uuid.UUID, d Decision, _ uuid.UU
 	from := e.Status
 	e.Status = d.To
 	r.rows[id] = e
-	r.history[id] = append(r.history[id], Event{Seq: int32(len(r.history[id]) + 1), From: &from, To: d.To}) //nolint:gosec // test history is tiny
+	r.history[id] = append(r.history[id], Event{Seq: int32(len(r.history[id]) + 1), From: &from, To: d.To, OccurredAt: time.Now()}) //nolint:gosec // test history is tiny
 	r.decisions = append(r.decisions, d.Action)
 	return e, true, nil
 }
 
 func newFakeRepo() *fakeRepo {
-	return &fakeRepo{rows: map[uuid.UUID]Execution{}, history: map[uuid.UUID][]Event{}}
+	return &fakeRepo{rows: map[uuid.UUID]Execution{}, history: map[uuid.UUID][]Event{}, provider: "claude"}
 }
 
 func (r *fakeRepo) Start(_ context.Context, n NewExecution) (Execution, bool, error) {
@@ -152,22 +159,31 @@ func (r *fakeRepo) Get(_ context.Context, id uuid.UUID) (Execution, error) {
 	return e, nil
 }
 
-func (r *fakeRepo) Transition(_ context.Context, id uuid.UUID, to Status) (Execution, bool, error) {
+func (r *fakeRepo) Transition(_ context.Context, id uuid.UUID, to Status) (Execution, Status, bool, error) {
 	e, ok := r.rows[id]
 	if !ok {
-		return Execution{}, false, ErrNotFound
+		return Execution{}, "", false, ErrNotFound
 	}
 	if e.Status == to {
-		return e, false, nil
+		return e, to, false, nil
 	}
 	if err := Transition(e.Status, to); err != nil {
-		return Execution{}, false, err
+		return Execution{}, "", false, err
 	}
 	from := e.Status
 	e.Status = to
+	e.UpdatedAt = time.Now()
+	if to.IsTerminal() {
+		now := e.UpdatedAt
+		e.FinishedAt = &now
+	}
 	r.rows[id] = e
-	r.history[id] = append(r.history[id], Event{Seq: int32(len(r.history[id]) + 1), From: &from, To: to}) //nolint:gosec // test history is tiny
-	return e, true, nil
+	r.history[id] = append(r.history[id], Event{Seq: int32(len(r.history[id]) + 1), From: &from, To: to, OccurredAt: e.UpdatedAt}) //nolint:gosec // test history is tiny
+	return e, from, true, nil
+}
+
+func (r *fakeRepo) AgentProvider(context.Context, uuid.UUID) (string, error) {
+	return r.provider, r.providerErr
 }
 
 func (r *fakeRepo) Events(_ context.Context, id uuid.UUID, afterSeq int32, _ int) ([]Event, error) {
@@ -353,7 +369,7 @@ func TestEventsReturnsHistoryAfterSeq(t *testing.T) {
 	if _, _, err := f.repo.Decide(context.Background(), e.ID, ApproveDecision, f.user.ID); err != nil {
 		t.Fatalf("setup approve err = %v", err)
 	}
-	if _, _, err := f.repo.Transition(context.Background(), e.ID, StatusRunning); err != nil {
+	if _, _, _, err := f.repo.Transition(context.Background(), e.ID, StatusRunning); err != nil {
 		t.Fatalf("setup Transition err = %v", err)
 	}
 	got, err := f.svc.Events(context.Background(), f.user, e.ID, 1, 10)

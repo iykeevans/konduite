@@ -23,16 +23,18 @@ type StartInput struct {
 // conversation's: a user may start or cancel where they may contribute, and
 // read where they may read.
 type Service struct {
-	repo  Repository
-	convs Conversations
-	msgs  Messages
-	az    Authorizer
+	repo    Repository
+	convs   Conversations
+	msgs    Messages
+	az      Authorizer
+	metrics *metrics
 }
 
 // NewService returns a Service storing executions in repo. az decides the
 // approvals.
-func NewService(repo Repository, convs Conversations, msgs Messages, az Authorizer) *Service {
-	return &Service{repo: repo, convs: convs, msgs: msgs, az: az}
+func NewService(repo Repository, convs Conversations, msgs Messages, az Authorizer, opts ...Option) *Service {
+	o := newOptions(opts...)
+	return &Service{repo: repo, convs: convs, msgs: msgs, az: az, metrics: newMetrics(o.meterProvider)}
 }
 
 // runtimeModeUnreported is the runtime's local mode as the server sees it.
@@ -91,6 +93,9 @@ func (s *Service) Start(ctx context.Context, p auth.Principal, in StartInput) (E
 		Status:         InitialStatus(Effective(workspaceMode, runtimeModeUnreported)),
 		RequestedBy:    p.ID,
 	})
+	if err == nil && created {
+		s.observeStarted(ctx, e)
+	}
 	return e, created, err
 }
 
@@ -117,12 +122,15 @@ func (s *Service) decide(ctx context.Context, p auth.Principal, id uuid.UUID, d 
 		}
 		return Execution{}, err
 	}
-	updated, _, err := s.repo.Decide(ctx, id, d, p.ID)
+	updated, changed, err := s.repo.Decide(ctx, id, d, p.ID)
 	if errors.Is(err, ErrDecisionNotAllowed) {
 		return Execution{}, errs.Conflict("execution is not awaiting approval")
 	}
 	if err != nil {
 		return Execution{}, asExecutionNotFound(err)
+	}
+	if changed {
+		s.observeTransition(ctx, updated, StatusAwaitingApproval)
 	}
 	return updated, nil
 }
@@ -168,12 +176,15 @@ func (s *Service) Cancel(ctx context.Context, p auth.Principal, id uuid.UUID) (E
 	if !Cancelable(e.Status) {
 		return Execution{}, errs.Conflict("execution has already finished")
 	}
-	updated, _, err := s.repo.Transition(ctx, id, StatusCancelled)
+	updated, from, changed, err := s.repo.Transition(ctx, id, StatusCancelled)
 	if errors.Is(err, ErrInvalidTransition) {
 		return Execution{}, errs.Conflict("execution has already finished")
 	}
 	if err != nil {
 		return Execution{}, asExecutionNotFound(err)
+	}
+	if changed {
+		s.observeTransition(ctx, updated, from)
 	}
 	return updated, nil
 }

@@ -70,6 +70,34 @@ func Permanent(err error) error {
 	return permanentError{err: err}
 }
 
+type retryAfterError struct {
+	err   error
+	after time.Duration
+}
+
+func (e retryAfterError) Error() string { return e.err.Error() }
+func (e retryAfterError) Unwrap() error { return e.err }
+
+// RetryAfter marks err as retryable no sooner than after, so the consumer
+// naks with that delay instead of its backoff step. The delivery still
+// counts toward MaxDeliver.
+func RetryAfter(err error, after time.Duration) error {
+	if err == nil {
+		return nil
+	}
+	return retryAfterError{err: err, after: after}
+}
+
+// RetryDelay returns the delay a RetryAfter error asks for. A non-positive
+// delay is ignored.
+func RetryDelay(err error) (time.Duration, bool) {
+	var ra retryAfterError
+	if errors.As(err, &ra) && ra.after > 0 {
+		return ra.after, true
+	}
+	return 0, false
+}
+
 // IsPermanent reports whether err was marked with Permanent.
 func IsPermanent(err error) bool {
 	var p permanentError
@@ -154,6 +182,9 @@ func decide(err error, attempt, maxDeliver int, backoff []time.Duration) (outcom
 		return ack, 0
 	case IsPermanent(err), attempt >= maxDeliver:
 		return deadLetter, 0
+	}
+	if after, ok := RetryDelay(err); ok {
+		return retry, after
 	}
 	step := min(attempt-1, len(backoff)-1)
 	return retry, backoff[max(step, 0)]
