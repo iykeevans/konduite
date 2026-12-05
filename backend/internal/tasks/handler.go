@@ -12,6 +12,7 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/auth"
 	"github.com/iykeevans/konduite/backend/internal/platform/errs"
 	"github.com/iykeevans/konduite/backend/internal/platform/httpx"
+	"github.com/iykeevans/konduite/backend/internal/platform/idempotency"
 )
 
 const maxBodyBytes = 16 << 10
@@ -19,7 +20,8 @@ const maxBodyBytes = 16 << 10
 // Handler serves /api/v1/projects/{projectID}/tasks and
 // /api/v1/tasks/{taskID}.
 type Handler struct {
-	svc *Service
+	svc  *Service
+	idem *idempotency.Guard
 }
 
 // NewHandler returns a Handler backed by svc.
@@ -27,12 +29,18 @@ func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
 }
 
+// WithIdempotency makes the create routes honor an Idempotency-Key header.
+func (h *Handler) WithIdempotency(g *idempotency.Guard) *Handler {
+	h.idem = g
+	return h
+}
+
 // Routes mounts the task routes. They must sit behind the Supabase auth
 // middleware (api.Deps.Routes) and are registered by full path, never with
 // r.Route, so they can share the /projects/{projectID} prefix with the
 // projects package.
 func (h *Handler) Routes(r chi.Router) {
-	r.Post("/projects/{projectID}/tasks", h.create)
+	r.With(h.idem.Handler).Post("/projects/{projectID}/tasks", h.create)
 	r.Get("/projects/{projectID}/tasks", h.list)
 	r.Get("/tasks/{taskID}", h.get)
 	r.Patch("/tasks/{taskID}", h.update)

@@ -19,3 +19,5 @@ metadata:
 - Nothing calls the handler in production yet. RT-006's `agenthub start` should open the inbox and pass `in.Handler(...)` to `connection.Dial`.
 
 Related: [[message-routing]]
+
+**Open question for RT-009 (from MSG-010):** the inbox prunes `done` records after 7 days, so a resend arriving later than that could run again. Decide whether the server's resend window must stay under the inbox retention, or the retention grows.

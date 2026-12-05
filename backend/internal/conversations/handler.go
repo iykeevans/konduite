@@ -11,13 +11,15 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/auth"
 	"github.com/iykeevans/konduite/backend/internal/platform/errs"
 	"github.com/iykeevans/konduite/backend/internal/platform/httpx"
+	"github.com/iykeevans/konduite/backend/internal/platform/idempotency"
 )
 
 const maxBodyBytes = 16 << 10
 
 // Handler serves /api/v1/conversations.
 type Handler struct {
-	svc *Service
+	svc  *Service
+	idem *idempotency.Guard
 }
 
 // NewHandler returns a Handler backed by svc.
@@ -25,10 +27,16 @@ func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
 }
 
+// WithIdempotency makes the create routes honor an Idempotency-Key header.
+func (h *Handler) WithIdempotency(g *idempotency.Guard) *Handler {
+	h.idem = g
+	return h
+}
+
 // Routes mounts the conversation routes. They must sit behind the Supabase
 // auth middleware (api.Deps.Routes).
 func (h *Handler) Routes(r chi.Router) {
-	r.Post("/conversations", h.create)
+	r.With(h.idem.Handler).Post("/conversations", h.create)
 	r.Get("/conversations", h.list)
 	r.Get("/conversations/{id}", h.get)
 	r.Post("/conversations/{id}/participants", h.addParticipant)
