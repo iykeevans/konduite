@@ -9,9 +9,13 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/iykeevans/konduite/packages/contracts"
+	"github.com/iykeevans/konduite/runtime/internal/adapters"
+	"github.com/iykeevans/konduite/runtime/internal/adapters/echo"
+	"github.com/iykeevans/konduite/runtime/internal/agentmap"
 	"github.com/iykeevans/konduite/runtime/internal/auth"
 	"github.com/iykeevans/konduite/runtime/internal/config"
 	"github.com/iykeevans/konduite/runtime/internal/connection"
+	"github.com/iykeevans/konduite/runtime/internal/execution"
 	"github.com/iykeevans/konduite/runtime/internal/inbox"
 	"github.com/iykeevans/konduite/runtime/internal/supervisor"
 	"github.com/iykeevans/konduite/runtime/internal/version"
@@ -52,13 +56,30 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 			log := slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), &slog.HandlerOptions{Level: level}))
 			c := client(cmd)
 
+			runCtx, stopRuns := context.WithCancel(cmd.Context())
+			disp := execution.New(execution.Options{
+				Resolver: agentmap.New(func(ctx context.Context) ([]agentmap.Agent, error) {
+					remote, err := c.Agents(ctx, cfg)
+					if err != nil {
+						return nil, err
+					}
+					out := make([]agentmap.Agent, len(remote))
+					for i, a := range remote {
+						out[i] = agentmap.Agent{ID: a.ID, Provider: a.Provider, Name: a.Name}
+					}
+					return out, nil
+				}),
+				Adapters: map[execution.Key]adapters.AgentAdapter{{Provider: echo.Provider}: echo.New()},
+				Mode:     execution.Mode(cfg.ApprovalMode),
+				Run:      runCtx,
+				Logger:   log,
+			})
+			defer func() { stopRuns(); disp.Wait() }()
+
 			var sup *supervisor.Supervisor
 			handler := in.Handler(map[string]bool{"message.deliver": true},
 				func(ctx context.Context, f contracts.Frame) error { return sup.Send(ctx, f) },
-				func(_ context.Context, f contracts.Frame) error {
-					log.Info("received event", "type", f.Type, "frame_id", f.ID)
-					return nil
-				})
+				disp.Dispatch)
 			hello := contracts.RuntimeHello{RuntimeVersion: ver.Version, Agents: []contracts.AnnouncedAgent{}}
 			sup = supervisor.New(supervisor.Options{
 				Token: func(ctx context.Context) (string, error) {

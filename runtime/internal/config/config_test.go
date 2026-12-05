@@ -176,6 +176,7 @@ func TestLoadRejectsInvalid(t *testing.T) {
 		{"bad scheme", "server_url: ftp://x.example\n"},
 		{"no host", "server_url: https://\n"},
 		{"not yaml", "server_url: [\n"},
+		{"bad approval mode", "approval_mode: yolo\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -220,6 +221,9 @@ func TestSet(t *testing.T) {
 		{key: "workspace_id", value: "0b6c3f9e-8f8e-4c55-9a43-6f1b2d3c4e5f", check: func(c Config) bool { return c.WorkspaceID == "0b6c3f9e-8f8e-4c55-9a43-6f1b2d3c4e5f" }},
 		{key: "auth_provider", value: "github", check: func(c Config) bool { return c.AuthProvider == "github" }},
 		{key: "auth_provider", value: "git hub", wantErr: ErrInvalid},
+		{key: "approval_mode", value: "auto", check: func(c Config) bool { return c.ApprovalMode == "auto" }},
+		{key: "approval_mode", value: "required", check: func(c Config) bool { return c.ApprovalMode == "required" }},
+		{key: "approval_mode", value: "yolo", wantErr: ErrInvalid},
 	}
 	for _, tt := range tests {
 		t.Run(tt.key+"="+tt.value, func(t *testing.T) {
