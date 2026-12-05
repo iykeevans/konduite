@@ -67,8 +67,3 @@ export const listLatestMessages = (c: Conversation, count: number) =>
 
 export const listOpenBlockers = (projectId: string) =>
   list<Blocker>(`/projects/${enc(projectId)}/blockers?status=open&limit=100`);
-
-export async function issueWsTicket(): Promise<{ ticket: string; expires_in: number } | null> {
-  const res = await api<{ ticket: string; expires_in: number }>("/ws/tickets", { method: "POST" });
-  return res.ok ? res.data : null;
-}

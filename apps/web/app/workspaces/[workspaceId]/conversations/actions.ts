@@ -5,7 +5,6 @@ import {
   createConversation,
   createDecisionFromMessage,
   createTaskFromMessage,
-  issueWsTicket,
   listMessages,
   postMessage,
   raiseBlockerFromMessage,
@@ -54,13 +53,6 @@ export async function loadMessagesAction(
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "could not load messages" };
   }
-}
-
-export type TicketResult = { ok: true; ticket: string } | { ok: false };
-
-export async function wsTicketAction(): Promise<TicketResult> {
-  const res = await issueWsTicket();
-  return res.ok ? { ok: true, ticket: res.data.ticket } : { ok: false };
 }
 
 export type PromoteKind = "task" | "blocker" | "decision";
