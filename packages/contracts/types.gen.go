@@ -107,6 +107,9 @@ type AgentExecutionUpdated struct {
 	// PreviousStatus corresponds to the JSON schema field "previous_status".
 	PreviousStatus AgentExecutionUpdatedPreviousStatus `json:"previous_status"`
 
+	// Set when the server or runtime failed the run for a known cause.
+	Reason *AgentExecutionUpdatedReason `json:"reason,omitempty,omitzero"`
+
 	// Status corresponds to the JSON schema field "status".
 	Status AgentExecutionUpdatedStatus `json:"status"`
 }
@@ -119,6 +122,11 @@ const AgentExecutionUpdatedPreviousStatusFailed AgentExecutionUpdatedPreviousSta
 const AgentExecutionUpdatedPreviousStatusQueued AgentExecutionUpdatedPreviousStatus = "queued"
 const AgentExecutionUpdatedPreviousStatusRunning AgentExecutionUpdatedPreviousStatus = "running"
 const AgentExecutionUpdatedPreviousStatusSucceeded AgentExecutionUpdatedPreviousStatus = "succeeded"
+
+type AgentExecutionUpdatedReason string
+
+const AgentExecutionUpdatedReasonRuntimeLost AgentExecutionUpdatedReason = "runtime_lost"
+const AgentExecutionUpdatedReasonRuntimeRestarted AgentExecutionUpdatedReason = "runtime_restarted"
 
 type AgentExecutionUpdatedStatus string
 
@@ -441,6 +449,10 @@ type ExecutionStatus struct {
 	// MessageID corresponds to the JSON schema field "message_id".
 	MessageID string `json:"message_id"`
 
+	// Why a failed run failed, when the runtime knows: runtime_restarted means the
+	// process died while it ran. Honoured only with status failed.
+	Reason *ExecutionStatusReason `json:"reason,omitempty,omitzero"`
+
 	// Status corresponds to the JSON schema field "status".
 	Status ExecutionStatusStatus `json:"status"`
 }
@@ -451,6 +463,10 @@ type ExecutionStatusAck struct {
 	// Id of the execution.status frame being acknowledged.
 	EventID string `json:"event_id"`
 }
+
+type ExecutionStatusReason string
+
+const ExecutionStatusReasonRuntimeRestarted ExecutionStatusReason = "runtime_restarted"
 
 type ExecutionStatusStatus string
 
@@ -822,11 +838,31 @@ const RuntimeHelloApprovalModeRequired RuntimeHelloApprovalMode = "required"
 // Sent once per connection, right after runtime.hello. Lists the frame ids of
 // deliveries the runtime holds for approval or is running. The server treats each
 // as received, so it stops resending or failing them. It says nothing about
-// outcome.
+// outcome. The optional running list is the runs this runtime still has (running,
+// or finished with a status report not yet acked): the server fails every other
+// run it has as running for this runtime.
 type RuntimeReconcile struct {
 	// Frame ids of deliveries held or running on this runtime. Empty when there are
 	// none.
 	InFlight []string `json:"in_flight"`
+
+	// Runs this runtime is running or has an unacked status report for, by message
+	// and agent id. Authoritative only when running_complete is true.
+	Running []RuntimeReconcileRunningElem `json:"running,omitempty,omitzero"`
+
+	// True when running is the runtime's whole set, empty included: the server fails
+	// every run it has as running for this runtime that is not listed. Absent or
+	// false means the runtime cannot say (an older runtime, or more runs than the
+	// cap) and the server fails nothing.
+	RunningComplete *bool `json:"running_complete,omitempty,omitzero"`
+}
+
+type RuntimeReconcileRunningElem struct {
+	// AgentID corresponds to the JSON schema field "agent_id".
+	AgentID string `json:"agent_id"`
+
+	// MessageID corresponds to the JSON schema field "message_id".
+	MessageID string `json:"message_id"`
 }
 
 // A runtime's refresh credential was revoked. A connected runtime is disconnected

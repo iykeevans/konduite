@@ -31,6 +31,16 @@ func CreatedEvent(e Execution, requestedBy uuid.UUID) events.Event {
 
 // UpdatedEvent is agent_execution.updated for e after a move from previous.
 func UpdatedEvent(e Execution, previous Status) events.Event {
+	return UpdatedEventWithReason(e, previous, "")
+}
+
+// UpdatedEventWithReason is UpdatedEvent carrying the reason the run failed.
+func UpdatedEventWithReason(e Execution, previous Status, reason FailureReason) events.Event {
+	var why *contracts.AgentExecutionUpdatedReason
+	if reason != "" {
+		r := contracts.AgentExecutionUpdatedReason(reason)
+		why = &r
+	}
 	return events.Event{
 		Type:        "agent_execution.updated",
 		Version:     1,
@@ -45,6 +55,7 @@ func UpdatedEvent(e Execution, previous Status) events.Event {
 			CorrelationID:  e.CorrelationID.String(),
 			PreviousStatus: contracts.AgentExecutionUpdatedPreviousStatus(previous),
 			Status:         contracts.AgentExecutionUpdatedStatus(e.Status),
+			Reason:         why,
 		},
 	}
 }

@@ -25,7 +25,8 @@ type Config struct {
 
 	WorkerDrainTimeout time.Duration // WORKER_DRAIN_TIMEOUT
 
-	DeliverySweep DeliverySweep
+	DeliverySweep  DeliverySweep
+	ExecutionSweep ExecutionSweep
 
 	RuntimeTokenKey SigningKey // RUNTIME_TOKEN_SIGNING_KEY: base64 Ed25519 seed (required in production)
 
@@ -44,6 +45,13 @@ type DeliverySweep struct {
 	MaxAttempts int           // DELIVERY_MAX_ATTEMPTS: pushes before a delivery fails
 	PendingTTL  time.Duration // DELIVERY_PENDING_TTL: how long an unsent delivery may wait before it expires
 	BatchSize   int
+}
+
+// ExecutionSweep tunes the worker's runtime-lost sweeper.
+type ExecutionSweep struct {
+	Interval       time.Duration // EXECUTION_SWEEP_INTERVAL
+	RuntimeLostTTL time.Duration // EXECUTION_RUNTIME_LOST_TTL: how long a runtime may be offline before its running runs fail
+	BatchSize      int
 }
 
 // SigningKey holds a private key. It formats and marshals as "[redacted]" so
@@ -104,6 +112,11 @@ func Load(getenv func(string) string) (Config, error) {
 		MaxAttempts: positiveInt(or("DELIVERY_MAX_ATTEMPTS", "5"), "DELIVERY_MAX_ATTEMPTS", &problems),
 		PendingTTL:  duration(or("DELIVERY_PENDING_TTL", "168h"), "DELIVERY_PENDING_TTL", &problems),
 		BatchSize:   200,
+	}
+	c.ExecutionSweep = ExecutionSweep{
+		Interval:       duration(or("EXECUTION_SWEEP_INTERVAL", "30s"), "EXECUTION_SWEEP_INTERVAL", &problems),
+		RuntimeLostTTL: duration(or("EXECUTION_RUNTIME_LOST_TTL", "15m"), "EXECUTION_RUNTIME_LOST_TTL", &problems),
+		BatchSize:      200,
 	}
 	c.RuntimeTokenKey = signingKey(getenv("RUNTIME_TOKEN_SIGNING_KEY"), c.Env, &problems)
 	for _, o := range strings.Split(getenv("DASHBOARD_ORIGINS"), ",") {

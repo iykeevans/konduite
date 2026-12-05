@@ -48,8 +48,63 @@ func (q *Queries) AcknowledgeExecutionDecision(ctx context.Context, arg Acknowle
 	return result.RowsAffected(), nil
 }
 
+const claimRuntimeLostExecutions = `-- name: ClaimRuntimeLostExecutions :many
+SELECT x.id, x.workspace_id, x.project_id, x.conversation_id, x.message_id, x.agent_id, x.correlation_id, x.status, x.requested_by, x.created_at, x.updated_at, x.started_at, x.finished_at, x.failure_reason FROM agent_executions x
+JOIN agents a ON a.id = x.agent_id AND a.workspace_id = x.workspace_id
+JOIN agent_runtime_instances r ON r.id = a.runtime_id
+WHERE x.status = 'running'
+  AND r.status = 'offline'
+  AND COALESCE(r.last_heartbeat_at, x.updated_at) < now() - make_interval(secs => $1::double precision)
+ORDER BY x.updated_at, x.id
+LIMIT $2
+FOR UPDATE OF x SKIP LOCKED
+`
+
+type ClaimRuntimeLostExecutionsParams struct {
+	TtlSecs  float64
+	RowLimit int32
+}
+
+// Running runs whose runtime has been offline longer than the TTL, on the
+// database clock. A runtime that never sent a heartbeat is dated by the run's
+// last change. Online runtimes are never matched: they reconcile their own runs.
+func (q *Queries) ClaimRuntimeLostExecutions(ctx context.Context, arg ClaimRuntimeLostExecutionsParams) ([]AgentExecution, error) {
+	rows, err := q.db.Query(ctx, claimRuntimeLostExecutions, arg.TtlSecs, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentExecution{}
+	for rows.Next() {
+		var i AgentExecution
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.ProjectID,
+			&i.ConversationID,
+			&i.MessageID,
+			&i.AgentID,
+			&i.CorrelationID,
+			&i.Status,
+			&i.RequestedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.FailureReason,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getAgentExecution = `-- name: GetAgentExecution :one
-SELECT id, workspace_id, project_id, conversation_id, message_id, agent_id, correlation_id, status, requested_by, created_at, updated_at, started_at, finished_at FROM agent_executions WHERE id = $1
+SELECT id, workspace_id, project_id, conversation_id, message_id, agent_id, correlation_id, status, requested_by, created_at, updated_at, started_at, finished_at, failure_reason FROM agent_executions WHERE id = $1
 `
 
 func (q *Queries) GetAgentExecution(ctx context.Context, id uuid.UUID) (AgentExecution, error) {
@@ -69,12 +124,13 @@ func (q *Queries) GetAgentExecution(ctx context.Context, id uuid.UUID) (AgentExe
 		&i.UpdatedAt,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.FailureReason,
 	)
 	return i, err
 }
 
 const getAgentExecutionByMessageAgent = `-- name: GetAgentExecutionByMessageAgent :one
-SELECT id, workspace_id, project_id, conversation_id, message_id, agent_id, correlation_id, status, requested_by, created_at, updated_at, started_at, finished_at FROM agent_executions
+SELECT id, workspace_id, project_id, conversation_id, message_id, agent_id, correlation_id, status, requested_by, created_at, updated_at, started_at, finished_at, failure_reason FROM agent_executions
 WHERE message_id = $1 AND agent_id = $2
 `
 
@@ -100,12 +156,13 @@ func (q *Queries) GetAgentExecutionByMessageAgent(ctx context.Context, arg GetAg
 		&i.UpdatedAt,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.FailureReason,
 	)
 	return i, err
 }
 
 const getAgentExecutionForUpdate = `-- name: GetAgentExecutionForUpdate :one
-SELECT id, workspace_id, project_id, conversation_id, message_id, agent_id, correlation_id, status, requested_by, created_at, updated_at, started_at, finished_at FROM agent_executions WHERE id = $1 FOR UPDATE
+SELECT id, workspace_id, project_id, conversation_id, message_id, agent_id, correlation_id, status, requested_by, created_at, updated_at, started_at, finished_at, failure_reason FROM agent_executions WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) GetAgentExecutionForUpdate(ctx context.Context, id uuid.UUID) (AgentExecution, error) {
@@ -125,6 +182,7 @@ func (q *Queries) GetAgentExecutionForUpdate(ctx context.Context, id uuid.UUID) 
 		&i.UpdatedAt,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.FailureReason,
 	)
 	return i, err
 }
@@ -166,7 +224,7 @@ const insertAgentExecution = `-- name: InsertAgentExecution :one
 INSERT INTO agent_executions (workspace_id, project_id, conversation_id, message_id, agent_id, correlation_id, status, requested_by)
 VALUES ($1, $2::uuid, $3, $4, $5, $6, $7, $8)
 ON CONFLICT (message_id, agent_id) DO NOTHING
-RETURNING id, workspace_id, project_id, conversation_id, message_id, agent_id, correlation_id, status, requested_by, created_at, updated_at, started_at, finished_at
+RETURNING id, workspace_id, project_id, conversation_id, message_id, agent_id, correlation_id, status, requested_by, created_at, updated_at, started_at, finished_at, failure_reason
 `
 
 type InsertAgentExecutionParams struct {
@@ -206,6 +264,7 @@ func (q *Queries) InsertAgentExecution(ctx context.Context, arg InsertAgentExecu
 		&i.UpdatedAt,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.FailureReason,
 	)
 	return i, err
 }
@@ -310,7 +369,7 @@ func (q *Queries) InsertExecutionDecision(ctx context.Context, arg InsertExecuti
 }
 
 const listAgentExecutionEvents = `-- name: ListAgentExecutionEvents :many
-SELECT execution_id, seq, from_status, to_status, occurred_at FROM agent_execution_events
+SELECT execution_id, seq, from_status, to_status, occurred_at, reason FROM agent_execution_events
 WHERE execution_id = $1 AND seq > $2
 ORDER BY seq
 LIMIT $3
@@ -337,6 +396,52 @@ func (q *Queries) ListAgentExecutionEvents(ctx context.Context, arg ListAgentExe
 			&i.FromStatus,
 			&i.ToStatus,
 			&i.OccurredAt,
+			&i.Reason,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRunningExecutionsForRuntime = `-- name: ListRunningExecutionsForRuntime :many
+SELECT x.id, x.workspace_id, x.project_id, x.conversation_id, x.message_id, x.agent_id, x.correlation_id, x.status, x.requested_by, x.created_at, x.updated_at, x.started_at, x.finished_at, x.failure_reason FROM agent_executions x
+JOIN agents a ON a.id = x.agent_id AND a.workspace_id = x.workspace_id
+WHERE a.runtime_id = $1 AND x.status = 'running'
+ORDER BY x.id
+FOR UPDATE OF x
+`
+
+// Runs of a runtime's agents that are running now, locked so a concurrent status
+// report cannot move one while the caller fails it.
+func (q *Queries) ListRunningExecutionsForRuntime(ctx context.Context, runtimeID uuid.UUID) ([]AgentExecution, error) {
+	rows, err := q.db.Query(ctx, listRunningExecutionsForRuntime, runtimeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentExecution{}
+	for rows.Next() {
+		var i AgentExecution
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.ProjectID,
+			&i.ConversationID,
+			&i.MessageID,
+			&i.AgentID,
+			&i.CorrelationID,
+			&i.Status,
+			&i.RequestedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.FailureReason,
 		); err != nil {
 			return nil, err
 		}
@@ -349,7 +454,7 @@ func (q *Queries) ListAgentExecutionEvents(ctx context.Context, arg ListAgentExe
 }
 
 const listRuntimeAwaitingApproval = `-- name: ListRuntimeAwaitingApproval :many
-SELECT e.id, e.workspace_id, e.project_id, e.conversation_id, e.message_id, e.agent_id, e.correlation_id, e.status, e.requested_by, e.created_at, e.updated_at, e.started_at, e.finished_at FROM agent_executions e
+SELECT e.id, e.workspace_id, e.project_id, e.conversation_id, e.message_id, e.agent_id, e.correlation_id, e.status, e.requested_by, e.created_at, e.updated_at, e.started_at, e.finished_at, e.failure_reason FROM agent_executions e
 JOIN agents a ON a.id = e.agent_id
 WHERE a.runtime_id = $1 AND e.status = 'awaiting_approval'
 ORDER BY e.created_at, e.id
@@ -384,6 +489,7 @@ func (q *Queries) ListRuntimeAwaitingApproval(ctx context.Context, arg ListRunti
 			&i.UpdatedAt,
 			&i.StartedAt,
 			&i.FinishedAt,
+			&i.FailureReason,
 		); err != nil {
 			return nil, err
 		}
@@ -563,6 +669,35 @@ func (q *Queries) NextAgentExecutionSeq(ctx context.Context, executionID uuid.UU
 	return column_1, err
 }
 
+const setAgentExecutionEventReason = `-- name: SetAgentExecutionEventReason :exec
+UPDATE agent_execution_events SET reason = $1 WHERE execution_id = $2 AND seq = $3
+`
+
+type SetAgentExecutionEventReasonParams struct {
+	Reason      *string
+	ExecutionID uuid.UUID
+	Seq         int32
+}
+
+func (q *Queries) SetAgentExecutionEventReason(ctx context.Context, arg SetAgentExecutionEventReasonParams) error {
+	_, err := q.db.Exec(ctx, setAgentExecutionEventReason, arg.Reason, arg.ExecutionID, arg.Seq)
+	return err
+}
+
+const setAgentExecutionFailureReason = `-- name: SetAgentExecutionFailureReason :exec
+UPDATE agent_executions SET failure_reason = $1 WHERE id = $2
+`
+
+type SetAgentExecutionFailureReasonParams struct {
+	Reason *string
+	ID     uuid.UUID
+}
+
+func (q *Queries) SetAgentExecutionFailureReason(ctx context.Context, arg SetAgentExecutionFailureReasonParams) error {
+	_, err := q.db.Exec(ctx, setAgentExecutionFailureReason, arg.Reason, arg.ID)
+	return err
+}
+
 const updateAgentExecutionStatus = `-- name: UpdateAgentExecutionStatus :one
 UPDATE agent_executions
 SET status = $1,
@@ -570,7 +705,7 @@ SET status = $1,
     finished_at = $3::timestamptz,
     updated_at = now()
 WHERE id = $4
-RETURNING id, workspace_id, project_id, conversation_id, message_id, agent_id, correlation_id, status, requested_by, created_at, updated_at, started_at, finished_at
+RETURNING id, workspace_id, project_id, conversation_id, message_id, agent_id, correlation_id, status, requested_by, created_at, updated_at, started_at, finished_at, failure_reason
 `
 
 type UpdateAgentExecutionStatusParams struct {
@@ -602,6 +737,7 @@ func (q *Queries) UpdateAgentExecutionStatus(ctx context.Context, arg UpdateAgen
 		&i.UpdatedAt,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.FailureReason,
 	)
 	return i, err
 }

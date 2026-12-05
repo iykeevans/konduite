@@ -65,6 +65,21 @@ type NewExecution struct {
 	RequestedBy    uuid.UUID
 }
 
+// FailureReason says why a run failed when its adapter did not end it.
+type FailureReason string
+
+// Failure reasons.
+const (
+	ReasonRuntimeLost      FailureReason = "runtime_lost"
+	ReasonRuntimeRestarted FailureReason = "runtime_restarted"
+)
+
+// RunRef names a run by its message and agent, which is how a runtime knows it.
+type RunRef struct {
+	MessageID uuid.UUID
+	AgentID   uuid.UUID
+}
+
 // StatusReport is what a runtime's status report did. Execution is the run
 // after the report; From is its status before. Changed is false when the
 // report was a repeat, late or refused by the state machine and nothing was
@@ -108,7 +123,17 @@ type Repository interface {
 	// allow from the run's status (a repeat, a late running after a cancel, a
 	// run still awaiting approval) changes nothing. Every change writes its
 	// history row and outbox event in one transaction.
-	ReportStatus(ctx context.Context, runtimeID, messageID, agentID uuid.UUID, to Status) (StatusReport, error)
+	// A reason is recorded only on a change to failed.
+	ReportStatus(ctx context.Context, runtimeID, messageID, agentID uuid.UUID, to Status, reason FailureReason) (StatusReport, error)
+	// FailRunningNotIn fails, with reason runtime_lost, every run of the
+	// runtime's agents that is running and not in keep. Queued and awaiting
+	// approval runs, and other runtimes' runs, are untouched. Each change is
+	// the usual transition (history row, outbox event) in one transaction, and
+	// it returns only the runs it changed, so a repeat returns none.
+	FailRunningNotIn(ctx context.Context, runtimeID uuid.UUID, keep []RunRef) ([]StatusReport, error)
+	// FailRuntimeLost fails, with reason runtime_lost, up to limit running runs
+	// whose runtime has been offline longer than ttl on the database clock.
+	FailRuntimeLost(ctx context.Context, ttl time.Duration, limit int) ([]StatusReport, error)
 	// Decide applies an approval decision by actor to the run. It writes the
 	// status change, its history row, the outbox event and the audit row in one
 	// transaction. changed is false, and nothing is written, when the run is

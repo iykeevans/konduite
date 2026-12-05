@@ -7,6 +7,7 @@
 package execution
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -105,6 +106,21 @@ type ReportStore interface {
 	Reports() (map[string][]byte, error)
 }
 
+// RunStore keeps a record of each execution from before its adapter starts
+// until its final report is stored. The runtime's inbox implements it. A record
+// holds ids only, so a restart can tell which runs the previous process lost.
+type RunStore interface {
+	PutRun(deliveryID string, record []byte) error
+	DeleteRun(deliveryID string) error
+	Runs() (map[string][]byte, error)
+}
+
+// runRecord is what a started execution is stored as.
+type runRecord struct {
+	MessageID string `json:"message_id"`
+	AgentID   string `json:"agent_id"`
+}
+
 // Options configure a Dispatcher.
 type Options struct {
 	Resolver Resolver
@@ -128,6 +144,9 @@ type Options struct {
 	// Reports keeps status reports until the server acks them. Nil keeps none,
 	// so a report that fails to send is lost.
 	Reports ReportStore
+	// Runs persists started executions so a restart can report the ones it
+	// lost (Restore). Nil keeps no record, and a crash loses the run silently.
+	Runs RunStore
 	// HoldTTL is how long a run may wait for a decision before ExpireHolds
 	// drops it. Zero means DefaultHoldTTL.
 	HoldTTL time.Duration
@@ -326,6 +345,9 @@ func (d *Dispatcher) forgetSeen(deliveryID string) {
 // and the adapter key. A record that cannot be restored (its adapter is gone,
 // or it does not decode) stays in the store and is logged.
 func (d *Dispatcher) Restore() error {
+	if err := d.restoreRuns(); err != nil {
+		return err
+	}
 	if d.opts.Holds == nil {
 		return nil
 	}
@@ -398,16 +420,26 @@ func (d *Dispatcher) RunExpiry(ctx context.Context, interval time.Duration) {
 // execution.status_ack removes it. The frame id derives from the delivery id
 // and the status, so a resend dedupes on the server.
 func (d *Dispatcher) report(in adapters.AgentInput, status contracts.ExecutionStatusStatus) {
+	d.reportRun(in.DeliveryID, in.MessageID, in.AgentID, status, nil)
+}
+
+// reportID is the frame id of a status report, derived from the delivery id and
+// the status, so a resend reuses it.
+func reportID(deliveryID string, status contracts.ExecutionStatusStatus) string {
+	return uuid.NewSHA1(reportNamespace, []byte(deliveryID+"|"+string(status))).String()
+}
+
+func (d *Dispatcher) reportRun(deliveryID, messageID, agentID string, status contracts.ExecutionStatusStatus, reason *contracts.ExecutionStatusReason) {
 	if d.opts.Report == nil {
 		return
 	}
-	raw, err := json.Marshal(contracts.ExecutionStatus{MessageID: in.MessageID, AgentID: in.AgentID, Status: status})
+	raw, err := json.Marshal(contracts.ExecutionStatus{MessageID: messageID, AgentID: agentID, Status: status, Reason: reason})
 	if err != nil {
-		d.opts.Logger.Warn("status report not built", "delivery_id", in.DeliveryID, "error", err)
+		d.opts.Logger.Warn("status report not built", "delivery_id", deliveryID, "error", err)
 		return
 	}
 	f := contracts.Frame{
-		ID:      uuid.NewSHA1(reportNamespace, []byte(in.DeliveryID+"|"+string(status))).String(),
+		ID:      reportID(deliveryID, status),
 		Type:    frameStatus,
 		Version: 1,
 		SentAt:  d.opts.Now().UTC(),
@@ -419,11 +451,11 @@ func (d *Dispatcher) report(in adapters.AgentInput, status contracts.ExecutionSt
 			err = d.opts.Reports.PutReport(f.ID, rec)
 		}
 		if err != nil {
-			d.opts.Logger.Warn("status report not stored", "delivery_id", in.DeliveryID, "error", err)
+			d.opts.Logger.Warn("status report not stored", "delivery_id", deliveryID, "error", err)
 		}
 	}
 	if err := d.opts.Report(d.runContext(), f); err != nil {
-		d.opts.Logger.Debug("status report not sent, will resend on connect", "delivery_id", in.DeliveryID, "status", status, "error", err)
+		d.opts.Logger.Debug("status report not sent, will resend on connect", "delivery_id", deliveryID, "status", status, "error", err)
 	}
 }
 
@@ -663,19 +695,21 @@ func (d *Dispatcher) start(in adapters.AgentInput, adapter adapters.AgentAdapter
 		runCtx = context.Background()
 	}
 	ctx, cancel := context.WithCancel(runCtx)
+	d.putRun(in)
 	h, err := d.startAdapter(ctx, in, adapter)
 	if err != nil {
 		cancel()
 		d.forget(in.DeliveryID)
 		d.report(in, contracts.ExecutionStatusStatusFailed)
+		d.deleteRun(in.DeliveryID)
 		return fmt.Errorf("start %s: %w", in.DeliveryID, err)
 	}
-	d.report(in, contracts.ExecutionStatusStatusRunning)
-	d.recordSession(ctx, in, h.SessionID())
 	d.mu.Lock()
 	finished := make(chan struct{})
 	d.running[in.DeliveryID] = inRun{cancel: cancel, in: in, finished: finished}
 	d.mu.Unlock()
+	d.report(in, contracts.ExecutionStatusStatusRunning)
+	d.recordSession(ctx, in, h.SessionID())
 	d.wg.Add(1)
 	go func() {
 		defer d.wg.Done()
@@ -702,8 +736,129 @@ func (d *Dispatcher) start(in adapters.AgentInput, adapter adapters.AgentAdapter
 			d.opts.Logger.Info("execution event", "delivery_id", in.DeliveryID, "message_id", in.MessageID, "type", e.Type, "seq", e.Seq)
 		}
 		d.report(in, final)
+		d.deleteRun(in.DeliveryID)
 	}()
 	return nil
+}
+
+// putRun records the run before its adapter starts. A failed write is logged,
+// not fatal: the run is already approved, and the server's reconcile still
+// fails a run this runtime no longer reports.
+func (d *Dispatcher) putRun(in adapters.AgentInput) {
+	if d.opts.Runs == nil {
+		return
+	}
+	raw, err := json.Marshal(runRecord{MessageID: in.MessageID, AgentID: in.AgentID})
+	if err == nil {
+		err = d.opts.Runs.PutRun(in.DeliveryID, raw)
+	}
+	if err != nil {
+		d.opts.Logger.Warn("run record not stored", "delivery_id", in.DeliveryID, "error", err)
+	}
+}
+
+func (d *Dispatcher) deleteRun(deliveryID string) {
+	if d.opts.Runs == nil {
+		return
+	}
+	if err := d.opts.Runs.DeleteRun(deliveryID); err != nil {
+		d.opts.Logger.Warn("run record not removed", "delivery_id", deliveryID, "error", err)
+	}
+}
+
+// restoreRuns reports every run the previous process started and never
+// finished as failed with reason runtime_restarted, then clears its record. The
+// report goes through the report store like any other, so it survives until
+// the server acks it. A run whose final report is already stored needs
+// nothing: the crash came between that store and the record's removal.
+func (d *Dispatcher) restoreRuns() error {
+	if d.opts.Runs == nil {
+		return nil
+	}
+	recs, err := d.opts.Runs.Runs()
+	if err != nil {
+		return fmt.Errorf("execution: read run records: %w", err)
+	}
+	pending := map[string]struct{}{}
+	if d.opts.Reports != nil {
+		stored, err := d.opts.Reports.Reports()
+		if err != nil {
+			return fmt.Errorf("execution: read pending reports: %w", err)
+		}
+		for id := range stored {
+			pending[id] = struct{}{}
+		}
+	}
+	restarted := contracts.ExecutionStatusReasonRuntimeRestarted
+	for deliveryID, raw := range recs {
+		var rec runRecord
+		if err := json.Unmarshal(raw, &rec); err != nil {
+			d.opts.Logger.Warn("run record unreadable, dropped", "delivery_id", deliveryID, "error", err)
+			d.deleteRun(deliveryID)
+			continue
+		}
+		if !hasFinalReport(pending, deliveryID) {
+			d.reportRun(deliveryID, rec.MessageID, rec.AgentID, contracts.ExecutionStatusStatusFailed, &restarted)
+			d.opts.Logger.Warn("run lost when the runtime stopped, reported failed", "delivery_id", deliveryID, "message_id", rec.MessageID)
+		}
+		d.deleteRun(deliveryID)
+	}
+	return nil
+}
+
+func hasFinalReport(pending map[string]struct{}, deliveryID string) bool {
+	for _, st := range []contracts.ExecutionStatusStatus{
+		contracts.ExecutionStatusStatusSucceeded, contracts.ExecutionStatusStatusFailed, contracts.ExecutionStatusStatusCancelled,
+	} {
+		if _, ok := pending[reportID(deliveryID, st)]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// RunningSet lists the runs this runtime is running or still owes a status
+// report for, by message and agent id, each once. It is what the runtime
+// reports on connect so the server can fail every other run it has as running.
+// A run that finished while offline is in it until its report is acked, so the
+// server applies the report instead of failing the run first. complete is false
+// when the pending reports cannot be read: the server must then fail nothing.
+func (d *Dispatcher) RunningSet() (runs []contracts.RuntimeReconcileRunningElem, complete bool) {
+	seen := map[contracts.RuntimeReconcileRunningElem]struct{}{}
+	add := func(messageID, agentID string) {
+		e := contracts.RuntimeReconcileRunningElem{MessageID: messageID, AgentID: agentID}
+		if _, ok := seen[e]; !ok {
+			seen[e] = struct{}{}
+			runs = append(runs, e)
+		}
+	}
+	d.mu.Lock()
+	for _, r := range d.running {
+		add(r.in.MessageID, r.in.AgentID)
+	}
+	d.mu.Unlock()
+	if d.opts.Reports != nil {
+		stored, err := d.opts.Reports.Reports()
+		if err != nil {
+			d.opts.Logger.Warn("pending reports unreadable, running set not reported", "error", err)
+			return nil, false
+		}
+		for _, raw := range stored {
+			var f contracts.Frame
+			var st contracts.ExecutionStatus
+			if json.Unmarshal(raw, &f) != nil || json.Unmarshal(f.Data, &st) != nil {
+				continue
+			}
+			add(st.MessageID, st.AgentID)
+		}
+	}
+	slices.SortFunc(runs, func(a, b contracts.RuntimeReconcileRunningElem) int {
+		if c := cmp.Compare(a.MessageID, b.MessageID); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.AgentID, b.AgentID)
+	})
+	return runs, true
 }
 
 // startAdapter resumes the conversation's stored session when the adapter

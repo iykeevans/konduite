@@ -7,4 +7,8 @@ export interface ExecutionStatus {
   message_id: string;
   agent_id: string;
   status: "running" | "succeeded" | "failed" | "cancelled";
+  /**
+   * Why a failed run failed, when the runtime knows: runtime_restarted means the process died while it ran. Honoured only with status failed.
+   */
+  reason?: "runtime_restarted";
 }

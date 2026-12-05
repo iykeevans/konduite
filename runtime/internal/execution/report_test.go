@@ -127,6 +127,7 @@ func newReportRigWith(t *testing.T, mode execution.Mode, ttl time.Duration, ad a
 		Logger:      discard,
 		Holds:       in,
 		Reports:     in,
+		Runs:        in,
 		Report:      r.out.send,
 		HoldTTL:     ttl,
 		StopTimeout: stopTimeout,

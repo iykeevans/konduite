@@ -9,6 +9,7 @@
   "properties": {
     "message_id": { "type": "string", "format": "uuid" },
     "agent_id": { "type": "string", "format": "uuid" },
-    "status": { "type": "string", "enum": ["running", "succeeded", "failed", "cancelled"] }
+    "status": { "type": "string", "enum": ["running", "succeeded", "failed", "cancelled"] },
+    "reason": { "description": "Why a failed run failed, when the runtime knows: runtime_restarted means the process died while it ran. Honoured only with status failed.", "type": "string", "enum": ["runtime_restarted"] }
   }
 }

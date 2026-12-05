@@ -13,6 +13,7 @@
     "agent_id": { "type": "string", "format": "uuid" },
     "correlation_id": { "type": "string", "format": "uuid" },
     "previous_status": { "type": "string", "enum": ["queued", "awaiting_approval", "running", "succeeded", "failed", "cancelled"] },
-    "status": { "type": "string", "enum": ["queued", "awaiting_approval", "running", "succeeded", "failed", "cancelled"] }
+    "status": { "type": "string", "enum": ["queued", "awaiting_approval", "running", "succeeded", "failed", "cancelled"] },
+    "reason": { "description": "Set when the server or runtime failed the run for a known cause.", "type": "string", "enum": ["runtime_lost", "runtime_restarted"] }
   }
 }

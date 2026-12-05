@@ -145,8 +145,13 @@ func New(opts Options) (*Runtime, error) {
 		Logger:   opts.Logger,
 		Holds:    in,
 		Reports:  in,
+		Runs:     in,
 		Report:   r.sendReport,
 	})
+	if err := r.disp.Restore(); err != nil {
+		_ = in.Close()
+		return nil, err
+	}
 	r.handler = in.AckAfter(map[string]bool{cancelFrame: true}, r.sendAck, r.disp.CancelFrame,
 		in.Handler(map[string]bool{deliverFrame: true, decisionFrame: true}, r.sendAck, r.disp.Dispatch))
 	return r, nil
@@ -171,6 +176,7 @@ func (r *Runtime) Connect(ctx context.Context) error {
 		Token:     tok,
 		Hello:     r.opts.Hello,
 		Handler:   r.handle,
+		Running:   r.disp.RunningSet,
 	})
 	if err != nil {
 		return err
@@ -229,6 +235,15 @@ func (r *Runtime) CloseStatus() websocket.StatusCode {
 
 // Invocations reports how many times the echo adapter ran for a message.
 func (r *Runtime) Invocations(messageID string) int { return r.echo.Invocations(messageID) }
+
+// Crash drops the connection and closes the inbox without stopping the runs or
+// letting them record an outcome, as a killed process would. What the inbox holds
+// at that moment is what a new Runtime on the same InboxPath finds. Close still
+// has to be called to stop the leaked runs.
+func (r *Runtime) Crash() {
+	r.Disconnect()
+	_ = r.inbox.Close()
+}
 
 // Close stops running executions, waits for them and closes the inbox.
 func (r *Runtime) Close() error {

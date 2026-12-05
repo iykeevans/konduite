@@ -63,7 +63,11 @@ func (s *Service) ApplyStatus(ctx context.Context, runtimeID uuid.UUID, f contra
 	if err != nil {
 		return contracts.Frame{}, fmt.Errorf("%s agent id: %w", FrameStatus, err)
 	}
-	res, err := s.repo.ReportStatus(ctx, runtimeID, messageID, agentID, Status(report.Status))
+	var reason FailureReason
+	if report.Status == contracts.ExecutionStatusStatusFailed && report.Reason != nil {
+		reason = FailureReason(*report.Reason)
+	}
+	res, err := s.repo.ReportStatus(ctx, runtimeID, messageID, agentID, Status(report.Status), reason)
 	switch {
 	case errors.Is(err, ErrNotFound):
 		slog.WarnContext(ctx, "execution status for no run on this runtime",

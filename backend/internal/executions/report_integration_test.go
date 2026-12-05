@@ -51,7 +51,7 @@ func TestReportStatusDrivesTheStateMachineAndIsIdempotent(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, to := range tc.reports {
-				if _, err := repo.ReportStatus(t.Context(), runtimeID, f.message.ID, f.agent, to); err != nil {
+				if _, err := repo.ReportStatus(t.Context(), runtimeID, f.message.ID, f.agent, to, ""); err != nil {
 					t.Fatalf("report %s: %v", to, err)
 				}
 			}
@@ -94,18 +94,18 @@ func TestReportStatusWritesUpdatedEventsAndRefusesAnotherRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := repo.ReportStatus(t.Context(), uuid.New(), f.message.ID, f.agent, executions.StatusRunning); !errors.Is(err, executions.ErrNotFound) {
+	if _, err := repo.ReportStatus(t.Context(), uuid.New(), f.message.ID, f.agent, executions.StatusRunning, ""); !errors.Is(err, executions.ErrNotFound) {
 		t.Fatalf("report from another runtime = %v, want ErrNotFound", err)
 	}
-	if _, err := repo.ReportStatus(t.Context(), runtimeID, uuid.New(), f.agent, executions.StatusRunning); !errors.Is(err, executions.ErrNotFound) {
+	if _, err := repo.ReportStatus(t.Context(), runtimeID, uuid.New(), f.agent, executions.StatusRunning, ""); !errors.Is(err, executions.ErrNotFound) {
 		t.Fatalf("report for an unknown run = %v, want ErrNotFound", err)
 	}
 
-	r, err := repo.ReportStatus(t.Context(), runtimeID, f.message.ID, f.agent, executions.StatusRunning)
+	r, err := repo.ReportStatus(t.Context(), runtimeID, f.message.ID, f.agent, executions.StatusRunning, "")
 	if err != nil || !r.Changed || r.From != executions.StatusQueued || r.Execution.StartedAt == nil {
 		t.Fatalf("report = %+v, %v; want a change from queued with started_at set", r, err)
 	}
-	r, err = repo.ReportStatus(t.Context(), runtimeID, f.message.ID, f.agent, executions.StatusRunning)
+	r, err = repo.ReportStatus(t.Context(), runtimeID, f.message.ID, f.agent, executions.StatusRunning, "")
 	if err != nil || r.Changed {
 		t.Fatalf("repeat report = %+v, %v; want no change", r, err)
 	}
