@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import { isTerminal, type Execution, type ExecutionEvent } from "@/lib/api/execution-types";
+import { isExecutionEvent, isTerminal, type Execution, type ExecutionEvent } from "@/lib/api/execution-types";
 import { StatusBadge } from "./status-badge";
 import { useDashboardSocket } from "@/lib/realtime/use-dashboard-socket";
 
@@ -30,7 +30,7 @@ export function ExecutionDetail({
   }, [workspaceId, initial.id]);
 
   const conn = useDashboardSocket({
-    eventFilter: (type) => type.startsWith("execution."),
+    eventFilter: isExecutionEvent,
     onEvent: (e) => {
       if (e.workspace_id === workspaceId && e.data?.execution_id === initial.id) {
         void refetch();

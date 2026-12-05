@@ -34,6 +34,10 @@ export type ExecutionEvent = {
 
 export type ExecutionFilters = { agent_id?: string; status?: string };
 
+export function isExecutionEvent(type: string) {
+  return type === "agent_execution.created" || type === "agent_execution.updated";
+}
+
 export function isTerminal(status: ExecutionStatus) {
   return status === "succeeded" || status === "failed" || status === "rejected" || status === "cancelled";
 }

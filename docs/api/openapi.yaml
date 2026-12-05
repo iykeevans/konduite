@@ -1918,6 +1918,50 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/workspaces/{workspaceID}/executions:
+    get:
+      summary: List a workspace's agent executions, newest first.
+      description: |
+        Workspace members see runs outside projects. A run in a project is
+        listed only to workspace owners and admins and to members of that
+        project; the rest are filtered out in the query, so a page can hold
+        fewer rows than the viewer's total. `project_id` for a project the
+        caller cannot view is 404. Items carry `receipt: null`; read one
+        execution for its receipt.
+      parameters:
+        - { name: workspaceID, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: project_id, in: query, schema: { type: string, format: uuid } }
+        - { name: agent_id, in: query, schema: { type: string, format: uuid } }
+        - { name: status, in: query, schema: { type: string, enum: [queued, awaiting_approval, running, succeeded, failed, cancelled] } }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of executions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/AgentExecution" }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: The workspace does not exist, a malformed id, or the caller is not a member (or cannot view the project).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: A bad project_id, agent_id, status, limit or cursor (`details.fields`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /api/v1/executions:
     post:
       summary: Queue an agent to run on a task message.

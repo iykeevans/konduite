@@ -35,6 +35,7 @@ func NewHandler(svc *Service) *Handler {
 // middleware and are registered by full path, like the other domains.
 func (h *Handler) Routes(r chi.Router) {
 	r.Post("/executions", h.start)
+	r.Get("/workspaces/{workspaceID}/executions", h.list)
 	r.Get("/executions/{executionID}", h.get)
 	r.Get("/executions/{executionID}/events", h.events)
 	r.Post("/executions/{executionID}/cancel", h.cancel)
@@ -114,6 +115,81 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusCreated
 	}
 	httpx.JSON(w, status, toResponse(e, nil))
+}
+
+func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
+	p, ok := principal(w, r)
+	if !ok {
+		return
+	}
+	workspaceID, err := uuid.Parse(chi.URLParam(r, "workspaceID"))
+	if err != nil {
+		httpx.Error(w, r, errs.NotFound("workspace not found"))
+		return
+	}
+	page, err := httpx.ParsePage(r)
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	q := r.URL.Query()
+	fields := map[string]string{}
+	in := ListInput{WorkspaceID: workspaceID, Limit: page.Limit}
+	if q.Has("project_id") {
+		if id, err := uuid.Parse(q.Get("project_id")); err != nil {
+			fields["project_id"] = "must be a UUID"
+		} else {
+			in.ProjectID = &id
+		}
+	}
+	if q.Has("agent_id") {
+		if id, err := uuid.Parse(q.Get("agent_id")); err != nil {
+			fields["agent_id"] = "must be a UUID"
+		} else {
+			in.AgentID = &id
+		}
+	}
+	if s := q.Get("status"); s != "" {
+		if st := Status(s); knownStatus(st) {
+			in.Status = &st
+		} else {
+			fields["status"] = "must be one of queued, awaiting_approval, running, succeeded, failed, cancelled"
+		}
+	}
+	if page.Cursor != "" {
+		var pos Position
+		if err := page.DecodeCursor(&pos); err != nil || pos.ID == uuid.Nil || pos.CreatedAt.IsZero() {
+			fields["cursor"] = "is not a valid cursor"
+		} else {
+			in.After = &pos
+		}
+	}
+	if len(fields) > 0 {
+		httpx.Error(w, r, errs.Invalid("invalid execution query", fields))
+		return
+	}
+	res, err := h.svc.List(r.Context(), p, in)
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	items := make([]executionResponse, 0, len(res.Items))
+	for _, e := range res.Items {
+		items = append(items, toResponse(e, nil))
+	}
+	var next string
+	if res.Next != nil {
+		next = httpx.EncodeCursor(res.Next)
+	}
+	httpx.JSONPage(w, items, next)
+}
+
+func knownStatus(s Status) bool {
+	switch s {
+	case StatusQueued, StatusAwaitingApproval, StatusRunning, StatusSucceeded, StatusFailed, StatusCancelled:
+		return true
+	}
+	return false
 }
 
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) {

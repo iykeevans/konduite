@@ -408,6 +408,82 @@ func (q *Queries) ListAgentExecutionEvents(ctx context.Context, arg ListAgentExe
 	return items, nil
 }
 
+const listAgentExecutions = `-- name: ListAgentExecutions :many
+SELECT x.id, x.workspace_id, x.project_id, x.conversation_id, x.message_id, x.agent_id, x.correlation_id, x.status, x.requested_by, x.created_at, x.updated_at, x.started_at, x.finished_at, x.failure_reason FROM agent_executions x
+WHERE x.workspace_id = $1
+  AND ($2::uuid IS NULL OR x.project_id = $2::uuid)
+  AND ($3::uuid IS NULL OR x.agent_id = $3::uuid)
+  AND ($4::text IS NULL OR x.status = $4::text)
+  AND (x.project_id IS NULL
+       OR EXISTS (SELECT 1 FROM workspace_members wm
+                  WHERE wm.workspace_id = x.workspace_id AND wm.user_id = $5
+                    AND wm.role IN ('owner', 'admin'))
+       OR EXISTS (SELECT 1 FROM project_members pm
+                  WHERE pm.project_id = x.project_id AND pm.user_id = $5))
+  AND ($6::timestamptz IS NULL
+       OR (x.created_at, x.id) < ($6::timestamptz, $7::uuid))
+ORDER BY x.created_at DESC, x.id DESC
+LIMIT $8
+`
+
+type ListAgentExecutionsParams struct {
+	WorkspaceID    uuid.UUID
+	ProjectID      *uuid.UUID
+	AgentID        *uuid.UUID
+	Status         *string
+	ViewerID       uuid.UUID
+	AfterCreatedAt *time.Time
+	AfterID        *uuid.UUID
+	RowLimit       int32
+}
+
+// Project runs are visible to the viewer only where authz allows project.view:
+// workspace owner/admin, or any project_members row. Keep this in step with
+// ListConversations and authz.projectAllowed.
+func (q *Queries) ListAgentExecutions(ctx context.Context, arg ListAgentExecutionsParams) ([]AgentExecution, error) {
+	rows, err := q.db.Query(ctx, listAgentExecutions,
+		arg.WorkspaceID,
+		arg.ProjectID,
+		arg.AgentID,
+		arg.Status,
+		arg.ViewerID,
+		arg.AfterCreatedAt,
+		arg.AfterID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentExecution{}
+	for rows.Next() {
+		var i AgentExecution
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.ProjectID,
+			&i.ConversationID,
+			&i.MessageID,
+			&i.AgentID,
+			&i.CorrelationID,
+			&i.Status,
+			&i.RequestedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.FailureReason,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRunningExecutionsForRuntime = `-- name: ListRunningExecutionsForRuntime :many
 SELECT x.id, x.workspace_id, x.project_id, x.conversation_id, x.message_id, x.agent_id, x.correlation_id, x.status, x.requested_by, x.created_at, x.updated_at, x.started_at, x.finished_at, x.failure_reason FROM agent_executions x
 JOIN agents a ON a.id = x.agent_id AND a.workspace_id = x.workspace_id
