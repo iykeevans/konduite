@@ -25,16 +25,19 @@ import (
 type recordingSlack struct {
 	mu    sync.Mutex
 	posts []string
-	err   error
+	// threadTS holds the thread_ts of each post, "" for a top-level post.
+	threadTS []string
+	err      error
 }
 
-func (r *recordingSlack) PostMessage(_ context.Context, _, channel, text string) (string, error) {
+func (r *recordingSlack) PostMessage(_ context.Context, _, channel, text, threadTS string) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.err != nil {
 		return "", r.err
 	}
 	r.posts = append(r.posts, channel+"|"+text)
+	r.threadTS = append(r.threadTS, threadTS)
 	return "1700000000.000200", nil
 }
 

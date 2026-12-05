@@ -103,3 +103,21 @@ WHERE id = @id AND status = 'pending';
 UPDATE integration_outbound_deliveries
 SET attempts = attempts + 1, last_error = @last_error, updated_at = now()
 WHERE id = @id AND status = 'pending';
+
+-- name: InsertSlackThreadRoot :execrows
+-- A root already mapped (a retry, or a second writer) matches a unique key and inserts nothing.
+INSERT INTO slack_thread_mappings (integration_id, workspace_id, channel_id, thread_ts, message_id)
+VALUES (@integration_id, @workspace_id, @channel_id, @thread_ts, @message_id)
+ON CONFLICT DO NOTHING;
+
+-- name: GetSlackThreadRootInConversation :one
+-- The root only counts when it is in the conversation the channel feeds, so a
+-- reply cannot attach to a message from another conversation.
+SELECT t.message_id FROM slack_thread_mappings t
+JOIN messages m ON m.id = t.message_id
+WHERE t.integration_id = @integration_id AND t.channel_id = @channel_id
+  AND t.thread_ts = @thread_ts AND m.conversation_id = @conversation_id;
+
+-- name: GetSlackThreadTS :one
+SELECT thread_ts FROM slack_thread_mappings
+WHERE integration_id = @integration_id AND message_id = @message_id;

@@ -59,6 +59,12 @@ type ProcessorStore interface {
 	UserMapping(ctx context.Context, integrationID uuid.UUID, userID string) (uuid.UUID, error)
 	// BotUserID returns the Slack user id of the app's bot for an integration.
 	BotUserID(ctx context.Context, integrationID uuid.UUID) (string, error)
+	// ThreadRoot returns the message of the thread root with ts threadTS in
+	// channelID, when that message is in conversationID, or ErrNotFound.
+	ThreadRoot(ctx context.Context, integrationID, conversationID uuid.UUID, channelID, threadTS string) (uuid.UUID, error)
+	// RecordThreadRoot maps the ts of a top-level Slack message to the message
+	// posted for it. A ts that is already mapped keeps its first message.
+	RecordThreadRoot(ctx context.Context, integrationID, workspaceID uuid.UUID, channelID, ts string, messageID uuid.UUID) error
 	// MarkProcessed records that the event needs no further work.
 	MarkProcessed(ctx context.Context, id uuid.UUID) error
 	// RecordHealth applies change to the integration's health in its own
@@ -196,8 +202,26 @@ func (p *InboundProcessor) process(ctx context.Context, rec InboundRecord) (stri
 	if err != nil {
 		return "", err
 	}
-	_, _, err = p.poster.Post(ctx, auth.Principal{Kind: auth.KindUser, ID: userID}, ch.ConversationID, messages.PostInput{
+	// A reply goes under its root when the root is known in this conversation.
+	// An unknown root is posted top-level rather than dropped.
+	isReply := e.ThreadTS != "" && e.ThreadTS != e.TS
+	var parentID *uuid.UUID
+	outcome := "forwarded"
+	if isReply {
+		root, err := p.store.ThreadRoot(ctx, rec.IntegrationID, ch.ConversationID, e.Channel, e.ThreadTS)
+		switch {
+		case err == nil:
+			parentID = &root
+		case errors.Is(err, ErrNotFound):
+			outcome = "forwarded:unthreaded"
+		default:
+			return "", err
+		}
+	}
+
+	msg, _, err := p.poster.Post(ctx, auth.Principal{Kind: auth.KindUser, ID: userID}, ch.ConversationID, messages.PostInput{
 		IdempotencyKey: "slack:" + rec.ID.String(),
+		ParentID:       parentID,
 		Type:           messages.TypeText,
 		Content:        e.Text,
 		Metadata:       meta,
@@ -211,7 +235,12 @@ func (p *InboundProcessor) process(ctx context.Context, rec InboundRecord) (stri
 	if err != nil {
 		return "", err
 	}
-	return "forwarded", nil
+	if !isReply {
+		if err := p.store.RecordThreadRoot(ctx, rec.IntegrationID, rec.WorkspaceID, e.Channel, e.TS, msg.ID); err != nil {
+			return "", err
+		}
+	}
+	return outcome, nil
 }
 
 // skipReason returns why a Slack event must not become a message, or "" when
@@ -360,6 +389,23 @@ func (s postgresProcessorStore) BotUserID(ctx context.Context, integrationID uui
 		return "", err
 	}
 	return row.BotUserID, nil
+}
+
+func (s postgresProcessorStore) ThreadRoot(ctx context.Context, integrationID, conversationID uuid.UUID, channelID, threadTS string) (uuid.UUID, error) {
+	id, err := store.New(s.pool).GetSlackThreadRootInConversation(ctx, store.GetSlackThreadRootInConversationParams{
+		IntegrationID: integrationID, ChannelID: channelID, ThreadTs: threadTS, ConversationID: conversationID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, ErrNotFound
+	}
+	return id, err
+}
+
+func (s postgresProcessorStore) RecordThreadRoot(ctx context.Context, integrationID, workspaceID uuid.UUID, channelID, ts string, messageID uuid.UUID) error {
+	_, err := store.New(s.pool).InsertSlackThreadRoot(ctx, store.InsertSlackThreadRootParams{
+		IntegrationID: integrationID, WorkspaceID: workspaceID, ChannelID: channelID, ThreadTs: ts, MessageID: messageID,
+	})
+	return err
 }
 
 func (s postgresProcessorStore) MarkProcessed(ctx context.Context, id uuid.UUID) error {

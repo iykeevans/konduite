@@ -13,10 +13,8 @@ type Kind string
 // KindUser is a person signed in through Supabase Auth.
 const KindUser Kind = "user"
 
-// KindAgent is an agent. Nothing mints a Principal of this kind yet; when
-// something does, it must build it from a verified runtime credential.
-// authz.WithGrants(KindAgent, ...) is what lets such a principal act in a
-// project.
+// KindAgent is an agent. Only runtimeauth.MintAgent makes one, from a verified
+// runtime access token and an agent that belongs to that runtime.
 const KindAgent Kind = "agent"
 
 // Principal is the authenticated caller of a request.
