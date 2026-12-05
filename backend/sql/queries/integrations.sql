@@ -61,3 +61,13 @@ INSERT INTO inbound_events (provider, external_event_id, workspace_id, integrati
 VALUES (@provider, @external_event_id, @workspace_id, @integration_id, @event_type, @payload)
 ON CONFLICT (provider, external_event_id) DO NOTHING
 RETURNING id;
+
+-- name: GetInboundEvent :one
+SELECT id, workspace_id, integration_id, event_type, payload, processed_at FROM inbound_events WHERE id = $1;
+
+-- name: GetMappingByExternalID :one
+SELECT conversation_id, user_id, mode FROM integration_mappings
+WHERE integration_id = @integration_id AND kind = @kind AND external_id = @external_id;
+
+-- name: MarkInboundEventProcessed :execrows
+UPDATE inbound_events SET processed_at = now() WHERE id = $1 AND processed_at IS NULL;

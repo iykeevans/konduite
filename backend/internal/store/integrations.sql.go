@@ -87,6 +87,33 @@ func (q *Queries) DeleteIntegrationMapping(ctx context.Context, arg DeleteIntegr
 	return i, err
 }
 
+const getInboundEvent = `-- name: GetInboundEvent :one
+SELECT id, workspace_id, integration_id, event_type, payload, processed_at FROM inbound_events WHERE id = $1
+`
+
+type GetInboundEventRow struct {
+	ID            uuid.UUID
+	WorkspaceID   uuid.UUID
+	IntegrationID uuid.UUID
+	EventType     string
+	Payload       json.RawMessage
+	ProcessedAt   *time.Time
+}
+
+func (q *Queries) GetInboundEvent(ctx context.Context, id uuid.UUID) (GetInboundEventRow, error) {
+	row := q.db.QueryRow(ctx, getInboundEvent, id)
+	var i GetInboundEventRow
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.IntegrationID,
+		&i.EventType,
+		&i.Payload,
+		&i.ProcessedAt,
+	)
+	return i, err
+}
+
 const getIntegration = `-- name: GetIntegration :one
 SELECT id, workspace_id, provider, external_id, external_name, bot_user_id, scopes, token_ciphertext, installed_by, created_at, updated_at FROM integrations WHERE id = $1
 `
@@ -156,6 +183,30 @@ func (q *Queries) GetIntegrationMapping(ctx context.Context, arg GetIntegrationM
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
+	return i, err
+}
+
+const getMappingByExternalID = `-- name: GetMappingByExternalID :one
+SELECT conversation_id, user_id, mode FROM integration_mappings
+WHERE integration_id = $1 AND kind = $2 AND external_id = $3
+`
+
+type GetMappingByExternalIDParams struct {
+	IntegrationID uuid.UUID
+	Kind          string
+	ExternalID    string
+}
+
+type GetMappingByExternalIDRow struct {
+	ConversationID *uuid.UUID
+	UserID         *uuid.UUID
+	Mode           *string
+}
+
+func (q *Queries) GetMappingByExternalID(ctx context.Context, arg GetMappingByExternalIDParams) (GetMappingByExternalIDRow, error) {
+	row := q.db.QueryRow(ctx, getMappingByExternalID, arg.IntegrationID, arg.Kind, arg.ExternalID)
+	var i GetMappingByExternalIDRow
+	err := row.Scan(&i.ConversationID, &i.UserID, &i.Mode)
 	return i, err
 }
 
@@ -294,6 +345,18 @@ func (q *Queries) ListIntegrationMappings(ctx context.Context, integrationID uui
 		return nil, err
 	}
 	return items, nil
+}
+
+const markInboundEventProcessed = `-- name: MarkInboundEventProcessed :execrows
+UPDATE inbound_events SET processed_at = now() WHERE id = $1 AND processed_at IS NULL
+`
+
+func (q *Queries) MarkInboundEventProcessed(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, markInboundEventProcessed, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const purgeExpiredOAuthStates = `-- name: PurgeExpiredOAuthStates :exec
