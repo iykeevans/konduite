@@ -32,10 +32,13 @@ type Config struct {
 	SupabaseURL            string `yaml:"supabase_url,omitempty"`
 	SupabasePublishableKey string `yaml:"supabase_publishable_key,omitempty"`
 	AuthProvider           string `yaml:"auth_provider,omitempty"`
+	// ApprovalMode is "required" or "auto". Empty means required: nothing runs
+	// on this machine without its owner's approval unless the owner opts in.
+	ApprovalMode string `yaml:"approval_mode,omitempty"`
 }
 
 // Keys lists the settings Set accepts.
-const Keys = "server_url, runtime_id, workspace_id, log_level, supabase_url, supabase_publishable_key, auth_provider"
+const Keys = "server_url, runtime_id, workspace_id, log_level, supabase_url, supabase_publishable_key, auth_provider, approval_mode"
 
 // Default is the configuration used when no file exists.
 func Default() Config {
@@ -172,6 +175,8 @@ func (c *Config) Set(key, value string) error {
 		next.SupabasePublishableKey = value
 	case "auth_provider":
 		next.AuthProvider = value
+	case "approval_mode":
+		next.ApprovalMode = value
 	default:
 		return fmt.Errorf("%w %q (known: %s)", ErrUnknownKey, key, Keys)
 	}
@@ -201,6 +206,11 @@ func (c Config) Validate() error {
 	// A Supabase secret key bypasses row-level security; only the publishable key belongs on a developer machine.
 	if strings.HasPrefix(c.SupabasePublishableKey, "sb_secret_") {
 		return fmt.Errorf("supabase_publishable_key is a Supabase secret key: %w", ErrSecret)
+	}
+	switch c.ApprovalMode {
+	case "", "required", "auto":
+	default:
+		return fmt.Errorf("%w: approval_mode must be required or auto", ErrInvalid)
 	}
 	for _, r := range c.AuthProvider {
 		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' && r != '-' {
