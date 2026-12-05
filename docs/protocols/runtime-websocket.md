@@ -19,6 +19,8 @@ Every message is one text frame holding JSON that validates against `packages/co
 | runtime to server | `runtime.hello` | Must be the first frame. Announces the runtime version and its agents. |
 | runtime to server | `runtime.heartbeat` | Every 15 seconds after hello, with an empty `data`. See Presence. |
 | runtime to server | `runtime.event_ack` | Receipt ack for a pushed frame; see Acknowledgement. |
+| runtime to server | `runtime.session.discovered` | A provider session found for one of the runtime's agents; see Sessions. |
+| runtime to server | `runtime.session.updated` | A session changed state; `status: ended` ends it. See Sessions. |
 | server to runtime | `message.deliver` | One message for this runtime, with the delivery rows it covers. Carries content; the socket is authenticated and runtime-scoped. |
 
 ## Lifecycle
@@ -50,6 +52,15 @@ The runtime records each event it must act on in a local bbolt file (`runtime/in
 - If the ack could not be sent, the next copy of the frame is acked and dispatched.
 - If dispatch failed, the event is not retried automatically, since the work may have started. State reconciliation after a reconnect is RT-009.
 - Only one `agenthub` process can use the state file at a time.
+
+## Sessions
+
+Both session frames carry `provider`, `agent_name`, `session_id`, `status` (`active`, `idle` or `ended`), an optional `title` (at most 200 characters) and `observed_at`. They carry no workspace, runtime, project or conversation id: the server finds the agent by provider and name inside the connection's runtime, so a runtime cannot touch another runtime's agent (AGENT-006).
+
+- Both frames upsert the session keyed by `(agent, session_id)`. A frame applies only when `observed_at` is not older than the stored activity time, an `ended` session never reopens, and a repeat writes nothing. An `observed_at` more than a minute in the future is treated as now.
+- A new session and a status change enqueue `agent_session.created` or `agent_session.updated` in the same transaction. Events carry ids and status only.
+- `session_id` and `title` may contain prompt text. The server never logs them and keeps them off the event bus.
+- A frame for an agent the runtime has not announced is logged (without the session text) and dropped. Only a database error closes the connection.
 
 ## Close codes
 

@@ -186,3 +186,21 @@ func frameCount(t *testing.T, r *sdkmetric.ManualReader, typ, outcome string) in
 	}
 	return 0
 }
+
+func TestMuxRoutesEachSessionFrameTypeToItsHandler(t *testing.T) {
+	rec := &fakeRecorder{outcome: agentsessions.OutcomeCreated}
+	frames := agentsessions.NewFrames(rec)
+	mux := gateway.NewMux()
+	mux.Handle(agentsessions.FrameDiscovered, frames.HandleDiscovered)
+	mux.Handle(agentsessions.FrameUpdated, frames.HandleUpdated)
+
+	data := `{"provider":"p","agent_name":"a","session_id":"s","status":"active","observed_at":"2026-12-05T10:00:00Z"}`
+	for _, typ := range []string{agentsessions.FrameDiscovered, agentsessions.FrameUpdated} {
+		if err := mux.Receive(t.Context(), &gateway.Conn{RuntimeID: uuid.New()}, frameWith(typ, data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(rec.calls) != 2 {
+		t.Errorf("recorded %d observations, want 2", len(rec.calls))
+	}
+}

@@ -343,6 +343,44 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "404":
           $ref: "#/components/responses/AgentNotFound"
+  /api/v1/agents/{agentID}/sessions:
+    parameters:
+      - { name: agentID, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      summary: List an agent's session records, most recent activity first.
+      description: |
+        Sessions are reported by the agent's runtime (`runtime.session.discovered`
+        and `runtime.session.updated`). Any member of the agent's workspace may
+        read them. `title` and `provider_session_id` come from local provider
+        files and may contain prompt text: treat them as untrusted display text.
+        `project_id` and `conversation_id` are set only by the server and are
+        null until sessions are mapped to projects.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of sessions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/AgentSession" }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/AgentNotFound"
+        "422":
+          description: A bad limit or cursor (details.fields).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /api/v1/workspaces:
     post:
       summary: Create a workspace. The caller becomes its owner.
@@ -1959,6 +1997,40 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/runtime/sessions:
+    get:
+      summary: List the sessions on the token's own runtime, most recent activity first.
+      description: Used by `agenthub sessions list`. Sees only this runtime's agents' sessions.
+      security:
+        - runtimeAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of sessions, each with its agent's provider and name.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/RuntimeAgentSession" }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+        "401":
+          description: Missing, malformed, expired, revoked or foreign access token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: A bad limit or cursor (details.fields).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /api/v1/projects/{projectId}/blockers:
     parameters:
       - name: projectId
@@ -2824,6 +2896,29 @@ components:
         last_active_at: { type: [string, "null"], format: date-time, description: When the agent last sent a message; null if it never has. }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    AgentSession:
+      type: object
+      required: [id, agent_id, runtime_id, provider_session_id, status, title, project_id, conversation_id, started_at, last_activity_at, ended_at]
+      properties:
+        id: { type: string, format: uuid }
+        agent_id: { type: string, format: uuid }
+        runtime_id: { type: string, format: uuid }
+        provider_session_id: { type: string, maxLength: 256, description: "The provider's own id. May contain prompt text." }
+        status: { type: string, enum: [active, idle, ended], description: "ended is final." }
+        title: { type: [string, "null"], maxLength: 200, description: May contain prompt text. }
+        project_id: { type: [string, "null"], format: uuid, description: Set only by the server. }
+        conversation_id: { type: [string, "null"], format: uuid, description: Set only by the server. }
+        started_at: { type: string, format: date-time }
+        last_activity_at: { type: string, format: date-time }
+        ended_at: { type: [string, "null"], format: date-time }
+    RuntimeAgentSession:
+      allOf:
+        - $ref: "#/components/schemas/AgentSession"
+        - type: object
+          required: [agent_provider, agent_name]
+          properties:
+            agent_provider: { type: string }
+            agent_name: { type: string }
     AgentEnvelope:
       type: object
       required: [data]
