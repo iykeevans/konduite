@@ -87,6 +87,10 @@ collect:
 		case !providerPattern.MatchString(provider) || len(provider) > maxField:
 			log.Warn("agent provider rejected, not announced", "provider", provider)
 			continue
+		case d.Capabilities().Validate() != nil:
+			// The server rejects the whole hello for one bad field, so a bad adapter is dropped here.
+			log.Warn("agent capabilities rejected, not announced", "provider", provider)
+			continue
 		case seen[provider]:
 			log.Warn("duplicate agent provider, not announced twice", "provider", provider)
 			continue
@@ -102,15 +106,10 @@ collect:
 }
 
 func announce(d Detector, det adapters.Detection) contracts.AnnouncedAgent {
-	caps := d.Capabilities()
 	a := contracts.AnnouncedAgent{
-		Provider: d.Provider(),
-		Name:     d.Provider(),
-		Capabilities: &contracts.AgentCapabilities{
-			SupportsResume:    &caps.SupportsResume,
-			SupportsCancel:    &caps.SupportsCancel,
-			SupportsStreaming: &caps.SupportsStreaming,
-		},
+		Provider:     d.Provider(),
+		Name:         d.Provider(),
+		Capabilities: d.Capabilities().Announced(),
 	}
 	if v := det.Version; v != "" && len(v) <= maxField {
 		a.Version = &v
