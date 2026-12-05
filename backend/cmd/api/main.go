@@ -48,6 +48,7 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/projectmembers"
 	"github.com/iykeevans/konduite/backend/internal/projects"
 	"github.com/iykeevans/konduite/backend/internal/realtime"
+	"github.com/iykeevans/konduite/backend/internal/runtimeauth"
 	"github.com/iykeevans/konduite/backend/internal/runtimes"
 	"github.com/iykeevans/konduite/backend/internal/store"
 	"github.com/iykeevans/konduite/backend/internal/tasks"
@@ -123,6 +124,7 @@ func run() error {
 	conversationHandler := conversations.NewHandler(conversationService).WithIdempotency(idem)
 	messageRepo := messages.NewPostgresRepository(pool)
 	messageHandler := messages.NewHandler(messages.NewService(messageRepo, conversationService))
+	agentMessageRoutes := messageHandler.RuntimeRoutes(runtimeauth.Middleware(runtimeService.VerifyActive, runtimeauth.StoreAgents(store.New(pool))))
 	executionHandler := executions.NewHandler(executions.NewService(executions.NewPostgresRepository(pool), conversationService, messageRepo, az))
 	notificationHandler := notifications.NewHandler(notifications.NewService(notifications.NewPostgresRepository(pool), az))
 	dlqHandler := deadletters.NewHandler(deadletters.NewService(bus, admin.NewAllowlist(cfg.PlatformAdmins), deadletters.NewPostgresRecorder(pool)))
@@ -169,7 +171,7 @@ func run() error {
 	}
 
 	routes := []func(chi.Router){runtimeHandler.Routes, workspaceHandler.Routes, projectHandler.Routes, taskHandler.Routes, conversationHandler.Routes, messageHandler.Routes, memberHandler.Routes, projectMemberHandler.Routes, projectAgentHandler.Routes, activityHandler.Routes, dlqHandler.Routes, agentHandler.Routes, sessionHandler.Routes, blockerHandler.Routes, decisionHandler.Routes, executionHandler.Routes, notificationHandler.Routes, dashboard.TicketRoutes, auditHandler.Routes}
-	publicRoutes := []func(chi.Router){runtimeHandler.TokenRoutes, agentHandler.RuntimeRoutes, sessionHandler.RuntimeRoutes, runtimeGateway.Routes, dashboard.Routes}
+	publicRoutes := []func(chi.Router){runtimeHandler.TokenRoutes, agentHandler.RuntimeRoutes, sessionHandler.RuntimeRoutes, agentMessageRoutes, runtimeGateway.Routes, dashboard.Routes}
 	if cfg.Slack.Enabled() {
 		cipher, err := integrations.NewCipher(cfg.Slack.EncryptionKey.Bytes())
 		if err != nil {
@@ -222,7 +224,9 @@ func run() error {
 
 func newAuthorizer(pool *pgxpool.Pool) *authz.Authorizer {
 	q := store.New(pool)
-	return authz.NewWithProjects(authz.StoreMemberships(q), authz.WithGrants(auth.KindAgent, authz.StoreGrants(q)))
+	return authz.NewWithProjects(authz.StoreMemberships(q),
+		authz.WithGrants(auth.KindAgent, authz.StoreGrants(q)),
+		authz.WithConversationParticipants(authz.StoreParticipants(q)))
 }
 
 func runtimeVerifier(svc *runtimes.Service) agents.RuntimeVerifier {

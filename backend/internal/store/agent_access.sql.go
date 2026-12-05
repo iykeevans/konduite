@@ -12,6 +12,26 @@ import (
 	"github.com/google/uuid"
 )
 
+const agentBelongsToRuntime = `-- name: AgentBelongsToRuntime :one
+SELECT EXISTS (
+    SELECT 1 FROM agents
+    WHERE id = $1 AND runtime_id = $2 AND workspace_id = $3
+) AS belongs
+`
+
+type AgentBelongsToRuntimeParams struct {
+	AgentID     uuid.UUID
+	RuntimeID   uuid.UUID
+	WorkspaceID uuid.UUID
+}
+
+func (q *Queries) AgentBelongsToRuntime(ctx context.Context, arg AgentBelongsToRuntimeParams) (bool, error) {
+	row := q.db.QueryRow(ctx, agentBelongsToRuntime, arg.AgentID, arg.RuntimeID, arg.WorkspaceID)
+	var belongs bool
+	err := row.Scan(&belongs)
+	return belongs, err
+}
+
 const deleteAgentGrant = `-- name: DeleteAgentGrant :one
 DELETE FROM agent_project_access WHERE agent_id = $1 AND project_id = $2
 RETURNING permissions
@@ -113,6 +133,33 @@ func (q *Queries) InsertAgentGrant(ctx context.Context, arg InsertAgentGrantPara
 	var i InsertAgentGrantRow
 	err := row.Scan(&i.GrantedAt, &i.UpdatedAt)
 	return i, err
+}
+
+const isAgentConversationParticipant = `-- name: IsAgentConversationParticipant :one
+SELECT EXISTS (
+    SELECT 1
+    FROM conversation_participants cp
+    JOIN conversations c ON c.id = cp.conversation_id
+    JOIN agents a ON a.id = cp.participant_id
+    WHERE cp.conversation_id = $1
+      AND cp.participant_type = 'agent'
+      AND cp.participant_id = $2
+      AND c.workspace_id = $3
+      AND a.workspace_id = $3
+) AS is_participant
+`
+
+type IsAgentConversationParticipantParams struct {
+	ConversationID uuid.UUID
+	AgentID        uuid.UUID
+	WorkspaceID    uuid.UUID
+}
+
+func (q *Queries) IsAgentConversationParticipant(ctx context.Context, arg IsAgentConversationParticipantParams) (bool, error) {
+	row := q.db.QueryRow(ctx, isAgentConversationParticipant, arg.ConversationID, arg.AgentID, arg.WorkspaceID)
+	var is_participant bool
+	err := row.Scan(&is_participant)
+	return is_participant, err
 }
 
 const listProjectAgentGrants = `-- name: ListProjectAgentGrants :many

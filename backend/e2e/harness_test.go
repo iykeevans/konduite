@@ -35,6 +35,7 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/platform/nats"
 	"github.com/iykeevans/konduite/backend/internal/platform/natstest"
 	"github.com/iykeevans/konduite/backend/internal/presence"
+	"github.com/iykeevans/konduite/backend/internal/runtimeauth"
 	"github.com/iykeevans/konduite/backend/internal/runtimes"
 	"github.com/iykeevans/konduite/backend/internal/store"
 	"github.com/iykeevans/konduite/packages/contracts"
@@ -131,7 +132,9 @@ func newStackOn(t *testing.T, bus *natstest.Server, proxy *natstest.Proxy) *stac
 		t.Fatal(err)
 	}
 	q := store.New(pool)
-	az := authz.NewWithProjects(authz.StoreMemberships(q), authz.WithGrants(auth.KindAgent, authz.StoreGrants(q)))
+	az := authz.NewWithProjects(authz.StoreMemberships(q),
+		authz.WithGrants(auth.KindAgent, authz.StoreGrants(q)),
+		authz.WithConversationParticipants(authz.StoreParticipants(q)))
 
 	s := &stack{
 		t: t, pool: pool, bus: bus, proxy: proxy,
@@ -172,13 +175,15 @@ func newStackOn(t *testing.T, bus *natstest.Server, proxy *natstest.Proxy) *stac
 	})
 	t.Cleanup(func() { _ = gw.Shutdown(context.Background()) })
 
+	messageHandler := messages.NewHandler(messages.NewService(messages.NewPostgresRepository(pool), conversationService))
+	agentMessages := messageHandler.RuntimeRoutes(runtimeauth.Middleware(s.rts.VerifyActive, runtimeauth.StoreAgents(q)))
 	s.srv = httptest.NewServer(api.NewRouter(api.Deps{
 		Authenticate: auth.Middleware(tokenVerifier{"alice": s.alice, "bob": s.bob}),
 		Routes: []func(chi.Router){
 			conversations.NewHandler(conversationService).Routes,
-			messages.NewHandler(messages.NewService(messages.NewPostgresRepository(pool), conversationService)).Routes,
+			messageHandler.Routes,
 		},
-		PublicRoutes: []func(chi.Router){runtimes.NewHandler(s.rts).TokenRoutes, gw.Routes},
+		PublicRoutes: []func(chi.Router){runtimes.NewHandler(s.rts).TokenRoutes, agentMessages, gw.Routes},
 	}))
 	t.Cleanup(s.srv.Close)
 
@@ -247,6 +252,12 @@ func (s *stack) wsURL() string { return "ws" + s.srv.URL[len("http"):] + gateway
 //nolint:unparam // the verb stays a parameter so each call names it; only POST is used so far
 func (s *stack) api(who, method, path string, body any, headers map[string]string, out any) int {
 	s.t.Helper()
+	return s.call(who, method, s.srv.URL+"/api/v1"+path, body, headers, out)
+}
+
+// call sends one request with token as the bearer credential, to url.
+func (s *stack) call(token, method, url string, body any, headers map[string]string, out any) int {
+	s.t.Helper()
 	var rd io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -255,11 +266,11 @@ func (s *stack) api(who, method, path string, body any, headers map[string]strin
 		}
 		rd = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequestWithContext(within(s.t), method, s.srv.URL+"/api/v1"+path, rd)
+	req, err := http.NewRequestWithContext(within(s.t), method, url, rd)
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	req.Header.Set("Authorization", "Bearer "+who)
+	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	for k, v := range headers {
 		req.Header.Set(k, v)
@@ -272,13 +283,13 @@ func (s *stack) api(who, method, path string, body any, headers map[string]strin
 	raw, _ := io.ReadAll(resp.Body)
 	if out != nil {
 		if resp.StatusCode >= 300 {
-			s.t.Fatalf("%s %s = %d: %s", method, path, resp.StatusCode, raw)
+			s.t.Fatalf("%s %s = %d: %s", method, url, resp.StatusCode, raw)
 		}
 		var env struct {
 			Data json.RawMessage `json:"data"`
 		}
 		if err := json.Unmarshal(raw, &env); err != nil || json.Unmarshal(env.Data, out) != nil {
-			s.t.Fatalf("%s %s: bad body %s", method, path, raw)
+			s.t.Fatalf("%s %s: bad body %s", method, url, raw)
 		}
 	}
 	return resp.StatusCode
@@ -295,6 +306,23 @@ func (s *stack) post(who string, conv uuid.UUID, key, content string) (postedMes
 	code := s.api(who, http.MethodPost, "/conversations/"+conv.String()+"/messages",
 		map[string]any{"content": content, "message_type": "text"},
 		map[string]string{messages.IdempotencyKeyHeader: key}, &m)
+	return m, code
+}
+
+// postAsAgent posts as the agent rt runs, through the runtime route. The
+// runtime's access token is exchanged from its refresh credential, as agenthub
+// does, and names the runtime; the agent id travels in the agent header.
+func (s *stack) postAsAgent(rt *registered, agent uuid.UUID, conv uuid.UUID, key, content string) (postedMessage, int) {
+	s.t.Helper()
+	tok, err := s.rts.Exchange(within(s.t), rt.RefreshCredential)
+	if err != nil {
+		s.t.Errorf("exchange runtime credential: %v", err)
+		return postedMessage{}, 0
+	}
+	var m postedMessage
+	code := s.call(tok.Token, http.MethodPost, s.srv.URL+"/v1/runtime/conversations/"+conv.String()+"/messages",
+		map[string]any{"content": content, "message_type": "text"},
+		map[string]string{messages.IdempotencyKeyHeader: key, runtimeauth.AgentHeader: agent.String()}, &m)
 	return m, code
 }
 

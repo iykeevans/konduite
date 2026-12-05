@@ -58,11 +58,16 @@ func NewService(repo Repository, convs Conversations) *Service {
 	return &Service{repo: repo, convs: convs}
 }
 
-// Post stores a message from p in the conversation. p must be a user who may
-// contribute to it; p becomes a participant if not one already. created is
-// false when p already posted with the same idempotency key, and the original
-// message is returned unchanged.
+// Post stores a message from p in the conversation. p is the sender: a user,
+// or an agent that participates in the conversation (its project grant is
+// checked too). A user who is not yet a participant joins; an agent must
+// already be one. created is false when p already posted with the same
+// idempotency key, and the original message is returned unchanged.
 func (s *Service) Post(ctx context.Context, p auth.Principal, conversationID uuid.UUID, in PostInput) (Message, bool, error) {
+	kind, ok := senderKind(p)
+	if !ok {
+		return Message{}, false, errs.NotFound("conversation not found")
+	}
 	if in.Type == "" {
 		in.Type = TypeText
 	}
@@ -71,7 +76,7 @@ func (s *Service) Post(ctx context.Context, p auth.Principal, conversationID uui
 	}
 	n := NewMessage{
 		ConversationID: conversationID,
-		Sender:         Sender{Kind: conversations.KindUser, ID: p.ID},
+		Sender:         Sender{Kind: kind, ID: p.ID},
 		IdempotencyKey: in.IdempotencyKey,
 		ParentID:       in.ParentID,
 		Type:           in.Type,
@@ -86,9 +91,6 @@ func (s *Service) Post(ctx context.Context, p auth.Principal, conversationID uui
 		return Message{}, false, err
 	}
 	notFound := errs.NotFound("conversation not found")
-	if p.Kind != auth.KindUser {
-		return Message{}, false, notFound
-	}
 	c, err := s.convs.Changeable(ctx, p, conversationID)
 	if err != nil {
 		return Message{}, false, err
@@ -104,6 +106,18 @@ func (s *Service) Post(ctx context.Context, p auth.Principal, conversationID uui
 		return Message{}, false, errs.IdempotencyKeyReused("Idempotency-Key was already used with a different message")
 	}
 	return m, created, err
+}
+
+// senderKind maps a principal to the participant kind it posts as. Other
+// kinds cannot post.
+func senderKind(p auth.Principal) (conversations.ParticipantKind, bool) {
+	switch p.Kind {
+	case auth.KindUser:
+		return conversations.KindUser, true
+	case auth.KindAgent:
+		return conversations.KindAgent, true
+	}
+	return "", false
 }
 
 func sameRequest(m Message, n NewMessage) bool {
