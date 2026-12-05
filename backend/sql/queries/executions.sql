@@ -85,3 +85,29 @@ JOIN agents a ON a.id = e.agent_id
 WHERE a.runtime_id = @runtime_id AND e.status = 'awaiting_approval'
 ORDER BY e.created_at, e.id
 LIMIT @row_limit;
+
+-- name: InsertExecutionCancel :one
+INSERT INTO execution_cancels (workspace_id, runtime_id, execution_id, message_id, agent_id)
+VALUES (@workspace_id, @runtime_id, @execution_id, @message_id, @agent_id)
+RETURNING *;
+
+-- name: ListUnackedExecutionCancels :many
+-- A runtime's cancels it has not acked, oldest first, keyset-paged on
+-- (created_at, id). Without include_sent it lists only cancels never sent on
+-- this connection; the connect pass sets it so every unacked one is resent.
+SELECT c.* FROM execution_cancels c
+WHERE c.runtime_id = @runtime_id
+  AND c.acked_at IS NULL
+  AND (@include_sent::boolean OR c.sent_at IS NULL)
+  AND (c.created_at, c.id) > (@after_created_at::timestamptz, @after_id::uuid)
+ORDER BY c.created_at, c.id
+LIMIT @row_limit;
+
+-- name: MarkExecutionCancelsSent :exec
+UPDATE execution_cancels
+SET sent_at = COALESCE(sent_at, now())
+WHERE id = ANY(@ids::uuid[]) AND runtime_id = @runtime_id AND acked_at IS NULL;
+
+-- name: AcknowledgeExecutionCancel :execrows
+UPDATE execution_cancels SET acked_at = now()
+WHERE id = @id AND runtime_id = @runtime_id AND acked_at IS NULL;

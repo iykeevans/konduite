@@ -18,7 +18,10 @@ import (
 	"github.com/iykeevans/konduite/packages/contracts"
 )
 
-const runtimeDecisionEvent = "runtime.decision"
+const (
+	runtimeDecisionEvent = "runtime.decision"
+	runtimeCancelEvent   = "runtime.cancel"
+)
 
 type postgresRepository struct {
 	pool *pgxpool.Pool
@@ -107,8 +110,14 @@ func (r postgresRepository) Transition(ctx context.Context, id uuid.UUID, to Sta
 			return nil
 		}
 		out, err = moveLocked(ctx, q, row, to)
-		changed = err == nil
-		return err
+		if err != nil {
+			return err
+		}
+		changed = true
+		if to == StatusCancelled && (from == StatusQueued || from == StatusRunning) {
+			return enqueueCancel(ctx, q, out)
+		}
+		return nil
 	})
 	return out, from, changed, err
 }
@@ -335,6 +344,40 @@ func enqueueDecision(ctx context.Context, q *store.Queries, run Execution, to St
 			MessageID:   run.MessageID.String(),
 			AgentID:     run.AgentID.String(),
 			Decision:    contracts.RuntimeDecisionDecision(outcome),
+		},
+	})
+	return err
+}
+
+// enqueueCancel tells the runtime of a run the user cancelled while it was
+// queued or running, so the runtime stops the adapter. The cancel row and its
+// wake-up event commit with the status change, and the row waits for the
+// runtime's ack, so a runtime that is offline gets it on reconnect.
+func enqueueCancel(ctx context.Context, q *store.Queries, run Execution) error {
+	rt, err := q.GetAgentRuntimeMode(ctx, run.AgentID)
+	if err != nil {
+		return fmt.Errorf("cancel runtime: %w", err)
+	}
+	row, err := q.InsertExecutionCancel(ctx, store.InsertExecutionCancelParams{
+		WorkspaceID: run.WorkspaceID, RuntimeID: rt.RuntimeID, ExecutionID: run.ID,
+		MessageID: run.MessageID, AgentID: run.AgentID,
+	})
+	if err != nil {
+		return fmt.Errorf("insert execution cancel: %w", err)
+	}
+	_, err = events.Enqueue(ctx, q, events.Event{
+		Type:        runtimeCancelEvent,
+		Version:     1,
+		WorkspaceID: run.WorkspaceID,
+		ProjectID:   run.ProjectID,
+		AggregateID: run.ID,
+		Subject:     deliveries.NotifySubject(rt.RuntimeID),
+		Data: contracts.RuntimeCancel{
+			RuntimeID:   rt.RuntimeID.String(),
+			CancelID:    row.ID.String(),
+			ExecutionID: run.ID.String(),
+			MessageID:   run.MessageID.String(),
+			AgentID:     run.AgentID.String(),
 		},
 	})
 	return err

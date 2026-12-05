@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/iykeevans/konduite/packages/contracts/schemas/frames/execution.cancel.v1.json",
+  "title": "ExecutionCancel",
+  "description": "A user's cancel of a run the runtime may be running or holding, pushed by the server. The frame id is the cancel row's id: it is stable across resends, so the runtime dedupes by it and acks it with runtime.event_ack. The runtime matches the run by message_id and agent_id, stops it if it is running or drops it if it is held, and then reports cancelled with execution.status. Ids only: a cancel never carries message content and never grants permission.",
+  "type": "object",
+  "required": ["execution_id", "message_id", "agent_id"],
+  "additionalProperties": false,
+  "properties": {
+    "execution_id": { "type": "string", "format": "uuid" },
+    "message_id": { "type": "string", "format": "uuid" },
+    "agent_id": { "type": "string", "format": "uuid" }
+  }
+}

@@ -25,6 +25,9 @@ const (
 	// FrameDecision is the server's push of an owner's approval or denial of
 	// a run the runtime holds. Its frame id is the decision row's id.
 	FrameDecision = "execution.decision"
+	// FrameCancel is the server's push of a user's cancel of a run the runtime
+	// may be running or holding. Its frame id is the cancel row's id.
+	FrameCancel = "execution.cancel"
 )
 
 // Approval stamp values, as the runtime hears them on a delivery.
@@ -166,4 +169,24 @@ func sameFrame(a, b *uuid.UUID) bool {
 		return a == b
 	}
 	return *a == *b
+}
+
+// CancelFrame builds the execution.cancel frame for one unacked cancel. The
+// frame id is the cancel's id, so every resend dedupes on the runtime.
+func CancelFrame(row store.ExecutionCancel) (contracts.Frame, error) {
+	raw, err := json.Marshal(contracts.ExecutionCancel{
+		ExecutionID: row.ExecutionID.String(),
+		MessageID:   row.MessageID.String(),
+		AgentID:     row.AgentID.String(),
+	})
+	if err != nil {
+		return contracts.Frame{}, err
+	}
+	return contracts.Frame{
+		ID:      row.ID.String(),
+		Type:    FrameCancel,
+		Version: 1,
+		SentAt:  time.Now().UTC(),
+		Data:    raw,
+	}, nil
 }

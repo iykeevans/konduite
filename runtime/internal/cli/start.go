@@ -108,7 +108,7 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 				return err
 			}
 
-			handler := in.Handler(map[string]bool{"message.deliver": true, "execution.decision": true},
+			handler := in.Handler(map[string]bool{"message.deliver": true, "execution.decision": true, "execution.cancel": true},
 				func(ctx context.Context, f contracts.Frame) error { return sup.Send(ctx, f) },
 				disp.Dispatch)
 			mode := contracts.RuntimeHelloApprovalModeRequired

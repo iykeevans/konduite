@@ -26,6 +26,7 @@ Every message is one text frame holding JSON that validates against `packages/co
 | server to runtime | `message.deliver` | One message for this runtime, with the delivery rows it covers. Carries content; the socket is authenticated and runtime-scoped. Each target carries `approval` (`auto` or `required`), the effective mode. |
 | server to runtime | `execution.status_ack` | Receipt for an `execution.status` frame (`event_id`). The runtime keeps a report until it arrives. |
 | server to runtime | `execution.decision` | An owner's approval or denial of a run the runtime holds. Ids and status only; the frame id is the decision's id. See Approvals. |
+| server to runtime | `execution.cancel` | A user's cancel of a run the runtime may be running or holding. Ids only; the frame id is the cancel's id. The runtime stops or drops the run and reports `cancelled`. See Cancel. |
 
 ## Lifecycle
 
@@ -105,3 +106,9 @@ The server records the run itself: when the router inserts a delivery for an age
 The runtime reports what happens to a run with `execution.status`: `running` when the adapter starts, then `succeeded`, `failed` or `cancelled` from its terminal event, `failed` when the adapter cannot start, and `cancelled` when it drops a hold that waited longer than `hold_ttl` (default 7 days). The server takes the runtime from the connection, applies the report to its state machine and answers `execution.status_ack`. A repeat, a report for no run, or one the state machine refuses is acked and changes nothing, so resending is safe. The runtime writes each report to its inbox before it sends it, deletes it on the ack, and resends what is left after every connect.
 
 The owner decides from the runtime with `agenthub approvals`, which calls `/v1/runtime/approvals` and `/v1/runtime/executions/{id}/approve|deny` with the runtime access token. The server acts as the runtime's registering user and `authz.Can` checks that user's current role.
+
+## Cancel
+
+A cancel the user makes on a queued or running run becomes an `execution.cancel` frame (`execution_id`, `message_id`, `agent_id`). The server sends it after the deliveries and decisions of the same pass and keeps it unacked until the runtime acks it, so every connect resends it: a runtime that was offline gets it on reconnect. The runtime matches the run by `(message_id, agent_id)`. A running adapter has its context canceled, once; a held delivery is dropped without running. Either way the runtime reports `cancelled` with `execution.status`, and the server treats that as a no-op when it already has the status. A cancel for a run the runtime does not hold is acked and ignored. A run cancelled while awaiting approval gets the denial decision instead, as before.
+
+A run created `queued` at routing time gets an `approved` decision as well. If the workspace or runtime mode flips to `required` before the delivery is pushed, the runtime holds it and that decision releases it; otherwise the decision finds no held run and is ignored.
