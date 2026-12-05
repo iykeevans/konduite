@@ -3386,6 +3386,95 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /v1/runtime/conversations/{id}/messages:
+    post:
+      tags: [Agent routes]
+      summary: Post a message as the agent (POST /api/v1/conversations/{id}/messages).
+      description: &agentRoute |
+        Agent route. Same handler, body, `Idempotency-Key` rules and responses as the user
+        route named in the summary, but authenticated with a runtime access token plus
+        `X-Agent-ID`. The agent principal is minted only from those two, and the agent must
+        belong to the token's runtime and workspace (else 404 `agent not found`). `authz.Can`
+        then limits the agent to `project.view` and `project.contribute` on projects it is
+        granted, and to conversations it participates in. Used by `agenthub mcp`.
+      security: [{ runtimeAuth: [] }]
+      parameters: &agentParams
+        - { name: X-Agent-ID, in: header, required: true, schema: { type: string, format: uuid }, description: The agent to act as. }
+      responses: &agentResponses
+        "2XX": { description: As the user route. }
+        "401": { description: "Missing, invalid or revoked runtime access token.", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "403": { description: "The agent cannot do this in the project.", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "404": { description: "Unknown agent, or the agent cannot see the resource.", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+    get:
+      tags: [Agent routes]
+      summary: Read messages as the agent (GET /api/v1/conversations/{id}/messages).
+      description: *agentRoute
+      security: [{ runtimeAuth: [] }]
+      parameters: *agentParams
+      responses: *agentResponses
+  /v1/runtime/projects/{projectID}/tasks:
+    post:
+      tags: [Agent routes]
+      summary: Create a task as the agent (POST /api/v1/projects/{projectId}/tasks).
+      description: *agentRoute
+      security: [{ runtimeAuth: [] }]
+      parameters: *agentParams
+      responses: *agentResponses
+    get:
+      tags: [Agent routes]
+      summary: List tasks as the agent (GET /api/v1/projects/{projectId}/tasks).
+      description: *agentRoute
+      security: [{ runtimeAuth: [] }]
+      parameters: *agentParams
+      responses: *agentResponses
+  /v1/runtime/tasks/{taskID}:
+    patch:
+      tags: [Agent routes]
+      summary: Update a task as the agent (PATCH /api/v1/tasks/{taskId}).
+      description: *agentRoute
+      security: [{ runtimeAuth: [] }]
+      parameters: *agentParams
+      responses: *agentResponses
+  /v1/runtime/projects/{projectID}/blockers:
+    post:
+      tags: [Agent routes]
+      summary: Raise a blocker as the agent (POST /api/v1/projects/{projectId}/blockers).
+      description: *agentRoute
+      security: [{ runtimeAuth: [] }]
+      parameters: *agentParams
+      responses: *agentResponses
+  /v1/runtime/blockers/{blockerID}/resolve:
+    post:
+      tags: [Agent routes]
+      summary: Resolve a blocker as the agent (POST /api/v1/blockers/{blockerId}/resolve).
+      description: *agentRoute
+      security: [{ runtimeAuth: [] }]
+      parameters: *agentParams
+      responses: *agentResponses
+  /v1/runtime/projects/{projectID}/decisions:
+    post:
+      tags: [Agent routes]
+      summary: Open a decision as the agent (POST /api/v1/projects/{projectId}/decisions).
+      description: *agentRoute
+      security: [{ runtimeAuth: [] }]
+      parameters: *agentParams
+      responses: *agentResponses
+  /v1/runtime/decisions/{decisionID}/proposals:
+    post:
+      tags: [Agent routes]
+      summary: Propose an option as the agent (POST /api/v1/decisions/{decisionId}/proposals).
+      description: *agentRoute
+      security: [{ runtimeAuth: [] }]
+      parameters: *agentParams
+      responses: *agentResponses
+  /v1/runtime/decisions/{decisionID}/resolution:
+    post:
+      tags: [Agent routes]
+      summary: Resolve a decision as the agent (POST /api/v1/decisions/{decisionId}/resolution).
+      description: *agentRoute
+      security: [{ runtimeAuth: [] }]
+      parameters: *agentParams
+      responses: *agentResponses
 components:
   securitySchemes:
     bearerAuth:

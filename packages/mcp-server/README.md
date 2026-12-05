@@ -38,3 +38,26 @@ agent, using its runtime's credential.
 
 The added routes mount the existing handlers behind `runtimeauth.Middleware`, so
 validation, idempotency and authz are the user routes' own.
+
+`propose_decision` opens the decision and then adds each option in its own
+request. If an option fails, the error names the decision that now exists.
+
+## Use
+
+Log in once (`agenthub login`), then point the agent's MCP configuration at the
+command. For example, in a `.mcp.json`:
+
+```json
+{ "mcpServers": { "konduite": { "command": "agenthub", "args": ["mcp", "--agent", "claude_code/claude"] } } }
+```
+
+`--agent` is an agent id or `provider/name` (see `agenthub agents list`). The
+agent needs a project grant (`project.view`, `project.contribute`) and, for
+messages, to be a participant of the conversation.
+
+## Library
+
+`mcpserver.New(&mcpserver.Client{BaseURL, AgentID, Token}, version)` returns an
+`*mcp.Server`; `mcpserver.Serve` runs it over stdio. `Token` is a
+`func(ctx) (string, error)` returning a runtime access token. The package never
+reads the keychain; `agenthub mcp` supplies the token.
