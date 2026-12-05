@@ -308,6 +308,66 @@ func TestForwardsOnlyAllowedEventsOfWorkspacesTheUserBelongsTo(t *testing.T) {
 	}
 }
 
+func TestForwardsEveryAllowListedType(t *testing.T) {
+	cases := []struct {
+		typ     string
+		project bool
+	}{
+		{"message.created", false},
+		{"runtime.connected", false},
+		{"runtime.disconnected", false},
+		{"task.created", true},
+		{"task.updated", true},
+		{"task.assigned", true},
+		{"blocker.created", true},
+		{"blocker.resolved", true},
+		{"decision.created", true},
+		{"decision.resolved", true},
+		{"agent_session.created", false},
+		{"agent_session.updated", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.typ, func(t *testing.T) {
+			e := setup(t, nil)
+			e.az.mu.Lock()
+			e.az.projects[e.pj] = true
+			e.az.mu.Unlock()
+			c := e.connect(t)
+
+			var pj *uuid.UUID
+			if tc.project {
+				pj = &e.pj
+			}
+			var other *uuid.UUID
+			if tc.project {
+				o := uuid.New()
+				other = &o
+			}
+			e.bus.publish(eventMsg(tc.typ, uuid.New(), other)) // a project the user cannot view: skipped
+			want := eventMsg(tc.typ, e.ws, pj)
+			e.bus.publish(want)
+			if f := read(t, c); f.Event.ID != want.MsgID || f.Event.Type != tc.typ {
+				t.Fatalf("frame = %+v, want %s", f, want.MsgID)
+			}
+		})
+	}
+}
+
+func TestDropsTypesOffTheAllowList(t *testing.T) {
+	for _, typ := range []string{"runtime.deliver", "runtime.revoked", "message.acknowledged", "integration.event_received", "agent.access.granted", "task.deleted", "execution.started"} {
+		t.Run(typ, func(t *testing.T) {
+			e := setup(t, nil)
+			c := e.connect(t)
+			e.bus.publish(eventMsg(typ, e.ws, nil))
+			want := eventMsg("message.created", e.ws, nil)
+			e.bus.publish(want)
+			if f := read(t, c); f.Event.ID != want.MsgID {
+				t.Fatalf("%s was forwarded: %+v", typ, f)
+			}
+		})
+	}
+}
+
 func TestForwardsTheEnvelopeUnchanged(t *testing.T) {
 	e := setup(t, nil)
 	c := e.connect(t)
