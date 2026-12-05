@@ -61,7 +61,8 @@ const (
 	DeadLetterReplayed = "deadletter.replayed"
 )
 
-// Reserved for the approval and execution tickets; nothing emits them yet.
+// Approval decisions (SEC-006) are written with the status change. The
+// execution kinds and approval.requested are reserved and nothing emits them yet.
 const (
 	ApprovalRequested  = "approval.requested"
 	ApprovalGranted    = "approval.granted"

@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/iykeevans/konduite/backend/internal/audit"
 	"github.com/iykeevans/konduite/backend/internal/events"
 	"github.com/iykeevans/konduite/backend/internal/platform/db"
 	"github.com/iykeevans/konduite/backend/internal/store"
@@ -36,7 +37,7 @@ func (r postgresRepository) Start(ctx context.Context, n NewExecution) (Executio
 			MessageID:      n.MessageID,
 			AgentID:        n.AgentID,
 			CorrelationID:  n.CorrelationID,
-			Status:         string(StatusQueued),
+			Status:         string(n.Status),
 			RequestedBy:    n.RequestedBy,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -57,7 +58,7 @@ func (r postgresRepository) Start(ctx context.Context, n NewExecution) (Executio
 		created = true
 		out = fromRow(row)
 		if err := q.InsertAgentExecutionEvent(ctx, store.InsertAgentExecutionEventParams{
-			ExecutionID: out.ID, Seq: 1, FromStatus: nil, ToStatus: string(StatusQueued),
+			ExecutionID: out.ID, Seq: 1, FromStatus: nil, ToStatus: string(out.Status),
 		}); err != nil {
 			return fmt.Errorf("insert execution event: %w", err)
 		}
@@ -84,48 +85,17 @@ func (r postgresRepository) Transition(ctx context.Context, id uuid.UUID, to Sta
 	var changed bool
 	err := db.WithTx(ctx, r.pool, func(ctx context.Context, tx pgx.Tx) error {
 		q := store.New(tx)
-		row, err := q.GetAgentExecutionForUpdate(ctx, id)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
-		}
+		row, err := lockExecution(ctx, q, id)
 		if err != nil {
-			return fmt.Errorf("lock execution: %w", err)
+			return err
 		}
 		from = Status(row.Status)
 		if from == to {
 			out = fromRow(row)
 			return nil
 		}
-		if err := Transition(from, to); err != nil {
-			return err
-		}
-		now := time.Now()
-		var started, finished *time.Time
-		if to == StatusRunning {
-			started = &now
-		}
-		if to.IsTerminal() {
-			finished = &now
-		}
-		next, err := q.UpdateAgentExecutionStatus(ctx, store.UpdateAgentExecutionStatusParams{
-			ID: id, Status: string(to), StartedAt: started, FinishedAt: finished,
-		})
-		if err != nil {
-			return fmt.Errorf("update execution: %w", err)
-		}
-		seq, err := q.NextAgentExecutionSeq(ctx, id)
-		if err != nil {
-			return fmt.Errorf("next execution seq: %w", err)
-		}
-		fromStatus := string(from)
-		if err := q.InsertAgentExecutionEvent(ctx, store.InsertAgentExecutionEventParams{
-			ExecutionID: id, Seq: seq, FromStatus: &fromStatus, ToStatus: string(to),
-		}); err != nil {
-			return fmt.Errorf("insert execution event: %w", err)
-		}
-		out = fromRow(next)
-		changed = true
-		_, err = events.Enqueue(ctx, q, UpdatedEvent(out, from))
+		out, err = moveLocked(ctx, q, row, to)
+		changed = err == nil
 		return err
 	})
 	return out, from, changed, err
@@ -137,6 +107,98 @@ func (r postgresRepository) AgentProvider(ctx context.Context, agentID uuid.UUID
 		return "", err
 	}
 	return agent.Provider, nil
+}
+
+func (r postgresRepository) Decide(ctx context.Context, id uuid.UUID, d Decision, actor uuid.UUID) (Execution, bool, error) {
+	var out Execution
+	var changed bool
+	err := db.WithTx(ctx, r.pool, func(ctx context.Context, tx pgx.Tx) error {
+		q := store.New(tx)
+		row, err := lockExecution(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		from := Status(row.Status)
+		if !d.Allows(from) {
+			return ErrDecisionNotAllowed
+		}
+		if from == d.To {
+			out = fromRow(row)
+			return nil
+		}
+		out, err = moveLocked(ctx, q, row, d.To)
+		if err != nil {
+			return err
+		}
+		changed = true
+		return audit.Write(ctx, q, audit.Entry{
+			WorkspaceID: out.WorkspaceID,
+			Actor:       audit.Actor{Type: audit.ActorUser, ID: actor},
+			Action:      d.Action,
+			Resource:    audit.Resource{Type: "agent_execution", ID: out.ID},
+			Metadata:    map[string]any{"agent_id": out.AgentID.String(), "message_id": out.MessageID.String()},
+		})
+	})
+	return out, changed, err
+}
+
+func (r postgresRepository) Mode(ctx context.Context, workspaceID uuid.UUID) (Mode, error) {
+	mode, err := store.New(r.pool).GetExecutionPolicyMode(ctx, workspaceID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ModeRequired, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return Mode(mode), nil
+}
+
+func lockExecution(ctx context.Context, q *store.Queries, id uuid.UUID) (store.AgentExecution, error) {
+	row, err := q.GetAgentExecutionForUpdate(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return store.AgentExecution{}, ErrNotFound
+	}
+	if err != nil {
+		return store.AgentExecution{}, fmt.Errorf("lock execution: %w", err)
+	}
+	return row, nil
+}
+
+// moveLocked applies one status change to a row the caller has locked. It
+// writes the row, its history and the updated event.
+func moveLocked(ctx context.Context, q *store.Queries, row store.AgentExecution, to Status) (Execution, error) {
+	id := row.ID
+	from := Status(row.Status)
+	if err := Transition(from, to); err != nil {
+		return Execution{}, err
+	}
+	now := time.Now()
+	var started, finished *time.Time
+	if to == StatusRunning {
+		started = &now
+	}
+	if to.IsTerminal() {
+		finished = &now
+	}
+	next, err := q.UpdateAgentExecutionStatus(ctx, store.UpdateAgentExecutionStatusParams{
+		ID: id, Status: string(to), StartedAt: started, FinishedAt: finished,
+	})
+	if err != nil {
+		return Execution{}, fmt.Errorf("update execution: %w", err)
+	}
+	seq, err := q.NextAgentExecutionSeq(ctx, id)
+	if err != nil {
+		return Execution{}, fmt.Errorf("next execution seq: %w", err)
+	}
+	fromStatus := string(from)
+	if err := q.InsertAgentExecutionEvent(ctx, store.InsertAgentExecutionEventParams{
+		ExecutionID: id, Seq: seq, FromStatus: &fromStatus, ToStatus: string(to),
+	}); err != nil {
+		return Execution{}, fmt.Errorf("insert execution event: %w", err)
+	}
+	out := fromRow(next)
+	_, err = events.Enqueue(ctx, q, UpdatedEvent(out, from))
+	return out, err
 }
 
 func (r postgresRepository) Events(ctx context.Context, id uuid.UUID, afterSeq int32, limit int) ([]Event, error) {

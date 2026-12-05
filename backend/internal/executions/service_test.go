@@ -22,6 +22,7 @@ type fixture struct {
 	withAgent bool
 	msgType   messages.Type
 	repo      *fakeRepo
+	az        *fakeAuthz
 	svc       *Service
 }
 
@@ -45,7 +46,8 @@ func newFixtureWith(t *testing.T, access string, opts ...Option) *fixture {
 	}
 	convs := &fakeConvs{f: f}
 	msgs := &fakeMsgs{f: f}
-	f.svc = NewService(f.repo, convs, msgs, opts...)
+	f.az = &fakeAuthz{role: "owner"}
+	f.svc = NewService(f.repo, convs, msgs, f.az, opts...)
 	return f
 }
 
@@ -97,6 +99,36 @@ type fakeRepo struct {
 	receipt     *Receipt
 	provider    string
 	providerErr error
+	// mode is the workspace policy; empty means no row (required).
+	mode Mode
+	// decisions records the audit kinds written by Decide, in order.
+	decisions []string
+}
+
+func (r *fakeRepo) Mode(context.Context, uuid.UUID) (Mode, error) {
+	if r.mode == "" {
+		return ModeRequired, nil
+	}
+	return r.mode, nil
+}
+
+func (r *fakeRepo) Decide(_ context.Context, id uuid.UUID, d Decision, _ uuid.UUID) (Execution, bool, error) {
+	e, ok := r.rows[id]
+	if !ok {
+		return Execution{}, false, ErrNotFound
+	}
+	if !d.Allows(e.Status) {
+		return Execution{}, false, ErrDecisionNotAllowed
+	}
+	if e.Status == d.To {
+		return e, false, nil
+	}
+	from := e.Status
+	e.Status = d.To
+	r.rows[id] = e
+	r.history[id] = append(r.history[id], Event{Seq: int32(len(r.history[id]) + 1), From: &from, To: d.To, OccurredAt: time.Now()}) //nolint:gosec // test history is tiny
+	r.decisions = append(r.decisions, d.Action)
+	return e, true, nil
 }
 
 func newFakeRepo() *fakeRepo {
@@ -112,10 +144,10 @@ func (r *fakeRepo) Start(_ context.Context, n NewExecution) (Execution, bool, er
 	e := Execution{
 		ID: uuid.New(), WorkspaceID: n.WorkspaceID, ConversationID: n.ConversationID,
 		MessageID: n.MessageID, AgentID: n.AgentID, CorrelationID: n.CorrelationID,
-		Status: StatusQueued, RequestedBy: n.RequestedBy, CreatedAt: time.Now(), UpdatedAt: time.Now(),
+		Status: n.Status, RequestedBy: n.RequestedBy, CreatedAt: time.Now(), UpdatedAt: time.Now(),
 	}
 	r.rows[e.ID] = e
-	r.history[e.ID] = []Event{{Seq: 1, To: StatusQueued, OccurredAt: e.CreatedAt}}
+	r.history[e.ID] = []Event{{Seq: 1, To: n.Status, OccurredAt: e.CreatedAt}}
 	return e, true, nil
 }
 
@@ -334,6 +366,9 @@ func TestCancelUnknownIsNotFound(t *testing.T) {
 func TestEventsReturnsHistoryAfterSeq(t *testing.T) {
 	f := newFixture(t, "contribute")
 	e := f.start(t)
+	if _, _, err := f.repo.Decide(context.Background(), e.ID, ApproveDecision, f.user.ID); err != nil {
+		t.Fatalf("setup approve err = %v", err)
+	}
 	if _, _, _, err := f.repo.Transition(context.Background(), e.ID, StatusRunning); err != nil {
 		t.Fatalf("setup Transition err = %v", err)
 	}
@@ -341,7 +376,7 @@ func TestEventsReturnsHistoryAfterSeq(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Events err = %v", err)
 	}
-	if len(got) != 1 || got[0].To != StatusRunning {
+	if len(got) != 2 || got[0].To != StatusQueued || got[1].To != StatusRunning {
 		t.Fatalf("Events = %+v, want one running row", got)
 	}
 }

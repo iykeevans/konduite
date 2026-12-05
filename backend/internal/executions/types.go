@@ -8,12 +8,17 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/iykeevans/konduite/backend/internal/auth"
+	"github.com/iykeevans/konduite/backend/internal/authz"
 	"github.com/iykeevans/konduite/backend/internal/conversations"
 	"github.com/iykeevans/konduite/backend/internal/messages"
 )
 
 // ErrNotFound is returned by Repository for an unknown execution.
 var ErrNotFound = errors.New("executions: not found")
+
+// ErrDecisionNotAllowed is returned by Repository.Decide when the run is in a
+// state the decision cannot change.
+var ErrDecisionNotAllowed = errors.New("executions: decision not allowed")
 
 // Execution is one agent's run on one task message.
 type Execution struct {
@@ -48,7 +53,7 @@ type Receipt struct {
 	AcknowledgedAt *time.Time
 }
 
-// NewExecution is a run to store, queued.
+// NewExecution is a run to store. Status is queued or awaiting_approval.
 type NewExecution struct {
 	WorkspaceID    uuid.UUID
 	ProjectID      *uuid.UUID
@@ -56,6 +61,7 @@ type NewExecution struct {
 	MessageID      uuid.UUID
 	AgentID        uuid.UUID
 	CorrelationID  uuid.UUID
+	Status         Status
 	RequestedBy    uuid.UUID
 }
 
@@ -77,6 +83,19 @@ type Repository interface {
 	// Receipt returns the delivery state for the agent, nil when the agent
 	// was never a recipient of the message.
 	Receipt(ctx context.Context, messageID, agentID uuid.UUID) (*Receipt, error)
+	// Mode returns the workspace's approval mode, required when it has none.
+	Mode(ctx context.Context, workspaceID uuid.UUID) (Mode, error)
+	// Decide applies an approval decision by actor to the run. It writes the
+	// status change, its history row, the outbox event and the audit row in one
+	// transaction. changed is false, and nothing is written, when the run is
+	// already in the decision's target status. A run in any other state gives
+	// ErrDecisionNotAllowed.
+	Decide(ctx context.Context, id uuid.UUID, d Decision, actor uuid.UUID) (e Execution, changed bool, err error)
+}
+
+// Authorizer decides what the caller may do. *authz.Authorizer satisfies it.
+type Authorizer interface {
+	Can(ctx context.Context, p auth.Principal, action authz.Action, r authz.Resource) error
 }
 
 // Conversations resolves conversations for the caller. *conversations.Service

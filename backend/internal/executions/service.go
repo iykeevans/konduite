@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/iykeevans/konduite/backend/internal/auth"
+	"github.com/iykeevans/konduite/backend/internal/authz"
 	"github.com/iykeevans/konduite/backend/internal/conversations"
 	"github.com/iykeevans/konduite/backend/internal/messages"
 	"github.com/iykeevans/konduite/backend/internal/platform/errs"
@@ -25,14 +26,20 @@ type Service struct {
 	repo    Repository
 	convs   Conversations
 	msgs    Messages
+	az      Authorizer
 	metrics *metrics
 }
 
-// NewService returns a Service storing executions in repo.
-func NewService(repo Repository, convs Conversations, msgs Messages, opts ...Option) *Service {
+// NewService returns a Service storing executions in repo. az decides the
+// approvals.
+func NewService(repo Repository, convs Conversations, msgs Messages, az Authorizer, opts ...Option) *Service {
 	o := newOptions(opts...)
-	return &Service{repo: repo, convs: convs, msgs: msgs, metrics: newMetrics(o.meterProvider)}
+	return &Service{repo: repo, convs: convs, msgs: msgs, az: az, metrics: newMetrics(o.meterProvider)}
 }
+
+// runtimeModeUnreported is the runtime's local mode as the server sees it.
+// Runtimes do not report it yet, so the effective mode is always required.
+const runtimeModeUnreported Mode = ""
 
 // Start queues an execution of the agent on the message. created is false
 // and the stored execution is returned when that agent already has one for
@@ -72,6 +79,10 @@ func (s *Service) Start(ctx context.Context, p auth.Principal, in StartInput) (E
 	if !isParticipant(conv, in.AgentID) {
 		return Execution{}, false, errs.Invalid("invalid execution", map[string]string{"agent_id": "must be a participant of the conversation"})
 	}
+	workspaceMode, err := s.repo.Mode(ctx, conv.WorkspaceID)
+	if err != nil {
+		return Execution{}, false, err
+	}
 	e, created, err := s.repo.Start(ctx, NewExecution{
 		WorkspaceID:    conv.WorkspaceID,
 		ProjectID:      conv.ProjectID,
@@ -79,12 +90,49 @@ func (s *Service) Start(ctx context.Context, p auth.Principal, in StartInput) (E
 		MessageID:      msg.ID,
 		AgentID:        in.AgentID,
 		CorrelationID:  uuid.New(),
+		Status:         InitialStatus(Effective(workspaceMode, runtimeModeUnreported)),
 		RequestedBy:    p.ID,
 	})
 	if err == nil && created {
 		s.observeStarted(ctx, e)
 	}
 	return e, created, err
+}
+
+// Approve releases a run waiting for approval to the runtime. Only a
+// workspace owner or admin may approve.
+func (s *Service) Approve(ctx context.Context, p auth.Principal, id uuid.UUID) (Execution, error) {
+	return s.decide(ctx, p, id, ApproveDecision)
+}
+
+// Deny cancels a run waiting for approval. Only a workspace owner or admin may
+// deny.
+func (s *Service) Deny(ctx context.Context, p auth.Principal, id uuid.UUID) (Execution, error) {
+	return s.decide(ctx, p, id, DenyDecision)
+}
+
+func (s *Service) decide(ctx context.Context, p auth.Principal, id uuid.UUID, d Decision) (Execution, error) {
+	e, err := s.readable(ctx, p, id)
+	if err != nil {
+		return Execution{}, err
+	}
+	if err := s.az.Can(ctx, p, authz.ActionApproveExecution, authz.Workspace(e.WorkspaceID)); err != nil {
+		if isNotFound(err) {
+			return Execution{}, errs.NotFound("execution not found")
+		}
+		return Execution{}, err
+	}
+	updated, changed, err := s.repo.Decide(ctx, id, d, p.ID)
+	if errors.Is(err, ErrDecisionNotAllowed) {
+		return Execution{}, errs.Conflict("execution is not awaiting approval")
+	}
+	if err != nil {
+		return Execution{}, asExecutionNotFound(err)
+	}
+	if changed {
+		s.observeTransition(ctx, updated, StatusAwaitingApproval)
+	}
+	return updated, nil
 }
 
 // Get returns the execution and its receipt state if p may read its

@@ -221,3 +221,27 @@ func TestARefusedTransitionIsNotCounted(t *testing.T) {
 		t.Fatalf("completed = %d, want 0 for a refused cancel", got)
 	}
 }
+
+func TestApproveAndDenyRecordTheApprovalWait(t *testing.T) {
+	tests := []struct {
+		name    string
+		decide  func(*fixture, Execution) error
+		outcome string
+	}{
+		{"approve", func(f *fixture, e Execution) error { _, err := f.svc.Approve(t.Context(), f.user, e.ID); return err }, outcomeApproved},
+		{"deny", func(f *fixture, e Execution) error { _, err := f.svc.Deny(t.Context(), f.user, e.ID); return err }, outcomeCancelled},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f, r := newMetricsFixture(t)
+			e := f.start(t)
+			if err := tt.decide(f, e); err != nil {
+				t.Fatal(err)
+			}
+			got := seriesCount(t, r, "konduite.execution.approval_wait", map[string]string{"provider": "claude", "outcome": tt.outcome})
+			if got != 1 {
+				t.Fatalf("approval_wait samples = %d, want 1", got)
+			}
+		})
+	}
+}

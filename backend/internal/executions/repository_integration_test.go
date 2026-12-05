@@ -63,6 +63,7 @@ func newExecution(f fixture) executions.NewExecution {
 		MessageID:      f.message.ID,
 		AgentID:        f.agent,
 		CorrelationID:  uuid.New(),
+		Status:         executions.StatusQueued,
 		RequestedBy:    f.owner,
 	}
 }

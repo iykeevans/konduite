@@ -68,8 +68,8 @@ func TestGetReturnsExecutionWithReceiptSlot(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := envelope.Data
-	if got["status"] != string(StatusQueued) {
-		t.Errorf("status = %v, want queued", got["status"])
+	if got["status"] != string(StatusAwaitingApproval) {
+		t.Errorf("status = %v, want awaiting_approval", got["status"])
 	}
 	if _, ok := got["receipt"]; !ok {
 		t.Error("response has no receipt key")
@@ -94,9 +94,61 @@ func TestCancelReturns409WhenFinished(t *testing.T) {
 	}
 }
 
+func TestApproveAndDenyRoutes(t *testing.T) {
+	tests := []struct {
+		name   string
+		path   string
+		role   string
+		status int
+		want   Status
+	}{
+		{"owner approves", "approve", "owner", http.StatusOK, StatusQueued},
+		{"owner denies", "deny", "owner", http.StatusOK, StatusCancelled},
+		{"member is refused", "approve", "member", http.StatusForbidden, ""},
+		{"non-member looks missing", "approve", "none", http.StatusNotFound, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t, "contribute")
+			e := f.start(t)
+			f.az.role = tt.role
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/executions/"+e.ID.String()+"/"+tt.path, nil)
+			rec := serve(routerFor(f), withUser(f, req))
+			if rec.Code != tt.status {
+				t.Fatalf("status = %d, want %d", rec.Code, tt.status)
+			}
+			if tt.want == "" {
+				return
+			}
+			var envelope struct {
+				Data map[string]any `json:"data"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &envelope); err != nil {
+				t.Fatal(err)
+			}
+			if envelope.Data["status"] != string(tt.want) {
+				t.Fatalf("status = %v, want %s", envelope.Data["status"], tt.want)
+			}
+		})
+	}
+}
+
+func TestApproveAfterDenyIs409(t *testing.T) {
+	f := newFixture(t, "contribute")
+	e := f.start(t)
+	f.setStatus(e.ID, StatusCancelled)
+	rec := serve(routerFor(f), withUser(f, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/executions/"+e.ID.String()+"/approve", nil)))
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409", rec.Code)
+	}
+}
+
 func TestEventsPagingAndParamValidation(t *testing.T) {
 	f := newFixture(t, "contribute")
 	e := f.start(t)
+	if _, _, err := f.repo.Decide(t.Context(), e.ID, ApproveDecision, f.user.ID); err != nil {
+		t.Fatal(err)
+	}
 	for _, to := range []Status{StatusRunning, StatusSucceeded} {
 		if _, _, _, err := f.repo.Transition(t.Context(), e.ID, to); err != nil {
 			t.Fatal(err)

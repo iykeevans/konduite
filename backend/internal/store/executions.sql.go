@@ -93,6 +93,17 @@ func (q *Queries) GetAgentExecutionForUpdate(ctx context.Context, id uuid.UUID) 
 	return i, err
 }
 
+const getExecutionPolicyMode = `-- name: GetExecutionPolicyMode :one
+SELECT mode FROM execution_policies WHERE workspace_id = $1
+`
+
+func (q *Queries) GetExecutionPolicyMode(ctx context.Context, workspaceID uuid.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, getExecutionPolicyMode, workspaceID)
+	var mode string
+	err := row.Scan(&mode)
+	return mode, err
+}
+
 const getExecutionReceipt = `-- name: GetExecutionReceipt :one
 SELECT status, acknowledged_at FROM message_deliveries
 WHERE message_id = $1 AND recipient_id = $2
