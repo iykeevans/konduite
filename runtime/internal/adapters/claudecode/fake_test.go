@@ -88,7 +88,7 @@ func newFakeProcess(lines []string, hang, ignoreInt bool, exitErr error) *fakePr
 	p := &fakeProcess{pr: pr, ignoreInt: ignoreInt, exitErr: exitErr, end: make(chan struct{}), exited: make(chan struct{})}
 	go func() {
 		defer close(p.exited)
-		defer pw.Close()
+		defer func() { _ = pw.Close() }()
 		for _, l := range lines {
 			if _, err := io.WriteString(pw, l+"\n"); err != nil {
 				return
