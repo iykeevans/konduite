@@ -55,6 +55,11 @@ const (
 	ProjectAgentRevoked            = "project.agent_revoked"
 )
 
+// Platform-scope actions: written with WritePlatform, no workspace.
+const (
+	DeadLetterReplayed = "deadletter.replayed"
+)
+
 // Reserved for the approval and execution tickets; nothing emits them yet.
 const (
 	ApprovalRequested  = "approval.requested"
@@ -89,5 +94,6 @@ func All() []string {
 		ProjectAgentGranted, ProjectAgentPermissionsChanged, ProjectAgentRevoked, ApprovalRequested, ApprovalGranted, ApprovalDenied,
 		ExecutionStarted, ExecutionCompleted, ExecutionCancelled,
 		ConversationCreated, ConversationParticipantAdded, ConversationParticipantRemoved,
+		DeadLetterReplayed,
 	}
 }
