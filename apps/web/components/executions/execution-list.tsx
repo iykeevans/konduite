@@ -4,9 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useRef } from "react";
 import type { Execution } from "@/lib/api/execution-types";
-import { requestSocketTicket } from "@/app/workspaces/[workspaceId]/executions/actions";
 import { StatusBadge } from "./status-badge";
-import { useDashboardEvents } from "./use-dashboard-events";
+import { useDashboardSocket } from "@/lib/realtime/use-dashboard-socket";
 
 // The socket only says "something changed"; the list is refetched from the
 // API (server component refresh) so filters and authorization stay server-side.
@@ -28,10 +27,10 @@ export function ExecutionList({
     router.refresh();
   }, [router]);
 
-  const conn = useDashboardEvents({
-    getTicket: requestSocketTicket,
+  const conn = useDashboardSocket({
+    eventFilter: (type) => type.startsWith("execution."),
     onEvent: (e) => {
-      if (e.workspace_id === workspaceId && e.type.startsWith("execution.")) refresh();
+      if (e.workspace_id === workspaceId) refresh();
     },
     onReconnect: refresh,
   });
@@ -39,7 +38,7 @@ export function ExecutionList({
   return (
     <div className="flex flex-col gap-2">
       <p className="text-xs text-zinc-500">
-        {conn === "live"
+        {conn === "open"
           ? "Live"
           : conn === "unconfigured"
             ? "Live updates are off (NEXT_PUBLIC_KONDUITE_WS_URL not set)"
