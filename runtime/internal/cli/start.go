@@ -95,6 +95,7 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 						Token:     token,
 						Hello:     hello,
 						Handler:   handler,
+						InFlight:  disp.InFlight,
 					})
 					if err != nil {
 						return nil, err
