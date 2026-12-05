@@ -18,4 +18,4 @@ Decided in ADP-001, 2026-12-05. Code: `runtime/internal/adapters/{adapter,input}
 - **`InputFromDeliver(frame, target)`** is pure and builds one `AgentInput` per agent target of a `message.deliver` frame (one execution per agent). Runtime targets, missing ids and unknown message types are errors. Wiring the dispatcher is ADP-006/RT-006.
 - **Content is untrusted and never logged**, same for session titles.
 - **Every adapter runs `adaptertest.Run(t, newAdapter)`** in its own tests. Add new rules there, not per adapter.
-- Open: the runtime must map a delivery's agent uuid to provider and name; it does not know agent ids yet.
+- The runtime maps a delivery's agent uuid to provider and name with `agentmap` ([[runtime-agent-id-mapping]]).

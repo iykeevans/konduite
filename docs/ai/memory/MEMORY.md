@@ -30,3 +30,4 @@ Read this index at task startup, then load the notes relevant to the work. Proje
 - [Audit logs](audit-logs.md) — audit.Write, allowed metadata, append-only trigger, owner/admin read API.
 - [Delivery sweeper](delivery-sweeper.md) — worker retries unacked deliveries and fails stale ones: attempts, TTL, late-ack revival.
 - [Runtime reconnection](runtime-reconnection.md) — agenthub start supervisor, backoff, which close codes stop it.
+- [Runtime agent id mapping](runtime-agent-id-mapping.md) — deliver recipient agent uuid → (provider, name) via a runtime-side cache over GET /v1/runtime/agents, refresh on miss; frame schema unchanged.
