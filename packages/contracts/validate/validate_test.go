@@ -82,6 +82,11 @@ func TestFrame(t *testing.T) {
 		{name: "deliver content too long", raw: frame("message.deliver", 1, strings.Replace(deliver, `"content":"hi"`, `"content":"`+strings.Repeat("x", 65537)+`"`, 1)), wantErr: true},
 		{name: "ack missing event id", raw: frame("runtime.event_ack", 1, `{}`), wantErr: true},
 		{name: "ack event id not a uuid", raw: frame("runtime.event_ack", 1, `{"event_id":"42"}`), wantErr: true},
+		{name: "reconcile with nothing in flight", raw: frame("runtime.reconcile", 1, `{"in_flight":[]}`)},
+		{name: "reconcile with frame ids", raw: frame("runtime.reconcile", 1, `{"in_flight":["`+eventID+`"]}`)},
+		{name: "reconcile missing in_flight", raw: frame("runtime.reconcile", 1, `{}`), wantErr: true},
+		{name: "reconcile id not a uuid", raw: frame("runtime.reconcile", 1, `{"in_flight":["42"]}`), wantErr: true},
+		{name: "reconcile repeats an id", raw: frame("runtime.reconcile", 1, `{"in_flight":["`+eventID+`","`+eventID+`"]}`), wantErr: true},
 	}
 
 	for _, tt := range tests {

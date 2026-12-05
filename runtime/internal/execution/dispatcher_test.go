@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -408,5 +409,79 @@ func TestShutdownCancelsRunningExecutionsAndOutlivesTheConnectionContext(t *test
 	case <-b.stopped:
 	default:
 		t.Fatal("shutdown did not cancel")
+	}
+}
+
+func TestInFlightReportsHeldAndRunningFramesOncePerFrame(t *testing.T) {
+	r := newRig(t, execution.ModeRequired, known)
+	one := deliverTargets(t, "f1", "d-a")
+	two := deliverTargets(t, "f2", "d-b", "d-c")
+	if err := r.h(context.Background(), one); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.h(context.Background(), two); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.d.InFlight(); !slices.Equal(got, []string{"f1", "f2"}) {
+		t.Fatalf("InFlight = %v, want each held frame once", got)
+	}
+
+	if err := r.d.Deny("d-a"); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.d.InFlight(); !slices.Equal(got, []string{"f2"}) {
+		t.Fatalf("InFlight after denying f1 = %v, want only f2", got)
+	}
+	if err := r.d.Approve("d-b"); err != nil {
+		t.Fatal(err)
+	}
+	r.terminal(t)
+	r.d.Wait()
+	if got := r.d.InFlight(); !slices.Equal(got, []string{"f2"}) {
+		t.Fatalf("InFlight after the approved run finished = %v, want f2 while d-c is still held", got)
+	}
+	if err := r.d.Deny("d-c"); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.d.InFlight(); len(got) != 0 {
+		t.Fatalf("InFlight after denying the last target = %v, want none", got)
+	}
+}
+
+func deliverTargets(t *testing.T, frameID string, deliveryIDs ...string) contracts.Frame {
+	t.Helper()
+	var targets []contracts.DeliveryTarget
+	for _, id := range deliveryIDs {
+		targets = append(targets, contracts.DeliveryTarget{
+			DeliveryID:    id,
+			RecipientID:   known.ID,
+			RecipientType: contracts.MessageDeliverDeliveriesElemRecipientTypeAgent,
+		})
+	}
+	f, err := connection.NewFrame("message.deliver", contracts.MessageDeliver{
+		MessageID:      "m-" + frameID,
+		ConversationID: "conv-1",
+		MessageType:    contracts.MessageDeliverMessageTypeTask,
+		Content:        "do the thing",
+		Deliveries:     targets,
+		Sender:         contracts.DeliveredMessageSender{ID: "user-1", Type: contracts.MessageDeliverSenderTypeUser},
+		SequenceNumber: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.ID = frameID
+	return f
+}
+
+func TestInFlightIsEmptyWithNothingHeld(t *testing.T) {
+	r := newRig(t, execution.ModeAuto, known)
+	if err := r.h(context.Background(), deliver(t, "f1", known.ID)); err != nil {
+		t.Fatal(err)
+	}
+	r.terminal(t)
+	r.d.Wait()
+	if got := r.d.InFlight(); got == nil || len(got) != 0 {
+		t.Fatalf("InFlight = %#v, want an empty non-nil slice", got)
 	}
 }

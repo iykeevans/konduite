@@ -19,6 +19,7 @@ Every message is one text frame holding JSON that validates against `packages/co
 | runtime to server | `runtime.hello` | Must be the first frame. Announces the runtime version and its agents. |
 | runtime to server | `runtime.heartbeat` | Every 15 seconds after hello, with an empty `data`. See Presence. |
 | runtime to server | `runtime.event_ack` | Receipt ack for a pushed frame; see Acknowledgement. |
+| runtime to server | `runtime.reconcile` | Once per connection, right after hello: the frame ids of deliveries the runtime holds for approval or is running. See Reconciliation. |
 | runtime to server | `runtime.session.discovered` | A provider session found for one of the runtime's agents; see Sessions. |
 | runtime to server | `runtime.session.updated` | A session changed state; `status: ended` ends it. See Sessions. |
 | server to runtime | `message.deliver` | One message for this runtime, with the delivery rows it covers. Carries content; the socket is authenticated and runtime-scoped. |
@@ -81,5 +82,11 @@ Both session frames carry `provider`, `agent_name`, `session_id`, `status` (`act
 `agenthub start` (RT-006, `runtime/internal/supervisor`) keeps the connection up. Before every dial it exchanges the stored credential for a fresh access token, so an expired token is never presented. After a drop it waits a random time between zero and `min(30s, 500ms * 2^n)` (full jitter) and dials again. The count resets only after a connection stayed up for 30 seconds, so a server that accepts and then drops cannot cause a reconnect storm. Everything except the stop cases above, including a handler error and any dial error, is retried. A 401 at connect with a fresh token, a missing credential and a rejected credential stop with "run agenthub login".
 
 The runtime announces an empty agent list in `runtime.hello` until adapters are wired (RT-008). The server resends unacknowledged frames on each connect under the same ids, so the supervisor keeps no delivery state.
+
+## Reconciliation
+
+Right after `runtime.hello`, the runtime sends `runtime.reconcile` with `in_flight`: the frame ids of deliveries it holds for approval or is running (RT-009). The server treats each listed frame as received, through the same mark as an ack, so it stops resending or failing work the runtime already has. Frames the runtime has finished are not listed; their acks were already sent. The list says nothing about outcome. The runtime keeps the frame ids of held and running work until the execution ends, and caps the list at 1000 ids (the schema limit, which keeps the frame under the gateway's 64 KiB read limit); ids cut off are still unacked on the server, so they are resent and re-acked.
+
+Resends never run work twice. The runtime inbox keeps done records for 14 days, longer than the default 7-day pending TTL, so a resend of an already-handled frame is only re-acked.
 
 A revoked runtime's access token is rejected at connect (401), at `GET /v1/runtime/self` and on `/v1/runtime/agents` (401), and a live connection closes with 4004 when the API instance holding it sees the `runtime.revoked` event.
