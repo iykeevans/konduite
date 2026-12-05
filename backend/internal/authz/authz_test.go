@@ -57,6 +57,7 @@ func TestCanRoleByAction(t *testing.T) {
 		{authz.ActionManageIntegrations, [4]errs.Kind{allow, allow, forbid, forbid}},
 		{authz.ActionViewConversations, [4]errs.Kind{allow, allow, allow, allow}},
 		{authz.ActionCreateConversation, [4]errs.Kind{allow, allow, allow, allow}},
+		{authz.ActionApproveExecution, [4]errs.Kind{allow, allow, forbid, forbid}},
 	}
 	for _, tt := range tests {
 		for i, role := range roles {

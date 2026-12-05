@@ -1,6 +1,7 @@
 package executions
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -37,6 +38,8 @@ func (h *Handler) Routes(r chi.Router) {
 	r.Get("/executions/{executionID}", h.get)
 	r.Get("/executions/{executionID}/events", h.events)
 	r.Post("/executions/{executionID}/cancel", h.cancel)
+	r.Post("/executions/{executionID}/approve", h.approve)
+	r.Post("/executions/{executionID}/deny", h.deny)
 }
 
 type startRequest struct {
@@ -174,6 +177,32 @@ func (h *Handler) cancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	e, err := h.svc.Cancel(r.Context(), p, id)
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, toResponse(e, nil))
+}
+
+func (h *Handler) approve(w http.ResponseWriter, r *http.Request) {
+	h.decide(w, r, h.svc.Approve)
+}
+
+func (h *Handler) deny(w http.ResponseWriter, r *http.Request) {
+	h.decide(w, r, h.svc.Deny)
+}
+
+func (h *Handler) decide(w http.ResponseWriter, r *http.Request, decide func(context.Context, auth.Principal, uuid.UUID) (Execution, error)) {
+	p, ok := principal(w, r)
+	if !ok {
+		return
+	}
+	id, err := pathID(r)
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	e, err := decide(r.Context(), p, id)
 	if err != nil {
 		httpx.Error(w, r, err)
 		return

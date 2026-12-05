@@ -123,7 +123,7 @@ func run() error {
 	conversationHandler := conversations.NewHandler(conversationService).WithIdempotency(idem)
 	messageRepo := messages.NewPostgresRepository(pool)
 	messageHandler := messages.NewHandler(messages.NewService(messageRepo, conversationService))
-	executionHandler := executions.NewHandler(executions.NewService(executions.NewPostgresRepository(pool), conversationService, messageRepo))
+	executionHandler := executions.NewHandler(executions.NewService(executions.NewPostgresRepository(pool), conversationService, messageRepo, az))
 	notificationHandler := notifications.NewHandler(notifications.NewService(notifications.NewPostgresRepository(pool), az))
 	dlqHandler := deadletters.NewHandler(deadletters.NewService(bus, admin.NewAllowlist(cfg.PlatformAdmins), deadletters.NewPostgresRecorder(pool)))
 	auditHandler := audit.NewHandler(audit.NewService(audit.NewPostgresRepository(pool), az).WithPlatformGate(admin.NewAllowlist(cfg.PlatformAdmins)))

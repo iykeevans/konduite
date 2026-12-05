@@ -65,6 +65,10 @@ const (
 	ActionCreateConversation Action = "workspace.conversations.create"
 
 	ActionViewNotifications Action = "workspace.notifications.view"
+
+	// ActionApproveExecution decides approvals for agent runs (SEC-006). Owners
+	// and admins only; message content never grants it.
+	ActionApproveExecution Action = "workspace.executions.approve"
 )
 
 var everyone = []Role{RoleOwner, RoleAdmin, RoleDeveloper, RoleProjectManager}
@@ -90,6 +94,8 @@ var allowed = map[Action][]Role{
 	ActionCreateConversation: everyone,
 
 	ActionViewNotifications: everyone,
+
+	ActionApproveExecution: {RoleOwner, RoleAdmin},
 }
 
 // Resource is what an action targets. Build it with Workspace or Project.

@@ -39,3 +39,6 @@ WHERE message_id = @message_id AND recipient_id = @recipient_id;
 
 -- name: NextAgentExecutionSeq :one
 SELECT COALESCE(MAX(seq), 0)::integer + 1 FROM agent_execution_events WHERE execution_id = @execution_id;
+
+-- name: GetExecutionPolicyMode :one
+SELECT mode FROM execution_policies WHERE workspace_id = @workspace_id;

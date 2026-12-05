@@ -174,6 +174,12 @@ type DecisionProposal struct {
 	CreatedAt  time.Time
 }
 
+type ExecutionPolicy struct {
+	WorkspaceID uuid.UUID
+	Mode        string
+	UpdatedAt   time.Time
+}
+
 type IdempotencyKey struct {
 	PrincipalID         uuid.UUID
 	Key                 string
