@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func envFrom(m map[string]string) func(string) string {
@@ -225,6 +226,10 @@ func TestSet(t *testing.T) {
 		{key: "approval_mode", value: "auto", check: func(c Config) bool { return c.ApprovalMode == "auto" }},
 		{key: "approval_mode", value: "required", check: func(c Config) bool { return c.ApprovalMode == "required" }},
 		{key: "approval_mode", value: "yolo", wantErr: ErrInvalid},
+		{key: "hold_ttl", value: "72h", check: func(c Config) bool { return c.HoldTTLDuration() == 72*time.Hour }},
+		{key: "hold_ttl", value: "soon", wantErr: ErrInvalid},
+		{key: "hold_ttl", value: "-1h", wantErr: ErrInvalid},
+		{key: "hold_ttl", value: "0s", wantErr: ErrInvalid},
 	}
 	for _, tt := range tests {
 		t.Run(tt.key+"="+tt.value, func(t *testing.T) {
@@ -369,5 +374,11 @@ func TestSaveKeepsCustomAdapters(t *testing.T) {
 	}
 	if len(got.Adapters) != 1 || got.Adapters[0].Capabilities.SessionScope != "project" || got.Adapters[0].EnvAllow[0] != "ACME_API_KEY" {
 		t.Errorf("round trip = %+v", got.Adapters)
+	}
+}
+
+func TestHoldTTLDefaultsToAWeek(t *testing.T) {
+	if got := Default().HoldTTLDuration(); got != 7*24*time.Hour {
+		t.Fatalf("default hold ttl = %s, want 168h", got)
 	}
 }

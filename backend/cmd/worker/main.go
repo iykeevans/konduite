@@ -16,6 +16,7 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/authz"
 	"github.com/iykeevans/konduite/backend/internal/conversations"
 	"github.com/iykeevans/konduite/backend/internal/deliveries"
+	"github.com/iykeevans/konduite/backend/internal/executions"
 	"github.com/iykeevans/konduite/backend/internal/integrations"
 	"github.com/iykeevans/konduite/backend/internal/messages"
 	"github.com/iykeevans/konduite/backend/internal/notifications"
@@ -93,7 +94,7 @@ func run() error {
 	if err := reg.Add("outbox-relay", relay.Run); err != nil {
 		return err
 	}
-	router := deliveries.NewRouter(pool, slog.Default())
+	router := deliveries.NewRouter(pool, slog.Default(), deliveries.WithExecutionStarter(executions.NewRouteStarter()))
 	if err := reg.Add("message-router", func(ctx context.Context) error {
 		return bus.Consume(ctx, deliveries.ConsumerSpec(slog.Default()), router.Handle)
 	}); err != nil {

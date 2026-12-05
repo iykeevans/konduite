@@ -20,18 +20,21 @@ func TestApprovalStampIsAutoOnlyWhenTheWorkspaceAndRuntimeBothAllowIt(t *testing
 		name      string
 		workspace *string
 		runtime   *string
+		execution *string
 		want      string
 	}{
-		{"both auto", strp("auto"), strp("auto"), "auto"},
-		{"workspace required", strp("required"), strp("auto"), "required"},
-		{"runtime required", strp("auto"), strp("required"), "required"},
-		{"runtime reported nothing", strp("auto"), nil, "required"},
-		{"no workspace policy", nil, strp("auto"), "required"},
-		{"unrecognised workspace value", strp("sometimes"), strp("auto"), "required"},
+		{"both auto", strp("auto"), strp("auto"), nil, "auto"},
+		{"both auto and the run is queued", strp("auto"), strp("auto"), strp("queued"), "auto"},
+		{"both auto but the run still awaits approval", strp("auto"), strp("auto"), strp("awaiting_approval"), "required"},
+		{"workspace required", strp("required"), strp("auto"), nil, "required"},
+		{"runtime required", strp("auto"), strp("required"), nil, "required"},
+		{"runtime reported nothing", strp("auto"), nil, nil, "required"},
+		{"no workspace policy", nil, strp("auto"), nil, "required"},
+		{"unrecognised workspace value", strp("sometimes"), strp("auto"), nil, "required"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := approvalStamp(tt.workspace, tt.runtime); got != tt.want {
+			if got := approvalStamp(tt.workspace, tt.runtime, tt.execution); got != tt.want {
 				t.Fatalf("approvalStamp = %q, want %q", got, tt.want)
 			}
 		})

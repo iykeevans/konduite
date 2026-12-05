@@ -20,9 +20,11 @@ Every message is one text frame holding JSON that validates against `packages/co
 | runtime to server | `runtime.heartbeat` | Every 15 seconds after hello, with an empty `data`. See Presence. |
 | runtime to server | `runtime.event_ack` | Receipt ack for a pushed frame; see Acknowledgement. |
 | runtime to server | `runtime.reconcile` | Once per connection, right after hello: the frame ids of deliveries the runtime holds for approval or is running. See Reconciliation. |
+| runtime to server | `execution.status` | Where a run is: `running`, `succeeded`, `failed` or `cancelled`, by `message_id` and `agent_id`. Ids and status only. The frame id derives from the delivery id and the status. See Approvals. |
 | runtime to server | `runtime.session.discovered` | A provider session found for one of the runtime's agents; see Sessions. |
 | runtime to server | `runtime.session.updated` | A session changed state; `status: ended` ends it. See Sessions. |
 | server to runtime | `message.deliver` | One message for this runtime, with the delivery rows it covers. Carries content; the socket is authenticated and runtime-scoped. Each target carries `approval` (`auto` or `required`), the effective mode. |
+| server to runtime | `execution.status_ack` | Receipt for an `execution.status` frame (`event_id`). The runtime keeps a report until it arrives. |
 | server to runtime | `execution.decision` | An owner's approval or denial of a run the runtime holds. Ids and status only; the frame id is the decision's id. See Approvals. |
 
 ## Lifecycle
@@ -96,6 +98,10 @@ A revoked runtime's access token is rejected at connect (401), at `GET /v1/runti
 
 A run waits for its owner (ADR-009). The runtime holds a delivery whose `approval` is not `auto`, or any delivery when its own `approval_mode` is not `auto`. The server stamps `approval: auto` only when the workspace policy and the runtime both say `auto`, so neither side alone can loosen the gate.
 
-An approval or denial made on the server becomes an `execution.decision` frame. The server sends it after the deliveries of the same pass, only once the runtime has the delivery it answers, and it stays unacked until the runtime acks it, so every connect resends it. The runtime matches the held delivery by `(message_id, agent_id)`: an approval releases it, a denial drops it. A decision for a delivery the runtime does not hold is acked and ignored. Held deliveries are persisted in the inbox file, so they survive a restart and are reported in `runtime.reconcile` until decided.
+An approval or denial made on the server becomes an `execution.decision` frame. The server sends it after the deliveries of the same pass, only once the runtime has the delivery it answers, and it stays unacked until the runtime acks it, so every connect resends it. The runtime matches the held delivery by `(message_id, agent_id)`: an approval releases it, a denial drops it. A decision for a delivery the runtime does not hold is acked and ignored. The server stops resending a decision once its delivery has `failed` (the runtime never got the run), and an `approved` one also once its run left `queued` (started, finished or cancelled); a `denied` one is resent until acked, because the runtime must drop its hold. Held deliveries are persisted in the inbox file, so they survive a restart and are reported in `runtime.reconcile` until decided.
+
+The server records the run itself: when the router inserts a delivery for an agent it inserts an execution in the same transaction, `awaiting_approval` or, when both modes are `auto`, `queued`. A delivery whose run is still `awaiting_approval` is always stamped `required`, whatever the modes say by the time it is pushed.
+
+The runtime reports what happens to a run with `execution.status`: `running` when the adapter starts, then `succeeded`, `failed` or `cancelled` from its terminal event, `failed` when the adapter cannot start, and `cancelled` when it drops a hold that waited longer than `hold_ttl` (default 7 days). The server takes the runtime from the connection, applies the report to its state machine and answers `execution.status_ack`. A repeat, a report for no run, or one the state machine refuses is acked and changes nothing, so resending is safe. The runtime writes each report to its inbox before it sends it, deletes it on the ack, and resends what is left after every connect.
 
 The owner decides from the runtime with `agenthub approvals`, which calls `/v1/runtime/approvals` and `/v1/runtime/executions/{id}/approve|deny` with the runtime access token. The server acts as the runtime's registering user and `authz.Can` checks that user's current role.

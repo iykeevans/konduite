@@ -362,6 +362,36 @@ type ExecutionDecisionDecision string
 const ExecutionDecisionDecisionApproved ExecutionDecisionDecision = "approved"
 const ExecutionDecisionDecisionDenied ExecutionDecisionDecision = "denied"
 
+// A runtime's report of where a run it holds or started is. The frame id is
+// derived from the delivery id and the status, so a resend dedupes; the server
+// acks it with execution.status_ack. The server matches the run by message_id and
+// agent_id and takes the runtime from the connection. Ids and status only: never
+// message content, and a report never grants permission.
+type ExecutionStatus struct {
+	// AgentID corresponds to the JSON schema field "agent_id".
+	AgentID string `json:"agent_id"`
+
+	// MessageID corresponds to the JSON schema field "message_id".
+	MessageID string `json:"message_id"`
+
+	// Status corresponds to the JSON schema field "status".
+	Status ExecutionStatusStatus `json:"status"`
+}
+
+// The server's receipt for an execution.status frame. The runtime stops resending
+// the report with that id.
+type ExecutionStatusAck struct {
+	// Id of the execution.status frame being acknowledged.
+	EventID string `json:"event_id"`
+}
+
+type ExecutionStatusStatus string
+
+const ExecutionStatusStatusCancelled ExecutionStatusStatus = "cancelled"
+const ExecutionStatusStatusFailed ExecutionStatusStatus = "failed"
+const ExecutionStatusStatusRunning ExecutionStatusStatus = "running"
+const ExecutionStatusStatusSucceeded ExecutionStatusStatus = "succeeded"
+
 // A WebSocket frame between a runtime and the API. It carries no tenant fields:
 // the server takes the runtime, workspace and user from the runtime's credential.
 type Frame struct {

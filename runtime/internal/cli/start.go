@@ -24,6 +24,9 @@ import (
 	"github.com/iykeevans/konduite/runtime/internal/version"
 )
 
+// holdSweepInterval is how often held runs older than hold_ttl are dropped.
+const holdSweepInterval = time.Hour
+
 func newStartCmd(configPath func() (string, error), client func(*cobra.Command) auth.Client, getenv func(string) string, ver version.Info) *cobra.Command {
 	return &cobra.Command{
 		Use:   "start",
@@ -71,6 +74,7 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 				detectors = append(detectors, a)
 			}
 			runCtx, stopRuns := context.WithCancel(cmd.Context())
+			var sup *supervisor.Supervisor
 			disp := execution.New(execution.Options{
 				Resolver: agentmap.New(func(ctx context.Context) ([]agentmap.Agent, error) {
 					remote, err := c.Agents(ctx, cfg)
@@ -88,13 +92,22 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 				Run:      runCtx,
 				Logger:   log,
 				Holds:    in,
+				Reports:  in,
+				HoldTTL:  cfg.HoldTTLDuration(),
+				// sup is nil until it is built below. A report made before that,
+				// or while disconnected, stays stored and goes out on connect.
+				Report: func(ctx context.Context, f contracts.Frame) error {
+					if sup == nil {
+						return errors.New("not connected")
+					}
+					return sup.Send(ctx, f)
+				},
 			})
 			defer func() { stopRuns(); disp.Wait() }()
 			if err := disp.Restore(); err != nil {
 				return err
 			}
 
-			var sup *supervisor.Supervisor
 			handler := in.Handler(map[string]bool{"message.deliver": true, "execution.decision": true},
 				func(ctx context.Context, f contracts.Frame) error { return sup.Send(ctx, f) },
 				disp.Dispatch)
@@ -128,6 +141,11 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 					if err != nil {
 						return nil, err
 					}
+					go func() {
+						if err := disp.ResendReports(cmd.Context()); err != nil {
+							log.Warn("pending status reports not resent", "error", err)
+						}
+					}()
 					go sessionreport.Report(cmd.Context(), log, sessionreport.ListTimeout, time.Now,
 						hello.Agents, listers, conn)
 					return conn, nil
@@ -135,6 +153,7 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 				Backoff: supervisor.DefaultBackoff(),
 				Logger:  log,
 			})
+			go disp.RunExpiry(runCtx, holdSweepInterval)
 			log.Info("starting runtime", "server", cfg.ServerURL)
 			return sup.Run(cmd.Context())
 		},

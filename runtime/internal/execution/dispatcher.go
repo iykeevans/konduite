@@ -14,6 +14,9 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/iykeevans/konduite/packages/contracts"
 	"github.com/iykeevans/konduite/runtime/internal/adapters"
@@ -29,9 +32,20 @@ var (
 
 // Frame types the dispatcher handles.
 const (
-	frameDeliver  = "message.deliver"
-	frameDecision = "execution.decision"
+	frameDeliver   = "message.deliver"
+	frameDecision  = "execution.decision"
+	frameStatus    = "execution.status"
+	frameStatusAck = "execution.status_ack"
 )
+
+// DefaultHoldTTL is how long a held run waits for a decision when Options sets
+// no HoldTTL: the server's pending-delivery TTL, after which it has given up on
+// the delivery anyway.
+const DefaultHoldTTL = 7 * 24 * time.Hour
+
+// reportNamespace seeds the id of a status report. Changing it changes every
+// id, so a report persisted before the change would be resent under a new id.
+var reportNamespace = uuid.MustParse("c3a8f1d2-5b7e-4a90-8f64-2d1e9b0a7c55")
 
 // Mode is the runtime's local approval setting.
 type Mode string
@@ -67,6 +81,14 @@ type HoldStore interface {
 	Holds() (map[string][]byte, error)
 }
 
+// ReportStore keeps status reports until the server acks them. The runtime's
+// inbox implements it.
+type ReportStore interface {
+	PutReport(frameID string, record []byte) error
+	DeleteReport(frameID string) error
+	Reports() (map[string][]byte, error)
+}
+
 // Options configure a Dispatcher.
 type Options struct {
 	Resolver Resolver
@@ -83,6 +105,18 @@ type Options struct {
 	// Holds persists held executions so a restart can restore them. Nil keeps
 	// them in memory only.
 	Holds HoldStore
+	// Report sends a status frame to the server. A failure is not an error for
+	// the run: the report stays in Reports and goes out again on the next
+	// connect (ResendReports). Nil reports nothing.
+	Report func(context.Context, contracts.Frame) error
+	// Reports keeps status reports until the server acks them. Nil keeps none,
+	// so a report that fails to send is lost.
+	Reports ReportStore
+	// HoldTTL is how long a run may wait for a decision before ExpireHolds
+	// drops it. Zero means DefaultHoldTTL.
+	HoldTTL time.Duration
+	// Now is the clock for hold ages. Nil means time.Now.
+	Now func() time.Time
 }
 
 // HeldExecution describes work waiting for approval. It carries ids only.
@@ -96,6 +130,7 @@ type HeldExecution struct {
 type held struct {
 	in      adapters.AgentInput
 	adapter adapters.AgentAdapter
+	heldAt  time.Time
 }
 
 // holdRecord is what a held delivery is stored as. Provider and Name are the
@@ -104,6 +139,9 @@ type holdRecord struct {
 	Frame    contracts.Frame `json:"frame"`
 	Provider string          `json:"provider"`
 	Name     string          `json:"name"`
+	// HeldAt dates the hold for expiry. A record written before it existed has
+	// none and is dated when it is restored.
+	HeldAt time.Time `json:"held_at,omitempty"`
 }
 
 // Dispatcher starts executions. Create it with New.
@@ -125,6 +163,12 @@ func New(opts Options) *Dispatcher {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
+	if opts.HoldTTL <= 0 {
+		opts.HoldTTL = DefaultHoldTTL
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
 	return &Dispatcher{
 		opts:    opts,
 		seen:    map[string]struct{}{},
@@ -145,6 +189,8 @@ func (d *Dispatcher) Dispatch(ctx context.Context, f contracts.Frame) error {
 		return d.deliver(ctx, f)
 	case frameDecision:
 		return d.decide(f)
+	case frameStatusAck:
+		return d.statusAcked(f)
 	}
 	return nil
 }
@@ -195,12 +241,13 @@ func (d *Dispatcher) dispatchOne(ctx context.Context, f contracts.Frame, msg con
 	if d.runsUnattended(target) {
 		return d.start(in, adapter)
 	}
-	if err := d.persistHold(in.DeliveryID, holdRecord{Frame: f, Provider: agent.Provider, Name: agent.Name}); err != nil {
+	now := d.opts.Now()
+	if err := d.persistHold(in.DeliveryID, holdRecord{Frame: f, Provider: agent.Provider, Name: agent.Name, HeldAt: now}); err != nil {
 		d.forgetSeen(in.DeliveryID)
 		return fmt.Errorf("hold for approval: %w", err)
 	}
 	d.mu.Lock()
-	d.held[in.DeliveryID] = held{in: in, adapter: adapter}
+	d.held[in.DeliveryID] = held{in: in, adapter: adapter, heldAt: now}
 	d.mu.Unlock()
 	d.opts.Logger.Info("execution held for approval", "delivery_id", in.DeliveryID, "message_id", in.MessageID)
 	return nil
@@ -270,7 +317,133 @@ func (d *Dispatcher) Restore() error {
 		d.mu.Unlock()
 		d.opts.Logger.Info("held execution restored", "delivery_id", deliveryID, "message_id", h.in.MessageID)
 	}
+	d.ExpireHolds()
 	return nil
+}
+
+// ExpireHolds drops every hold older than HoldTTL: the record is deleted, the
+// run is forgotten and reported cancelled, so the server stops waiting for an
+// approval nobody gave. A late decision for it is then ignored like any
+// decision for a run the runtime does not hold. It returns how many it
+// dropped. Run it at start and on a timer (RunExpiry).
+func (d *Dispatcher) ExpireHolds() int {
+	cutoff := d.opts.Now().Add(-d.opts.HoldTTL)
+	type expired struct {
+		deliveryID string
+		in         adapters.AgentInput
+	}
+	var gone []expired
+	d.mu.Lock()
+	for id, h := range d.held {
+		if h.heldAt.Before(cutoff) {
+			gone = append(gone, expired{id, h.in})
+			delete(d.held, id)
+			delete(d.flight, id)
+		}
+	}
+	d.mu.Unlock()
+	for _, e := range gone {
+		d.deleteHold(e.deliveryID)
+		d.opts.Logger.Info("held execution expired", "delivery_id", e.deliveryID, "message_id", e.in.MessageID)
+		d.report(e.in, contracts.ExecutionStatusStatusCancelled)
+	}
+	return len(gone)
+}
+
+// RunExpiry calls ExpireHolds every interval until ctx ends.
+func (d *Dispatcher) RunExpiry(ctx context.Context, interval time.Duration) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			d.ExpireHolds()
+		}
+	}
+}
+
+// report records a status for the run and sends it. The record is written
+// before the send, so a dropped connection cannot lose it; the server's
+// execution.status_ack removes it. The frame id derives from the delivery id
+// and the status, so a resend dedupes on the server.
+func (d *Dispatcher) report(in adapters.AgentInput, status contracts.ExecutionStatusStatus) {
+	if d.opts.Report == nil {
+		return
+	}
+	raw, err := json.Marshal(contracts.ExecutionStatus{MessageID: in.MessageID, AgentID: in.AgentID, Status: status})
+	if err != nil {
+		d.opts.Logger.Warn("status report not built", "delivery_id", in.DeliveryID, "error", err)
+		return
+	}
+	f := contracts.Frame{
+		ID:      uuid.NewSHA1(reportNamespace, []byte(in.DeliveryID+"|"+string(status))).String(),
+		Type:    frameStatus,
+		Version: 1,
+		SentAt:  d.opts.Now().UTC(),
+		Data:    raw,
+	}
+	if d.opts.Reports != nil {
+		rec, err := json.Marshal(f)
+		if err == nil {
+			err = d.opts.Reports.PutReport(f.ID, rec)
+		}
+		if err != nil {
+			d.opts.Logger.Warn("status report not stored", "delivery_id", in.DeliveryID, "error", err)
+		}
+	}
+	if err := d.opts.Report(d.runContext(), f); err != nil {
+		d.opts.Logger.Debug("status report not sent, will resend on connect", "delivery_id", in.DeliveryID, "status", status, "error", err)
+	}
+}
+
+// ResendReports sends every report the server has not acked. Call it after a
+// connection is up. Reports go out in no particular order; the server applies
+// the state machine, so a late running after a finish changes nothing.
+func (d *Dispatcher) ResendReports(ctx context.Context) error {
+	if d.opts.Reports == nil || d.opts.Report == nil {
+		return nil
+	}
+	recs, err := d.opts.Reports.Reports()
+	if err != nil {
+		return fmt.Errorf("execution: read pending reports: %w", err)
+	}
+	var errs []error
+	for id, raw := range recs {
+		var f contracts.Frame
+		if err := json.Unmarshal(raw, &f); err != nil {
+			d.opts.Logger.Warn("pending report unreadable, dropped", "frame_id", id, "error", err)
+			_ = d.opts.Reports.DeleteReport(id)
+			continue
+		}
+		if err := d.opts.Report(ctx, f); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// statusAcked drops the report the server acknowledged.
+func (d *Dispatcher) statusAcked(f contracts.Frame) error {
+	if d.opts.Reports == nil {
+		return nil
+	}
+	var ack contracts.ExecutionStatusAck
+	if err := json.Unmarshal(f.Data, &ack); err != nil {
+		return fmt.Errorf("execution: decode execution.status_ack: %w", err)
+	}
+	if err := d.opts.Reports.DeleteReport(ack.EventID); err != nil {
+		d.opts.Logger.Warn("acked report not removed", "frame_id", ack.EventID, "error", err)
+	}
+	return nil
+}
+
+func (d *Dispatcher) runContext() context.Context {
+	if d.opts.Run != nil {
+		return d.opts.Run
+	}
+	return context.Background()
 }
 
 func (d *Dispatcher) restoreOne(deliveryID string, raw []byte) (held, string, error) {
@@ -294,7 +467,15 @@ func (d *Dispatcher) restoreOne(deliveryID string, raw []byte) (held, string, er
 		if adapter == nil {
 			return held{}, "", fmt.Errorf("%w: provider %q name %q", ErrNoAdapter, rec.Provider, rec.Name)
 		}
-		return held{in: in, adapter: adapter}, rec.Frame.ID, nil
+		heldAt := rec.HeldAt
+		if heldAt.IsZero() {
+			heldAt = d.opts.Now()
+			rec.HeldAt = heldAt
+			if err := d.persistHold(deliveryID, rec); err != nil {
+				return held{}, "", fmt.Errorf("date held record: %w", err)
+			}
+		}
+		return held{in: in, adapter: adapter, heldAt: heldAt}, rec.Frame.ID, nil
 	}
 	return held{}, "", fmt.Errorf("record has no target %s", deliveryID)
 }
@@ -371,8 +552,10 @@ func (d *Dispatcher) start(in adapters.AgentInput, adapter adapters.AgentAdapter
 	if err != nil {
 		cancel()
 		d.forget(in.DeliveryID)
+		d.report(in, contracts.ExecutionStatusStatusFailed)
 		return fmt.Errorf("start %s: %w", in.DeliveryID, err)
 	}
+	d.report(in, contracts.ExecutionStatusStatusRunning)
 	d.recordSession(ctx, in, h.SessionID())
 	d.mu.Lock()
 	d.running[in.DeliveryID] = cancel
@@ -387,13 +570,21 @@ func (d *Dispatcher) start(in adapters.AgentInput, adapter adapters.AgentAdapter
 			delete(d.flight, in.DeliveryID)
 			d.mu.Unlock()
 		}()
+		final := contracts.ExecutionStatusStatusFailed
 		for e := range h.Events() {
+			switch e.Type {
+			case adapters.EventCompleted:
+				final = contracts.ExecutionStatusStatusSucceeded
+			case adapters.EventCanceled:
+				final = contracts.ExecutionStatusStatusCancelled
+			}
 			if d.opts.OnEvent != nil {
 				d.opts.OnEvent(in, e)
 				continue
 			}
 			d.opts.Logger.Info("execution event", "delivery_id", in.DeliveryID, "message_id", in.MessageID, "type", e.Type, "seq", e.Seq)
 		}
+		d.report(in, final)
 	}()
 	return nil
 }

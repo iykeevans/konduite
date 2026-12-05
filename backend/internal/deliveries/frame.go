@@ -31,6 +31,8 @@ const (
 const (
 	stampAuto     = "auto"
 	stampRequired = "required"
+
+	statusAwaitingApproval = "awaiting_approval"
 )
 
 // frameNamespace seeds FrameID. Changing it changes every frame id, so a
@@ -89,7 +91,7 @@ func DeliverFrame(runtimeID uuid.UUID, rows []store.ListUnackedDeliveriesRow) (c
 		if r.MessageID != first.MessageID || !sameFrame(r.FrameID, first.FrameID) {
 			return contracts.Frame{}, nil, errors.New("deliveries: rows of different messages or frames in one frame")
 		}
-		stamp := contracts.MessageDeliverDeliveriesElemApproval(approvalStamp(r.WorkspaceMode, r.RuntimeMode))
+		stamp := contracts.MessageDeliverDeliveriesElemApproval(approvalStamp(r.WorkspaceMode, r.RuntimeMode, r.ExecutionStatus))
 		data.Deliveries = append(data.Deliveries, contracts.DeliveryTarget{
 			DeliveryID:    r.ID.String(),
 			RecipientID:   r.RecipientID.String(),
@@ -118,8 +120,13 @@ func DeliverFrame(runtimeID uuid.UUID, rows []store.ListUnackedDeliveriesRow) (c
 // approvalStamp is the approval mode a delivery carries (ADR-009): auto only
 // when the workspace policy and the runtime both say auto. That is the stricter
 // of the two, the same rule as executions.Effective, which this package cannot
-// import without a cycle. A missing setting is required.
-func approvalStamp(workspace, runtime *string) string {
+// import without a cycle. A missing setting is required. A run still awaiting
+// approval is required too, whatever the modes say now: the router decided it
+// under the modes of its time, and a mode flipped since must not release it.
+func approvalStamp(workspace, runtime, execution *string) string {
+	if deref(execution) == statusAwaitingApproval {
+		return stampRequired
+	}
 	if deref(workspace) == stampAuto && deref(runtime) == stampAuto {
 		return stampAuto
 	}

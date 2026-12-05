@@ -65,6 +65,16 @@ type NewExecution struct {
 	RequestedBy    uuid.UUID
 }
 
+// StatusReport is what a runtime's status report did. Execution is the run
+// after the report; From is its status before. Changed is false when the
+// report was a repeat, late or refused by the state machine and nothing was
+// written.
+type StatusReport struct {
+	Execution Execution
+	From      Status
+	Changed   bool
+}
+
 // Repository stores executions. Every write that changes status also writes
 // its history row and its outbox event in the same transaction.
 type Repository interface {
@@ -91,6 +101,14 @@ type Repository interface {
 	// AwaitingForRuntime lists up to limit runs of the runtime's agents that
 	// wait for approval, oldest first.
 	AwaitingForRuntime(ctx context.Context, runtimeID uuid.UUID, limit int) ([]Execution, error)
+	// ReportStatus applies the status a runtime reports for the run of agentID
+	// on messageID. The agent must live on runtimeID: a run on another
+	// runtime's agent, or no run at all, gives ErrNotFound. A terminal report
+	// on a queued run passes through running. A report the machine does not
+	// allow from the run's status (a repeat, a late running after a cancel, a
+	// run still awaiting approval) changes nothing. Every change writes its
+	// history row and outbox event in one transaction.
+	ReportStatus(ctx context.Context, runtimeID, messageID, agentID uuid.UUID, to Status) (StatusReport, error)
 	// Decide applies an approval decision by actor to the run. It writes the
 	// status change, its history row, the outbox event and the audit row in one
 	// transaction. changed is false, and nothing is written, when the run is
