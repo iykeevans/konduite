@@ -96,8 +96,27 @@ func TestDeletingAWorkspaceRemovesItsMembersAndProjects(t *testing.T) {
 
 func TestInboundEventIsRecordedOncePerProvider(t *testing.T) {
 	pool := dbtest.New(t)
-	insert := `INSERT INTO inbound_events (provider, external_event_id, payload) VALUES ($1, 'Ev123', '{}')`
-	mustExec(t, pool, insert, "slack")
-	wantCode(t, exec(t, pool, insert, "slack"), uniqueViolation)
-	mustExec(t, pool, insert, "github") // same id from another provider is a different event
+	ws := newWorkspace(t, pool, "inbound")
+	var integration string
+	if err := pool.QueryRow(t.Context(), `INSERT INTO integrations (workspace_id, provider, external_id, token_ciphertext, installed_by)
+		VALUES ($1, 'slack', 'T123', '\x00', $2) RETURNING id`, ws, alice).Scan(&integration); err != nil {
+		t.Fatal(err)
+	}
+	insert := `INSERT INTO inbound_events (provider, external_event_id, workspace_id, integration_id, event_type, payload)
+		VALUES ($1, $2, $3, $4, 'message', '{}')`
+	mustExec(t, pool, insert, "slack", "Ev123", ws, integration)
+	wantCode(t, exec(t, pool, insert, "slack", "Ev123", ws, integration), uniqueViolation)
+	mustExec(t, pool, insert, "slack", "Ev124", ws, integration)
+	wantCode(t, exec(t, pool, insert, "github", "Ev123", ws, integration), checkViolation)
+	wantCode(t, exec(t, pool, insert, "slack", "bad id", ws, integration), checkViolation)
+
+	other := newWorkspace(t, pool, "inbound-other")
+	wantCode(t, exec(t, pool, insert, "slack", "Ev125", other, integration), "23503")
+
+	mustExec(t, pool, `DELETE FROM integrations WHERE id = $1`, integration)
+	var left int
+	_ = pool.QueryRow(t.Context(), `SELECT count(*) FROM inbound_events`).Scan(&left)
+	if left != 0 {
+		t.Errorf("%d inbound events survive the uninstall, want 0", left)
+	}
 }

@@ -172,6 +172,9 @@ type InboundEvent struct {
 	Payload         json.RawMessage
 	ProcessedAt     *time.Time
 	CreatedAt       time.Time
+	WorkspaceID     uuid.UUID
+	IntegrationID   uuid.UUID
+	EventType       string
 }
 
 type Integration struct {

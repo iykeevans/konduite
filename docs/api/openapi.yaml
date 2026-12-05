@@ -2652,6 +2652,48 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /integrations/slack/events:
+    post:
+      summary: Slack Events API request URL. Stores a signed event.
+      description: |
+        Not under `/api/v1` and takes no access token. Slack's request
+        signature is the credential: `X-Slack-Signature` must be
+        `v0=` plus the hex HMAC-SHA256 of `v0:{X-Slack-Request-Timestamp}:{raw body}`
+        under the app's signing secret, and the timestamp must be within five
+        minutes of now. The signature is checked over the raw bytes before the
+        body is decoded. A failed check is a bare 401.
+        A `url_verification` request is answered with its `challenge` as plain
+        text. An `event_callback` is stored once per `event_id`
+        (`inbound_events`, unique per provider) and `integration.event_received`
+        is enqueued in the same transaction. Slack retries are 200 and enqueue
+        nothing. Events for an unknown Slack team, from another `api_app_id`, or
+        over the per-team rate limit are acknowledged with 200 and dropped, so
+        Slack does not disable delivery. A storage failure is 500 so Slack
+        retries. The Slack content is untrusted and grants no permission.
+      security: []
+      parameters:
+        - { name: X-Slack-Request-Timestamp, in: header, required: true, schema: { type: string } }
+        - { name: X-Slack-Signature, in: header, required: true, schema: { type: string } }
+        - { name: X-Slack-Retry-Num, in: header, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: Challenge echoed, event stored, or event acknowledged and dropped.
+          content:
+            text/plain:
+              schema: { type: string }
+        "400":
+          description: The signed body is not a valid Slack event.
+        "401":
+          description: Missing, wrong or stale signature. No body.
+        "413":
+          description: Body over 1 MiB.
+        "500":
+          description: Storage failed; Slack retries.
   /integrations/slack/callback:
     get:
       summary: Slack's OAuth redirect target. Finishes the install.

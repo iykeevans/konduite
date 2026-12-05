@@ -3,7 +3,7 @@ name: slack-oauth
 description: "How the Slack install works and why (one-time state, public callback, AES-GCM token at rest, config all-or-nothing): read before touching backend/internal/integrations or adding another OAuth provider"
 metadata:
   type: project
-  modified: 2026-12-04
+  modified: 2026-12-05
 ---
 
 # Slack OAuth install
@@ -26,5 +26,15 @@ Decided in SLACK-001 (#81), 2026-12-04. Code: `backend/internal/integrations`, m
 - The workspace comes from the stored integration. Composite FKs (integration, conversation, member each with `workspace_id`) keep all three in one workspace, so a cross-workspace target is 422. A member leaving the workspace cascades their user mapping away; uninstalling cascades all mappings.
 - Both the Slack id and the platform entity are unique per integration (409). `external_id` is untrusted provider text: `^[A-Z0-9]{2,32}$` and it grants nothing. Mode `trigger` is only a stored flag until event ingestion exists; ingestion must still run `authz.Can` for the mapped user.
 - Audit (same tx, `resource_type integration_mapping`): `integration.mapping_created/updated/deleted`; an unchanged mode writes nothing. No outbox event yet.
+
+## Events endpoint (SLACK-003, #83, 2026-12-05)
+
+- `POST /integrations/slack/events`, a public root route (only mounted when Slack is enabled). Order matters: 1 MiB `MaxBytesReader` (413), read raw bytes, `VerifySignature` (integer timestamp within +-5 min, `v0=` HMAC-SHA256 of `v0:ts:body`, `hmac.Equal`, empty secret never verifies; any failure is a bare 401), and only then JSON decoding. Don't decode first or re-encode the body: the signature is over the exact bytes.
+- `url_verification` echoes the challenge as text/plain. `event_callback` validates ids (400), checks `api_app_id == SLACK_APP_ID`, resolves the team to an integration, applies a per-team `x/time/rate` limit (50/s, burst 100, no per-IP limit), then one `db.WithTx` inserts into `inbound_events` and enqueues `integration.event_received` v1 (ids and event type only; the payload stays in the row, `token` stripped).
+- **Valid but useless requests are 200**: unknown team, other app, rate-limited, duplicate. Slack disables delivery after sustained non-2xx. A database error is 500 so Slack retries. The 2 s request timeout covers the database work.
+- Dedupe is `UNIQUE (provider, external_event_id)` on `inbound_events` (table from 00001, extended by migration 00040 with workspace, integration and event type; the composite FK cascades on uninstall). Concurrent inserts of one id: one wins.
+- Config: `SLACK_SIGNING_SECRET` and `SLACK_APP_ID` join the all-or-nothing group.
+- Logs carry only team_id, event_id, type, retry and outcome; a test captures the log and fails on the body, signature or secret. Counter `slack_events_total{outcome}`: accepted, duplicate, unknown_team, app_mismatch, rate_limited, invalid_signature, invalid, too_large, challenge, error.
+- Not built: a consumer of `integration.event_received` (the row is `processed_at NULL` until one exists), payload purge after 30 days. A consumer must still run `authz.Can` for the mapped user; message text never grants permission.
 
 Related: [[workspace-authorization]], [[domain-handler-pattern]], [[workspace-membership]]

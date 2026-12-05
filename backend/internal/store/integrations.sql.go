@@ -7,6 +7,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
@@ -109,6 +110,27 @@ func (q *Queries) GetIntegration(ctx context.Context, id uuid.UUID) (Integration
 	return i, err
 }
 
+const getIntegrationByExternal = `-- name: GetIntegrationByExternal :one
+SELECT id, workspace_id FROM integrations WHERE provider = $1 AND external_id = $2
+`
+
+type GetIntegrationByExternalParams struct {
+	Provider   string
+	ExternalID string
+}
+
+type GetIntegrationByExternalRow struct {
+	ID          uuid.UUID
+	WorkspaceID uuid.UUID
+}
+
+func (q *Queries) GetIntegrationByExternal(ctx context.Context, arg GetIntegrationByExternalParams) (GetIntegrationByExternalRow, error) {
+	row := q.db.QueryRow(ctx, getIntegrationByExternal, arg.Provider, arg.ExternalID)
+	var i GetIntegrationByExternalRow
+	err := row.Scan(&i.ID, &i.WorkspaceID)
+	return i, err
+}
+
 const getIntegrationMapping = `-- name: GetIntegrationMapping :one
 SELECT id, integration_id, workspace_id, kind, external_id, conversation_id, user_id, mode, created_by, created_at, updated_at FROM integration_mappings WHERE id = $1 AND integration_id = $2 FOR UPDATE
 `
@@ -135,6 +157,38 @@ func (q *Queries) GetIntegrationMapping(ctx context.Context, arg GetIntegrationM
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const insertInboundEvent = `-- name: InsertInboundEvent :one
+INSERT INTO inbound_events (provider, external_event_id, workspace_id, integration_id, event_type, payload)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (provider, external_event_id) DO NOTHING
+RETURNING id
+`
+
+type InsertInboundEventParams struct {
+	Provider        string
+	ExternalEventID string
+	WorkspaceID     uuid.UUID
+	IntegrationID   uuid.UUID
+	EventType       string
+	Payload         json.RawMessage
+}
+
+// A retry or replay of an event the provider already delivered matches the
+// unique key and returns no row.
+func (q *Queries) InsertInboundEvent(ctx context.Context, arg InsertInboundEventParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, insertInboundEvent,
+		arg.Provider,
+		arg.ExternalEventID,
+		arg.WorkspaceID,
+		arg.IntegrationID,
+		arg.EventType,
+		arg.Payload,
+	)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const insertIntegrationMapping = `-- name: InsertIntegrationMapping :one
