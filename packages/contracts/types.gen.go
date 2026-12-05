@@ -292,8 +292,8 @@ type DeliveredMessageSender struct {
 
 type DeliveryTarget struct {
 	// The effective approval mode for this delivery (ADR-009): auto only when the
-	// workspace policy and the runtime both allow it, and only for task messages.
-	// Absent or required means the runtime holds the delivery for its owner.
+	// workspace policy and the runtime both allow it. Absent or required means the
+	// runtime holds the delivery for its owner.
 	Approval *MessageDeliverDeliveriesElemApproval `json:"approval,omitempty,omitzero"`
 
 	// DeliveryID corresponds to the JSON schema field "delivery_id".

@@ -94,7 +94,7 @@ A revoked runtime's access token is rejected at connect (401), at `GET /v1/runti
 
 ## Approvals
 
-A run waits for its owner (ADR-009). The runtime holds a delivery whose `approval` is not `auto`, or any delivery when its own `approval_mode` is not `auto`. The server stamps `approval: auto` only for a task message whose workspace policy and the runtime both say `auto`, so neither side alone can loosen the gate.
+A run waits for its owner (ADR-009). The runtime holds a delivery whose `approval` is not `auto`, or any delivery when its own `approval_mode` is not `auto`. The server stamps `approval: auto` only when the workspace policy and the runtime both say `auto`, so neither side alone can loosen the gate.
 
 An approval or denial made on the server becomes an `execution.decision` frame. The server sends it after the deliveries of the same pass, only once the runtime has the delivery it answers, and it stays unacked until the runtime acks it, so every connect resends it. The runtime matches the held delivery by `(message_id, agent_id)`: an approval releases it, a denial drops it. A decision for a delivery the runtime does not hold is acked and ignored. Held deliveries are persisted in the inbox file, so they survive a restart and are reported in `runtime.reconcile` until decided.
 

@@ -144,6 +144,13 @@ func newStackOn(t *testing.T, bus *natstest.Server, proxy *natstest.Proxy) *stac
 		"acme-"+uuid.NewString()[:8], s.alice.ID).Scan(&s.workspace); err != nil {
 		t.Fatal(err)
 	}
+	// The gate measures delivery, not approval. Approval-first holds every
+	// delivery in a workspace or runtime that has not opted into auto (ADR-009),
+	// so the gate runs in the configuration that opts in on both sides. The
+	// approval path has its own unit and integration tests.
+	if _, err := pool.Exec(ctx, `INSERT INTO execution_policies (workspace_id, mode) VALUES ($1, 'auto')`, s.workspace); err != nil {
+		t.Fatal(err)
+	}
 	for _, m := range []struct {
 		user uuid.UUID
 		role string
@@ -460,6 +467,8 @@ func (c *runtimeClient) frameIDsSeen() []string {
 	return append([]string(nil), c.frameIDs...)
 }
 
+func ptrTo[T any](v T) *T { return &v }
+
 // newClient builds the runtime for rt. Its agents are looked up on the
 // server, as agenthub does, so the echo agent id is the one the server knows.
 func (c *runtimeClient) newClient() {
@@ -478,6 +487,7 @@ func (c *runtimeClient) newClient() {
 		},
 		Hello: contracts.RuntimeHello{
 			RuntimeVersion: "e2e",
+			ApprovalMode:   ptrTo(contracts.RuntimeHelloApprovalModeAuto),
 			Agents:         []contracts.AnnouncedAgent{{Provider: "echo", Name: "echo"}},
 		},
 		Agents: func(ctx context.Context) ([]runtimetest.Agent, error) {

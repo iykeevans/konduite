@@ -15,25 +15,23 @@ import (
 
 func strp(s string) *string { return &s }
 
-func TestApprovalStampIsAutoOnlyWhenTheWorkspaceRuntimeAndTaskAllowIt(t *testing.T) {
+func TestApprovalStampIsAutoOnlyWhenTheWorkspaceAndRuntimeBothAllowIt(t *testing.T) {
 	tests := []struct {
-		name        string
-		messageType string
-		workspace   *string
-		runtime     *string
-		want        string
+		name      string
+		workspace *string
+		runtime   *string
+		want      string
 	}{
-		{"task, both auto", "task", strp("auto"), strp("auto"), "auto"},
-		{"task, workspace required", "task", strp("required"), strp("auto"), "required"},
-		{"task, runtime required", "task", strp("auto"), strp("required"), "required"},
-		{"task, runtime reported nothing", "task", strp("auto"), nil, "required"},
-		{"task, no workspace policy", "task", nil, strp("auto"), "required"},
-		{"text, both auto", "text", strp("auto"), strp("auto"), "required"},
-		{"system, both auto", "system", strp("auto"), strp("auto"), "required"},
+		{"both auto", strp("auto"), strp("auto"), "auto"},
+		{"workspace required", strp("required"), strp("auto"), "required"},
+		{"runtime required", strp("auto"), strp("required"), "required"},
+		{"runtime reported nothing", strp("auto"), nil, "required"},
+		{"no workspace policy", nil, strp("auto"), "required"},
+		{"unrecognised workspace value", strp("sometimes"), strp("auto"), "required"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := approvalStamp(tt.messageType, tt.workspace, tt.runtime); got != tt.want {
+			if got := approvalStamp(tt.workspace, tt.runtime); got != tt.want {
 				t.Fatalf("approvalStamp = %q, want %q", got, tt.want)
 			}
 		})

@@ -31,7 +31,6 @@ const (
 const (
 	stampAuto     = "auto"
 	stampRequired = "required"
-	taskMessage   = "task"
 )
 
 // frameNamespace seeds FrameID. Changing it changes every frame id, so a
@@ -90,7 +89,7 @@ func DeliverFrame(runtimeID uuid.UUID, rows []store.ListUnackedDeliveriesRow) (c
 		if r.MessageID != first.MessageID || !sameFrame(r.FrameID, first.FrameID) {
 			return contracts.Frame{}, nil, errors.New("deliveries: rows of different messages or frames in one frame")
 		}
-		stamp := contracts.MessageDeliverDeliveriesElemApproval(approvalStamp(r.MessageType, r.WorkspaceMode, r.RuntimeMode))
+		stamp := contracts.MessageDeliverDeliveriesElemApproval(approvalStamp(r.WorkspaceMode, r.RuntimeMode))
 		data.Deliveries = append(data.Deliveries, contracts.DeliveryTarget{
 			DeliveryID:    r.ID.String(),
 			RecipientID:   r.RecipientID.String(),
@@ -117,11 +116,11 @@ func DeliverFrame(runtimeID uuid.UUID, rows []store.ListUnackedDeliveriesRow) (c
 }
 
 // approvalStamp is the approval mode a delivery carries (ADR-009): auto only
-// for a task message whose workspace policy and runtime both say auto. That is
-// the stricter of the two, the same rule as executions.Effective, which this
-// package cannot import without a cycle. A missing setting is required.
-func approvalStamp(messageType string, workspace, runtime *string) string {
-	if messageType == taskMessage && deref(workspace) == stampAuto && deref(runtime) == stampAuto {
+// when the workspace policy and the runtime both say auto. That is the stricter
+// of the two, the same rule as executions.Effective, which this package cannot
+// import without a cycle. A missing setting is required.
+func approvalStamp(workspace, runtime *string) string {
+	if deref(workspace) == stampAuto && deref(runtime) == stampAuto {
 		return stampAuto
 	}
 	return stampRequired
