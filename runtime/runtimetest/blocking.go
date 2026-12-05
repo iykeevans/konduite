@@ -19,6 +19,7 @@ type Blocking struct {
 	starts  map[string]int
 	cancels int
 	stopped chan struct{}
+	gate    chan struct{}
 }
 
 // NewBlocking returns a Blocking adapter with nothing recorded.
@@ -30,6 +31,19 @@ func NewBlocking() *Blocking {
 // for the stop instead of sleeping. A value is dropped when nobody reads and
 // the buffer is full.
 func (b *Blocking) Stopped() <-chan struct{} { return b.stopped }
+
+// GateStops makes every run wait, after its context is canceled, until the
+// returned release is called before it counts the stop and emits its canceled
+// event. It models an adapter that takes time to stop. Call it before the runs
+// start; release is safe to call more than once.
+func (b *Blocking) GateStops() (release func()) {
+	gate := make(chan struct{})
+	b.mu.Lock()
+	b.gate = gate
+	b.mu.Unlock()
+	var once sync.Once
+	return func() { once.Do(func() { close(gate) }) }
+}
 
 // Provider returns the echo provider's name, so agents announced as echo run
 // on this adapter.
@@ -77,6 +91,12 @@ func (b *Blocking) Start(ctx context.Context, in adapters.AgentInput) (adapters.
 	h.events <- adapters.ExecutionEvent{ExecutionID: h.id, InReplyTo: in.MessageID, Seq: 1, Type: adapters.EventStarted}
 	go func() {
 		<-ctx.Done()
+		b.mu.Lock()
+		gate := b.gate
+		b.mu.Unlock()
+		if gate != nil {
+			<-gate
+		}
 		b.mu.Lock()
 		b.cancels++
 		b.mu.Unlock()

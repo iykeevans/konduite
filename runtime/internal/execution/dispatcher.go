@@ -34,6 +34,9 @@ var (
 type inRun struct {
 	cancel context.CancelFunc
 	in     adapters.AgentInput
+	// finished closes once the adapter's last event is read and the final
+	// status is reported.
+	finished chan struct{}
 }
 
 // Frame types the dispatcher handles.
@@ -53,6 +56,12 @@ const DefaultHoldTTL = 7 * 24 * time.Hour
 // reportNamespace seeds the id of a status report. Changing it changes every
 // id, so a report persisted before the change would be resent under a new id.
 var reportNamespace = uuid.MustParse("c3a8f1d2-5b7e-4a90-8f64-2d1e9b0a7c55")
+
+// DefaultStopTimeout is how long a cancel waits for the adapter to stop when
+// Options sets no StopTimeout. A cancel that outlasts it is reported and
+// completed anyway, so a hung adapter cannot keep the server resending the
+// cancel forever.
+const DefaultStopTimeout = 10 * time.Second
 
 // Mode is the runtime's local approval setting.
 type Mode string
@@ -122,6 +131,10 @@ type Options struct {
 	// HoldTTL is how long a run may wait for a decision before ExpireHolds
 	// drops it. Zero means DefaultHoldTTL.
 	HoldTTL time.Duration
+	// StopTimeout bounds how long CancelFrame waits for a canceled adapter to
+	// emit its last event before it reports cancelled and completes anyway.
+	// Zero means DefaultStopTimeout.
+	StopTimeout time.Duration
 	// Now is the clock for hold ages. Nil means time.Now.
 	Now func() time.Time
 }
@@ -163,6 +176,10 @@ type Dispatcher struct {
 	// flight maps the delivery id of each held or running execution to the
 	// frame that carried it. InFlight reads it.
 	flight map[string]string
+	// cancelling maps the frame id of each cancel being applied to the done
+	// callbacks waiting on it, so a resend while the stop is in progress adds
+	// its callback and does not stop the run again.
+	cancelling map[string][]func()
 }
 
 // New returns a Dispatcher.
@@ -173,6 +190,9 @@ func New(opts Options) *Dispatcher {
 	if opts.HoldTTL <= 0 {
 		opts.HoldTTL = DefaultHoldTTL
 	}
+	if opts.StopTimeout <= 0 {
+		opts.StopTimeout = DefaultStopTimeout
+	}
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
@@ -182,6 +202,8 @@ func New(opts Options) *Dispatcher {
 		held:    map[string]held{},
 		running: map[string]inRun{},
 		flight:  map[string]string{},
+
+		cancelling: map[string][]func(){},
 	}
 }
 
@@ -198,8 +220,6 @@ func (d *Dispatcher) Dispatch(ctx context.Context, f contracts.Frame) error {
 		return d.decide(f)
 	case frameStatusAck:
 		return d.statusAcked(f)
-	case frameCancel:
-		return d.cancelFrame(f)
 	}
 	return nil
 }
@@ -540,30 +560,77 @@ func (d *Dispatcher) runningDelivery(messageID, agentID string) string {
 	return ""
 }
 
-// cancelFrame applies a user's cancel of a run the server moved to cancelled.
-// A running execution is stopped and a held one is dropped without running.
-// Either way the runtime reports cancelled, which the server takes as a no-op
-// when it already has that status. A run this runtime does not hold has nothing
-// to stop, and the frame is acked alone.
-func (d *Dispatcher) cancelFrame(f contracts.Frame) error {
+// CancelFrame applies a user's cancel of a run the server already moved to
+// cancelled, and calls done once it is applied. The work runs off the caller's
+// goroutine, so the connection's read loop is never held by a slow adapter.
+//
+// A running execution has its context canceled and is waited for (up to
+// StopTimeout) until its last event is read; a held one is dropped without
+// running. Either way the runtime then reports cancelled, which the server takes
+// as a no-op when it already has that status. A run this runtime does not hold
+// (it finished, or the runtime restarted and lost it) has nothing to stop, and
+// is reported cancelled the same way, so applying a cancel twice is harmless.
+// A second call with the same frame id while the first is stopping only
+// queues its done: the adapter is stopped once.
+//
+// done is called exactly once per call that returned nil, after the report is
+// stored. A decode error is returned and done is not called.
+func (d *Dispatcher) CancelFrame(_ context.Context, f contracts.Frame, done func()) error {
 	var c contracts.ExecutionCancel
 	if err := json.Unmarshal(f.Data, &c); err != nil {
 		return fmt.Errorf("execution: decode execution.cancel: %w", err)
 	}
-	if in, ok := d.stop(d.runningDelivery(c.MessageID, c.AgentID)); ok {
-		d.report(in, contracts.ExecutionStatusStatusCancelled)
+	d.mu.Lock()
+	if waiting, ok := d.cancelling[f.ID]; ok {
+		d.cancelling[f.ID] = append(waiting, done)
+		d.mu.Unlock()
 		return nil
+	}
+	d.cancelling[f.ID] = []func(){done}
+	d.wg.Add(1)
+	d.mu.Unlock()
+	go func() {
+		defer d.wg.Done()
+		d.applyCancel(f.ID, c)
+		d.mu.Lock()
+		waiting := d.cancelling[f.ID]
+		delete(d.cancelling, f.ID)
+		d.mu.Unlock()
+		for _, w := range waiting {
+			w()
+		}
+	}()
+	return nil
+}
+
+func (d *Dispatcher) applyCancel(frameID string, c contracts.ExecutionCancel) {
+	if r, ok := d.stopRun(d.runningDelivery(c.MessageID, c.AgentID)); ok {
+		d.awaitStopped(r)
+		d.report(r.in, contracts.ExecutionStatusStatusCancelled)
+		return
 	}
 	deliveryID, h, ok := d.heldFor(c.MessageID, c.AgentID)
 	if !ok {
 		d.opts.Logger.Info("cancel for no running or held execution", "message_id", c.MessageID)
-		return nil
+		d.report(adapters.AgentInput{DeliveryID: "cancel-" + frameID, MessageID: c.MessageID, AgentID: c.AgentID}, contracts.ExecutionStatusStatusCancelled)
+		return
 	}
 	if err := d.Deny(deliveryID); err != nil {
-		return fmt.Errorf("drop held execution: %w", err)
+		d.opts.Logger.Warn("held execution not dropped", "delivery_id", deliveryID, "error", err)
 	}
 	d.report(h.in, contracts.ExecutionStatusStatusCancelled)
-	return nil
+}
+
+// awaitStopped waits for a canceled run to finish, for at most StopTimeout.
+func (d *Dispatcher) awaitStopped(r inRun) {
+	timer := time.NewTimer(d.opts.StopTimeout)
+	defer timer.Stop()
+	select {
+	case <-r.finished:
+	case <-timer.C:
+		d.opts.Logger.Warn("adapter did not stop in time, reporting cancelled anyway", "delivery_id", r.in.DeliveryID, "timeout", d.opts.StopTimeout)
+	case <-d.runContext().Done():
+	}
 }
 
 // InFlight returns the frame ids of deliveries that are held for approval or
@@ -606,11 +673,13 @@ func (d *Dispatcher) start(in adapters.AgentInput, adapter adapters.AgentAdapter
 	d.report(in, contracts.ExecutionStatusStatusRunning)
 	d.recordSession(ctx, in, h.SessionID())
 	d.mu.Lock()
-	d.running[in.DeliveryID] = inRun{cancel: cancel, in: in}
+	finished := make(chan struct{})
+	d.running[in.DeliveryID] = inRun{cancel: cancel, in: in, finished: finished}
 	d.mu.Unlock()
 	d.wg.Add(1)
 	go func() {
 		defer d.wg.Done()
+		defer close(finished)
 		defer func() {
 			cancel()
 			d.mu.Lock()
@@ -715,24 +784,24 @@ func (d *Dispatcher) Deny(deliveryID string) error {
 // Cancel stops a running execution by canceling the context its adapter was
 // started with.
 func (d *Dispatcher) Cancel(deliveryID string) error {
-	if _, ok := d.stop(deliveryID); !ok {
+	if _, ok := d.stopRun(deliveryID); !ok {
 		return ErrNotRunning
 	}
 	return nil
 }
 
-// stop cancels a running execution and forgets it. It returns the input the
-// execution started with, and false when nothing is running under that id.
-func (d *Dispatcher) stop(deliveryID string) (adapters.AgentInput, bool) {
+// stopRun cancels a running execution and forgets it. It returns the run, and
+// false when nothing is running under that id.
+func (d *Dispatcher) stopRun(deliveryID string) (inRun, bool) {
 	d.mu.Lock()
 	r, ok := d.running[deliveryID]
 	delete(d.running, deliveryID)
 	d.mu.Unlock()
 	if !ok {
-		return adapters.AgentInput{}, false
+		return inRun{}, false
 	}
 	r.cancel()
-	return r.in, true
+	return r, true
 }
 
 // Wait blocks until every started execution has emitted its last event. Cancel
