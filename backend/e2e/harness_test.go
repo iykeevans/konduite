@@ -518,6 +518,12 @@ const (
 )
 
 func (c *runtimeClient) setMode(m ackMode) {
+	// The test sees a frame when the runtime observes it, which is before the
+	// inbox sends the ack. Wait for that ack under the old mode, or it leaves
+	// under the new one.
+	if err := c.rtm.Quiesce(within(c.s.t)); err != nil {
+		c.s.t.Fatalf("%s: quiesce before fault change: %v", c.name, err)
+	}
 	fault := map[ackMode]runtimetest.Fault{
 		ackNormally: runtimetest.Healthy,
 		ackNever:    runtimetest.DropAcks,
