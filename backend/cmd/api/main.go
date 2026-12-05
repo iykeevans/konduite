@@ -147,6 +147,7 @@ func run() error {
 	acknowledger := deliveries.NewAcknowledger(pool)
 	receiver.Handle(deliveries.FrameEventAck, acknowledger.HandleEventAck)
 	receiver.Handle(deliveries.FrameReconcile, acknowledger.HandleReconcile)
+	receiver.Handle(executions.FrameStatus, executionService.HandleStatus)
 	presenceService := presence.NewService(pool, presence.DefaultTimeout)
 	receiver.Handle(presence.FrameHeartbeat, presenceService.HandleHeartbeat)
 	sessionFrames := agentsessions.NewFrames(sessionRepo)

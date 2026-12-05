@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -35,6 +36,10 @@ type Config struct {
 	// ApprovalMode is "required" or "auto". Empty means required: nothing runs
 	// on this machine without its owner's approval unless the owner opts in.
 	ApprovalMode string `yaml:"approval_mode,omitempty"`
+	// HoldTTL is how long a run waits for approval on this machine before the
+	// runtime drops it, as a Go duration such as "72h". Empty means 7 days, the
+	// server's pending-delivery TTL.
+	HoldTTL string `yaml:"hold_ttl,omitempty"`
 	// Adapters registers third-party agents that run as child processes.
 	Adapters []CustomAdapter `yaml:"adapters,omitempty"`
 }
@@ -59,7 +64,18 @@ type CustomCapabilities struct {
 }
 
 // Keys lists the settings Set accepts.
-const Keys = "server_url, runtime_id, workspace_id, log_level, supabase_url, supabase_publishable_key, auth_provider, approval_mode"
+const Keys = "server_url, runtime_id, workspace_id, log_level, supabase_url, supabase_publishable_key, auth_provider, approval_mode, hold_ttl"
+
+// DefaultHoldTTL is how long a held run waits when hold_ttl is not set.
+const DefaultHoldTTL = 7 * 24 * time.Hour
+
+// HoldTTLDuration is the configured hold TTL, or DefaultHoldTTL.
+func (c Config) HoldTTLDuration() time.Duration {
+	if d, err := time.ParseDuration(c.HoldTTL); err == nil && d > 0 {
+		return d
+	}
+	return DefaultHoldTTL
+}
 
 // Default is the configuration used when no file exists.
 func Default() Config {
@@ -198,6 +214,8 @@ func (c *Config) Set(key, value string) error {
 		next.AuthProvider = value
 	case "approval_mode":
 		next.ApprovalMode = value
+	case "hold_ttl":
+		next.HoldTTL = value
 	default:
 		return fmt.Errorf("%w %q (known: %s)", ErrUnknownKey, key, Keys)
 	}
@@ -232,6 +250,11 @@ func (c Config) Validate() error {
 	case "", "required", "auto":
 	default:
 		return fmt.Errorf("%w: approval_mode must be required or auto", ErrInvalid)
+	}
+	if c.HoldTTL != "" {
+		if d, err := time.ParseDuration(c.HoldTTL); err != nil || d <= 0 {
+			return fmt.Errorf("%w: hold_ttl must be a positive duration such as 72h", ErrInvalid)
+		}
 	}
 	for _, r := range c.AuthProvider {
 		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' && r != '-' {

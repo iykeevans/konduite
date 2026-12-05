@@ -33,43 +33,51 @@ func (r postgresRepository) Start(ctx context.Context, n NewExecution) (Executio
 	var out Execution
 	var created bool
 	err := db.WithTx(ctx, r.pool, func(ctx context.Context, tx pgx.Tx) error {
-		q := store.New(tx)
-		row, err := q.InsertAgentExecution(ctx, store.InsertAgentExecutionParams{
-			WorkspaceID:    n.WorkspaceID,
-			ProjectID:      n.ProjectID,
-			ConversationID: n.ConversationID,
-			MessageID:      n.MessageID,
-			AgentID:        n.AgentID,
-			CorrelationID:  n.CorrelationID,
-			Status:         string(n.Status),
-			RequestedBy:    n.RequestedBy,
-		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			// A run for this message and agent already exists: return it. The
-			// conflict wrote nothing, so no history or event is added.
-			existing, err := q.GetAgentExecutionByMessageAgent(ctx, store.GetAgentExecutionByMessageAgentParams{
-				MessageID: n.MessageID, AgentID: n.AgentID,
-			})
-			if err != nil {
-				return fmt.Errorf("load existing execution: %w", err)
-			}
-			out = fromRow(existing)
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("insert execution: %w", err)
-		}
-		created = true
-		out = fromRow(row)
-		if err := q.InsertAgentExecutionEvent(ctx, store.InsertAgentExecutionEventParams{
-			ExecutionID: out.ID, Seq: 1, FromStatus: nil, ToStatus: string(out.Status),
-		}); err != nil {
-			return fmt.Errorf("insert execution event: %w", err)
-		}
-		_, err = events.Enqueue(ctx, q, CreatedEvent(out, n.RequestedBy))
+		var err error
+		out, created, err = startLocked(ctx, store.New(tx), n)
 		return err
 	})
 	return out, created, err
+}
+
+// startLocked stores n inside the caller's transaction, or returns the run
+// already stored for its message and agent with created false. A new run gets
+// its history row and its created event.
+func startLocked(ctx context.Context, q *store.Queries, n NewExecution) (Execution, bool, error) {
+	row, err := q.InsertAgentExecution(ctx, store.InsertAgentExecutionParams{
+		WorkspaceID:    n.WorkspaceID,
+		ProjectID:      n.ProjectID,
+		ConversationID: n.ConversationID,
+		MessageID:      n.MessageID,
+		AgentID:        n.AgentID,
+		CorrelationID:  n.CorrelationID,
+		Status:         string(n.Status),
+		RequestedBy:    n.RequestedBy,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		// A run for this message and agent already exists: return it. The
+		// conflict wrote nothing, so no history or event is added.
+		existing, err := q.GetAgentExecutionByMessageAgent(ctx, store.GetAgentExecutionByMessageAgentParams{
+			MessageID: n.MessageID, AgentID: n.AgentID,
+		})
+		if err != nil {
+			return Execution{}, false, fmt.Errorf("load existing execution: %w", err)
+		}
+		return fromRow(existing), false, nil
+	}
+	if err != nil {
+		return Execution{}, false, fmt.Errorf("insert execution: %w", err)
+	}
+	out := fromRow(row)
+	if err := q.InsertAgentExecutionEvent(ctx, store.InsertAgentExecutionEventParams{
+		ExecutionID: out.ID, Seq: 1, FromStatus: nil, ToStatus: string(out.Status),
+	}); err != nil {
+		return Execution{}, false, fmt.Errorf("insert execution event: %w", err)
+	}
+	if _, err := events.Enqueue(ctx, q, CreatedEvent(out, n.RequestedBy)); err != nil {
+		return Execution{}, false, err
+	}
+	return out, true, nil
 }
 
 func (r postgresRepository) Get(ctx context.Context, id uuid.UUID) (Execution, error) {
@@ -144,6 +152,61 @@ func (r postgresRepository) Decide(ctx context.Context, id uuid.UUID, d Decision
 		})
 	})
 	return out, changed, err
+}
+
+func (r postgresRepository) ReportStatus(ctx context.Context, runtimeID, messageID, agentID uuid.UUID, to Status) (StatusReport, error) {
+	var out StatusReport
+	err := db.WithTx(ctx, r.pool, func(ctx context.Context, tx pgx.Tx) error {
+		q := store.New(tx)
+		agent, err := q.GetAgentRuntimeMode(ctx, agentID)
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && agent.RuntimeID != runtimeID) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("agent runtime: %w", err)
+		}
+		found, err := q.GetAgentExecutionByMessageAgent(ctx, store.GetAgentExecutionByMessageAgentParams{MessageID: messageID, AgentID: agentID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("load execution: %w", err)
+		}
+		row, err := lockExecution(ctx, q, found.ID)
+		if err != nil {
+			return err
+		}
+		out = StatusReport{Execution: fromRow(row), From: Status(row.Status)}
+		for _, step := range reportPath(Status(row.Status), to) {
+			moved, err := moveLocked(ctx, q, row, step)
+			if err != nil {
+				return err
+			}
+			out.Execution, out.Changed = moved, true
+			row.Status = string(step)
+		}
+		return nil
+	})
+	return out, err
+}
+
+// reportPath is the statuses a run moves through to reach what its runtime
+// reported, empty when the report changes nothing: running only from queued, a
+// terminal status from running, or from queued through running when the
+// running report was lost. A runtime that dropped an expired hold reports
+// cancelled for a run still awaiting approval, and the run is cancelled.
+func reportPath(from, to Status) []Status {
+	switch {
+	case to == StatusCancelled && from == StatusAwaitingApproval:
+		return []Status{StatusCancelled}
+	case to == StatusRunning && from == StatusQueued:
+		return []Status{StatusRunning}
+	case to.IsTerminal() && from == StatusRunning:
+		return []Status{to}
+	case to.IsTerminal() && from == StatusQueued:
+		return []Status{StatusRunning, to}
+	}
+	return nil
 }
 
 func (r postgresRepository) AgentRuntime(ctx context.Context, agentID uuid.UUID) (uuid.UUID, Mode, error) {

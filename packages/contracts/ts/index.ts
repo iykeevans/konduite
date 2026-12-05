@@ -26,6 +26,8 @@ export type * from "./events.task.created.v1";
 export type * from "./events.task.updated.v1";
 export type * from "./frame";
 export type * from "./frames.execution.decision.v1";
+export type * from "./frames.execution.status.v1";
+export type * from "./frames.execution.status_ack.v1";
 export type * from "./frames.message.deliver.v1";
 export type * from "./frames.runtime.event_ack.v1";
 export type * from "./frames.runtime.heartbeat.v1";

@@ -17,4 +17,5 @@ Decided in MSG-007 (#57), 2026-11-20. Code: `backend/internal/deliveries`, `back
 - **Missing message (conversation deleted) is `nats.Permanent`** and dead-letters on the first attempt. Schema failures too.
 - **No `authz.Can` in the router**: there is no principal; the sender was authorized when the message was written (MSG-003). Recipient lookups are scoped to the conversation's workspace in SQL, and the composite FKs keep a delivery in its message's conversation and its runtime's workspace.
 
+- **Agent deliveries also get a run (2026-12-05).** The router takes an `ExecutionStarter` (`deliveries.WithExecutionStarter`, implemented by `executions.RouteStarter`, wired in `cmd/worker` and the e2e harness) and calls it for each agent delivery it inserted, in the same transaction, so the `agent_executions` row, its history row and `agent_execution.created` commit with the delivery. A replay inserts no delivery and so starts no run; `UNIQUE (message_id, agent_id)` also covers a run `POST /executions` already made. See [[approvals-followup]].
 Related: [[message-ordering-and-idempotency]], [[consumer-retry-and-dlq]], [[agent-identity]]
