@@ -74,7 +74,3 @@ export function updateAgent(id: string, input: { display_name: string; descripti
 export function deleteAgent(id: string) {
   return api<null>(`/agents/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
-
-export function createWsTicket() {
-  return api<{ ticket: string; expires_in: number }>("/ws/tickets", { method: "POST" });
-}

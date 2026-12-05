@@ -78,7 +78,3 @@ export const listTasks = (projectId: string) => list<Task>(`${project(projectId)
 export const listBlockers = (projectId: string) => list<Blocker>(`${project(projectId)}/blockers?limit=100`);
 export const listDecisions = (projectId: string) => list<Decision>(`${project(projectId)}/decisions?limit=100`);
 export const listActivity = (projectId: string) => list<ActivityItem>(`${project(projectId)}/activity?limit=100`);
-
-export function issueWsTicket() {
-  return api<{ ticket: string; expires_in: number }>("/ws/tickets", { method: "POST" });
-}

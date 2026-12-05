@@ -71,10 +71,6 @@ export function postMessage(
   });
 }
 
-export function issueWsTicket() {
-  return api<{ ticket: string; expires_in: number }>("/ws/tickets", { method: "POST" });
-}
-
 export function createTaskFromMessage(projectId: string, conversationId: string, title: string, description: string) {
   return api<{ id: string }>(`/projects/${encodeURIComponent(projectId)}/tasks`, {
     method: "POST",

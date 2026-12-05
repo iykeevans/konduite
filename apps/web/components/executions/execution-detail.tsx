@@ -2,9 +2,8 @@
 
 import { useCallback, useState } from "react";
 import { isTerminal, type Execution, type ExecutionEvent } from "@/lib/api/execution-types";
-import { requestSocketTicket } from "@/app/workspaces/[workspaceId]/executions/actions";
 import { StatusBadge } from "./status-badge";
-import { useDashboardEvents } from "./use-dashboard-events";
+import { useDashboardSocket } from "@/lib/realtime/use-dashboard-socket";
 
 // Expected socket events (not on the server's allow-list yet, see the PR).
 // Both carry ids only, so the page refetches instead of trusting a payload:
@@ -30,10 +29,10 @@ export function ExecutionDetail({
     setEvents(body.events);
   }, [workspaceId, initial.id]);
 
-  const conn = useDashboardEvents({
-    getTicket: requestSocketTicket,
+  const conn = useDashboardSocket({
+    eventFilter: (type) => type.startsWith("execution."),
     onEvent: (e) => {
-      if (e.workspace_id === workspaceId && e.data?.execution_id === initial.id && e.type.startsWith("execution.")) {
+      if (e.workspace_id === workspaceId && e.data?.execution_id === initial.id) {
         void refetch();
       }
     },
@@ -48,7 +47,7 @@ export function ExecutionDetail({
           <span className="text-xs text-zinc-500">
             {isTerminal(execution.status)
               ? "Finished"
-              : conn === "live"
+              : conn === "open"
                 ? "Live"
                 : conn === "unconfigured"
                   ? "Live updates are off (NEXT_PUBLIC_KONDUITE_WS_URL not set)"
