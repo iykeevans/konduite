@@ -15,10 +15,10 @@ metadata:
 - **A frame stuck in `received`** means the ack send failed, so the next copy is acked and dispatched.
 - **The server must resend with the same frame id.** The frame id is the dedupe key and the ack's `event_id` (a contract for MSG-008).
 - **Handler errors close the connection with 1011**, so dispatch must hand work off and return quickly.
-- `done` records older than 7 days are pruned on `Open`. bbolt locks the file, so a second `agenthub` gets "state file ... is in use".
+- `done` records older than 14 days are pruned on `Open` (see the retention note below). bbolt locks the file, so a second `agenthub` gets "state file ... is in use".
 - **`agenthub start` (RT-006) wires it:** the inbox lives at `$XDG_STATE_HOME/agenthub/inbox.db` (else `~/.local/state/agenthub/inbox.db`), `in.Handler` sends acks through `supervisor.Send` (the current session, `ErrClosed` between sessions) and dispatch only logs type and frame id until adapters exist. A handler error closes the session with 1011 and the supervisor reconnects; the server resends the unacked frames. See [[runtime-reconnection]].
 - **`done` means handed off, not finished** (ADP-001). Dispatch calls `AgentAdapter.Start` with the executor's long-lived ctx and returns once it returns, so a `done` record can still have a running execution. RT-009 reconciles those. See [[adapter-interface]].
 
 Related: [[message-routing]]
 
-**Open question for RT-009 (from MSG-010):** the inbox prunes `done` records after 7 days, so a resend arriving later than that could run again. Decide whether the server's resend window must stay under the inbox retention, or the retention grows.
+**Retention decided in RT-009 (2026-12-05):** `done` records are kept 14 days, not 7. A resend can arrive up to the server's pending TTL (`DELIVERY_PENDING_TTL`, 7 days default) after its last push, so a 7-day prune could run a frame twice. The constant must grow if that TTL is raised. Test: `TestOpenPrunesOldDoneRecordsButKeepsUnfinishedOnes` checks 8 days kept and 15 days pruned. Reconciliation of held/running work is in [[runtime-reconciliation]].

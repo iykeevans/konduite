@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/iykeevans/konduite/packages/contracts/schemas/frames/runtime.reconcile.v1.json",
+  "title": "RuntimeReconcile",
+  "description": "Sent once per connection, right after runtime.hello. Lists the frame ids of deliveries the runtime holds for approval or is running. The server treats each as received, so it stops resending or failing them. It says nothing about outcome.",
+  "type": "object",
+  "required": ["in_flight"],
+  "additionalProperties": false,
+  "properties": {
+    "in_flight": {
+      "description": "Frame ids of deliveries held or running on this runtime. Empty when there are none.",
+      "type": "array",
+      "maxItems": 1000,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "format": "uuid"
+      }
+    }
+  }
+}

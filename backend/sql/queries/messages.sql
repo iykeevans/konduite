@@ -6,10 +6,10 @@ RETURNING last_seq;
 -- name: InsertMessage :one
 INSERT INTO messages (
     conversation_id, sequence_number, sender_type, sender_id, idempotency_key,
-    parent_id, message_type, content, metadata
+    parent_id, message_type, content, metadata, untrusted
 ) VALUES (
     @conversation_id, @sequence_number, @sender_type, @sender_id, @idempotency_key,
-    @parent_id, @message_type, @content, @metadata
+    @parent_id, @message_type, @content, @metadata, @untrusted
 )
 ON CONFLICT (conversation_id, sender_id, idempotency_key) DO NOTHING
 RETURNING *;

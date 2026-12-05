@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -38,6 +39,7 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/store"
 	"github.com/iykeevans/konduite/packages/contracts"
 	"github.com/iykeevans/konduite/packages/contracts/validate"
+	"github.com/iykeevans/konduite/runtime/runtimetest"
 )
 
 // waitFor bounds every wait. Nothing in the gate sleeps or polls: it blocks
@@ -92,14 +94,18 @@ func (p connectedPusher) Connected(ctx context.Context, c *gateway.Conn) {
 // pieces (outbox relay, message router consumer, delivery sweeper) running
 // in-process. Wiring mirrors cmd/api and cmd/worker.
 type stack struct {
-	t         *testing.T
-	pool      *pgxpool.Pool
-	bus       *natstest.Server
-	srv       *httptest.Server
-	rts       *runtimes.Service
-	sweeper   *deliveries.Sweeper
-	connected chan uuid.UUID
-	acks      chan contracts.MessageAcknowledged
+	t       *testing.T
+	pool    *pgxpool.Pool
+	bus     *natstest.Server
+	proxy   *natstest.Proxy
+	srv     *httptest.Server
+	rts     *runtimes.Service
+	sweeper *deliveries.Sweeper
+	router  *deliveries.Router
+	// stopRouter stops the message router consumer and waits for it to exit.
+	stopRouter func()
+	connected  chan uuid.UUID
+	acks       chan contracts.MessageAcknowledged
 
 	workspace uuid.UUID
 	alice     auth.Principal
@@ -108,9 +114,15 @@ type stack struct {
 
 func newStack(t *testing.T) *stack {
 	t.Helper()
+	return newStackOn(t, natstest.New(t), nil)
+}
+
+// newStackOn builds the stack on a given bus. proxy, when set, controls the
+// link between the stack and the bus.
+func newStackOn(t *testing.T, bus *natstest.Server, proxy *natstest.Proxy) *stack {
+	t.Helper()
 	ctx := t.Context()
 	pool := dbtest.New(t)
-	bus := natstest.New(t)
 	if err := bus.Client.EnsureStreams(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +134,7 @@ func newStack(t *testing.T) *stack {
 	az := authz.NewWithProjects(authz.StoreMemberships(q), authz.WithGrants(auth.KindAgent, authz.StoreGrants(q)))
 
 	s := &stack{
-		t: t, pool: pool, bus: bus,
+		t: t, pool: pool, bus: bus, proxy: proxy,
 		connected: make(chan uuid.UUID, 32),
 		acks:      make(chan contracts.MessageAcknowledged, 32),
 		alice:     auth.Principal{Kind: auth.KindUser, ID: uuid.New()},
@@ -203,18 +215,36 @@ func newStack(t *testing.T) *stack {
 		}()
 	}
 	run("outbox-relay", outbox.NewRelay(pool, bus.Client, outbox.Config{}).Run)
-	router := deliveries.NewRouter(pool, nil)
-	run("message-router", func(ctx context.Context) error {
-		return bus.Client.Consume(ctx, deliveries.ConsumerSpec(nil), router.Handle)
-	})
+	s.router = deliveries.NewRouter(pool, nil)
+	s.startRouter(s.router.Handle)
 	t.Cleanup(workers.Wait)
 	return s
+}
+
+// startRouter runs the message router consumer until stopRouter. handle is
+// the router's Handle, optionally wrapped for fault injection.
+func (s *stack) startRouter(handle nats.Handler) {
+	ctx, cancel := context.WithCancel(s.t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := s.bus.Client.Consume(ctx, deliveries.ConsumerSpec(nil), handle); err != nil && ctx.Err() == nil {
+			s.t.Errorf("message-router exited: %v", err)
+		}
+	}()
+	s.stopRouter = func() {
+		cancel()
+		await(s.t, done, "the message router to stop")
+	}
+	s.t.Cleanup(func() { cancel() })
 }
 
 func (s *stack) wsURL() string { return "ws" + s.srv.URL[len("http"):] + gateway.Path }
 
 // api calls the REST API as a user. With out set, a non-2xx status fails the
 // test and the response's data field is decoded into out.
+//
+//nolint:unparam // the verb stays a parameter so each call names it; only POST is used so far
 func (s *stack) api(who, method, path string, body any, headers map[string]string, out any) int {
 	s.t.Helper()
 	var rd io.Reader
@@ -301,10 +331,7 @@ func (s *stack) register(name string) *registered {
 		s.t.Fatal(err)
 	}
 	r := &registered{Registration: reg}
-	r.client = &runtimeClient{
-		s: s, name: name, rt: r,
-		inbox: map[string]string{}, calls: map[string]int{}, frames: map[string]int{},
-	}
+	r.client = &runtimeClient{s: s, name: name, rt: r}
 	return r
 }
 
@@ -360,37 +387,34 @@ func (s *stack) countRows(query string, args ...any) int {
 	return n
 }
 
-// runtimeClient is a runtime as the server sees it: the real frame protocol
-// over a real WebSocket, every frame checked against the contracts, with an
-// inbox that records, acks, dispatches and dedupes by frame id the way
-// runtime/internal/inbox does. runtime/internal cannot be imported from this
-// module, so the connection and inbox are re-implemented here at the frame
-// level; the runtime module's own tests cover the real ones.
+// runtimeClient is a runtime from runtime/runtimetest: the real connection,
+// inbox, dispatcher and echo adapter, dialled over a real WebSocket. The
+// harness only supplies the token, the agent list and the fault to inject
+// at the ack send.
 type runtimeClient struct {
 	s    *stack
 	name string
 	rt   *registered
+	rtm  *runtimetest.Runtime
 
-	// OnDeliver is the adapter. It runs once per distinct frame id.
+	// OnDeliver runs for each message.deliver the runtime receives, before
+	// the inbox handles it.
 	OnDeliver func(contracts.MessageDeliver)
 
 	mu       sync.Mutex
-	inbox    map[string]string // frame id -> received | done
-	calls    map[string]int    // message id -> adapter invocations
-	frames   map[string]int    // frame id -> copies seen
-	frameIDs []string          // frame ids in arrival order
-	mode     ackMode
+	frames   map[string]int // frame id -> copies seen
+	frameIDs []string       // frame ids in arrival order
 	token    string
-	closed   websocket.StatusCode
-	conn     *websocket.Conn
-	done     chan struct{}
 	arrived  chan string
 }
 
+// invocations waits for the inbox to finish any frame in hand, so a late
+// duplicate run is counted, then reports the adapter's runs for msg.
 func (c *runtimeClient) invocations(msg uuid.UUID) int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.calls[msg.String()]
+	if err := c.rtm.Quiesce(within(c.s.t)); err != nil {
+		c.s.t.Fatalf("%s: quiesce: %v", c.name, err)
+	}
+	return c.rtm.Invocations(msg.String())
 }
 
 func (c *runtimeClient) copies(frameID string) int {
@@ -399,7 +423,7 @@ func (c *runtimeClient) copies(frameID string) int {
 	return c.frames[frameID]
 }
 
-// ackMode says how the client misbehaves on the next frames it receives.
+// ackMode says how the runtime acks the next frames it receives.
 type ackMode int
 
 const (
@@ -407,14 +431,17 @@ const (
 	// ackNever records the frame, then loses the connection before the ack
 	// is sent.
 	ackNever
-	// ackMute records the frame and stays connected without acking it.
+	// ackMute records and runs the frame but never acks it.
 	ackMute
 )
 
 func (c *runtimeClient) setMode(m ackMode) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.mode = m
+	fault := map[ackMode]runtimetest.Fault{
+		ackNormally: runtimetest.Healthy,
+		ackNever:    runtimetest.DropAcks,
+		ackMute:     runtimetest.MuteAcks,
+	}[m]
+	c.rtm.SetFault(fault)
 }
 
 func (c *runtimeClient) lastToken() string {
@@ -424,9 +451,7 @@ func (c *runtimeClient) lastToken() string {
 }
 
 func (c *runtimeClient) closeStatus() websocket.StatusCode {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.closed
+	return c.rtm.CloseStatus()
 }
 
 func (c *runtimeClient) frameIDsSeen() []string {
@@ -435,148 +460,103 @@ func (c *runtimeClient) frameIDsSeen() []string {
 	return append([]string(nil), c.frameIDs...)
 }
 
-// connect exchanges the refresh credential for a token, dials, says hello
-// and returns once the gateway reports the connection ready.
+// newClient builds the runtime for rt. Its agents are looked up on the
+// server, as agenthub does, so the echo agent id is the one the server knows.
+func (c *runtimeClient) newClient() {
+	s := c.s
+	rtm, err := runtimetest.New(runtimetest.Options{
+		ServerURL: s.srv.URL,
+		Token: func(ctx context.Context) (string, error) {
+			tok, err := s.rts.Exchange(ctx, c.rt.RefreshCredential)
+			if err != nil {
+				return "", err
+			}
+			c.mu.Lock()
+			c.token = tok.Token
+			c.mu.Unlock()
+			return tok.Token, nil
+		},
+		Hello: contracts.RuntimeHello{
+			RuntimeVersion: "e2e",
+			Agents:         []contracts.AnnouncedAgent{{Provider: "echo", Name: "echo"}},
+		},
+		Agents: func(ctx context.Context) ([]runtimetest.Agent, error) {
+			rows, err := s.pool.Query(ctx, `SELECT id FROM agents WHERE runtime_id = $1 AND provider = 'echo' AND name = 'echo'`, c.rt.RuntimeID)
+			if err != nil {
+				return nil, err
+			}
+			defer rows.Close()
+			var out []runtimetest.Agent
+			for rows.Next() {
+				var id uuid.UUID
+				if err := rows.Scan(&id); err != nil {
+					return nil, err
+				}
+				out = append(out, runtimetest.Agent{ID: id.String(), Provider: "echo", Name: "echo"})
+			}
+			return out, rows.Err()
+		},
+		InboxPath: filepath.Join(s.t.TempDir(), "inbox.db"),
+		Observe:   c.observe,
+	})
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	s.t.Cleanup(func() { _ = rtm.Close() })
+	c.rtm = rtm
+	c.frames = map[string]int{}
+	c.arrived = make(chan string, 32)
+}
+
+// connect dials, says hello and returns once the server reports the
+// connection ready.
 func (c *runtimeClient) connect() {
 	t := c.s.t
 	t.Helper()
-	tok, err := c.s.rts.Exchange(t.Context(), c.rt.RefreshCredential)
-	if err != nil {
-		t.Fatalf("token exchange for %s: %v", c.name, err)
+	if c.rtm == nil {
+		c.newClient()
 	}
-	c.mu.Lock()
-	c.token = tok.Token
-	c.mu.Unlock()
-	ws, resp, err := websocket.Dial(within(t), c.s.wsURL(), &websocket.DialOptions{
-		HTTPHeader: http.Header{"Authorization": {"Bearer " + tok.Token}},
-	})
-	if resp != nil && resp.Body != nil {
-		_ = resp.Body.Close()
+	if err := c.rtm.Connect(within(t)); err != nil {
+		t.Fatalf("%s: connect: %v", c.name, err)
 	}
-	if err != nil {
-		t.Fatalf("%s: dial: %v", c.name, err)
-	}
-	t.Cleanup(func() { _ = ws.CloseNow() })
-	c.send(ws, "runtime.hello", contracts.RuntimeHello{
-		RuntimeVersion: "e2e",
-		Agents:         []contracts.AnnouncedAgent{{Provider: "echo", Name: "echo"}},
-	})
 	if got := await(t, c.s.connected, c.name+" to be connected"); got != c.rt.RuntimeID {
 		t.Fatalf("connected runtime %s, want %s", got, c.rt.RuntimeID)
 	}
-	c.mu.Lock()
-	c.conn = ws
-	c.done = make(chan struct{})
-	c.arrived = make(chan string, 32)
-	done, arrived := c.done, c.arrived
-	c.mu.Unlock()
-	go c.readLoop(ws, done, arrived)
 }
 
-// dropped is closed when the current connection's read loop has ended.
+// dropped is closed when the current connection has ended.
 func (c *runtimeClient) dropped() <-chan struct{} {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.done
+	return c.rtm.Disconnected()
 }
 
 // nextFrame returns the id of the next deliver frame that arrives.
 func (c *runtimeClient) nextFrame() string {
-	c.mu.Lock()
-	ch := c.arrived
-	c.mu.Unlock()
-	return await(c.s.t, ch, c.name+" to receive a frame")
+	return await(c.s.t, c.arrived, c.name+" to receive a frame")
 }
 
-// crash closes the socket with no goodbye, like a crash or a cut network,
-// and returns once the read loop has finished.
+// crash ends the connection and waits for it to be gone. The socket closes
+// normally; runtimetest does not model a cut network.
 func (c *runtimeClient) crash() {
-	c.mu.Lock()
-	ws, done := c.conn, c.done
-	c.mu.Unlock()
-	_ = ws.CloseNow()
-	await(c.s.t, done, c.name+" read loop to stop")
+	c.rtm.Disconnect()
+	await(c.s.t, c.rtm.Disconnected(), c.name+" connection to end")
 }
 
-func (c *runtimeClient) send(ws *websocket.Conn, typ string, data any) {
-	t := c.s.t
-	t.Helper()
-	raw, err := json.Marshal(data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := json.Marshal(contracts.Frame{ID: uuid.NewString(), Type: typ, Version: 1, SentAt: time.Now().UTC(), Data: raw})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := validate.Frame(out); err != nil {
-		t.Fatalf("%s sent a frame that fails its contract: %v", c.name, err)
-	}
-	if err := ws.Write(within(t), websocket.MessageText, out); err != nil {
-		t.Fatalf("%s: write %s: %v", c.name, typ, err)
-	}
-}
-
-func (c *runtimeClient) readLoop(ws *websocket.Conn, done chan struct{}, arrived chan<- string) {
-	defer close(done)
-	for {
-		_, raw, err := ws.Read(context.Background())
-		if err != nil {
-			c.mu.Lock()
-			c.closed = websocket.CloseStatus(err)
-			c.mu.Unlock()
-			return
-		}
-		f, err := validate.Frame(raw)
-		if err != nil {
-			c.s.t.Errorf("%s received a frame that fails its contract: %v", c.name, err)
-			return
-		}
-		if f.Type != deliveries.FrameDeliver {
-			continue
-		}
-		if !c.handle(ws, f) {
-			return
-		}
-		arrived <- f.ID
-	}
-}
-
-// handle is the inbox: record, ack, dispatch, mark done. A frame already
-// done is only re-acked. It reports false when the connection should end.
-func (c *runtimeClient) handle(ws *websocket.Conn, f contracts.Frame) bool {
-	var d contracts.MessageDeliver
-	if err := json.Unmarshal(f.Data, &d); err != nil {
-		c.s.t.Errorf("%s: deliver data: %v", c.name, err)
-		return false
+// observe sees every frame before the inbox does.
+func (c *runtimeClient) observe(f contracts.Frame) {
+	if f.Type != deliveries.FrameDeliver {
+		return
 	}
 	c.mu.Lock()
 	c.frames[f.ID]++
 	c.frameIDs = append(c.frameIDs, f.ID)
-	state := c.inbox[f.ID]
-	mode := c.mode
-	if state == "" {
-		c.inbox[f.ID] = "received"
-	}
-	c.mu.Unlock()
-
-	switch mode {
-	case ackNever:
-		_ = ws.CloseNow()
-		return false
-	case ackMute:
-		return true
-	}
-	c.send(ws, deliveries.FrameEventAck, contracts.RuntimeEventAck{EventID: f.ID})
-	if state == "done" {
-		return true
-	}
-	c.mu.Lock()
-	c.inbox[f.ID] = "done"
-	c.calls[d.MessageID]++
 	c.mu.Unlock()
 	if c.OnDeliver != nil {
+		var d contracts.MessageDeliver
+		if err := json.Unmarshal(f.Data, &d); err != nil {
+			c.s.t.Errorf("%s: deliver data: %v", c.name, err)
+			return
+		}
 		c.OnDeliver(d)
 	}
-	return true
+	c.arrived <- f.ID
 }

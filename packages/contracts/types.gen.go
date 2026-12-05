@@ -609,6 +609,16 @@ type RuntimeHello struct {
 	RuntimeVersion string `json:"runtime_version"`
 }
 
+// Sent once per connection, right after runtime.hello. Lists the frame ids of
+// deliveries the runtime holds for approval or is running. The server treats each
+// as received, so it stops resending or failing them. It says nothing about
+// outcome.
+type RuntimeReconcile struct {
+	// Frame ids of deliveries held or running on this runtime. Empty when there are
+	// none.
+	InFlight []string `json:"in_flight"`
+}
+
 // A runtime's refresh credential was revoked. A connected runtime is disconnected
 // with close code 4004.
 type RuntimeRevoked struct {

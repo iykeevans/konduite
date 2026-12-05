@@ -263,6 +263,7 @@ type Message struct {
 	Content        string
 	Metadata       json.RawMessage
 	CreatedAt      time.Time
+	Untrusted      bool
 }
 
 type MessageDelivery struct {
