@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/coder/websocket"
 
@@ -218,6 +219,11 @@ func (r *Runtime) Invocations(messageID string) int { return r.echo.Invocations(
 func (r *Runtime) Close() error {
 	r.Disconnect()
 	r.stop()
+	// A frame still in the handler can start an execution, and WaitGroup.Add
+	// must not race with Wait.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = r.Quiesce(ctx)
 	r.disp.Wait()
 	return r.inbox.Close()
 }
