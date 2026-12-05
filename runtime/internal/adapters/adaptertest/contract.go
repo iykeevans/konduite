@@ -167,6 +167,12 @@ func Run(t *testing.T, newAdapter func() adapters.AgentAdapter) {
 		}
 	})
 
+	t.Run("capabilities validate for the wire", func(t *testing.T) {
+		if err := newAdapter().Capabilities().Validate(); err != nil {
+			t.Errorf("Validate() error = %v", err)
+		}
+	})
+
 	t.Run("concurrent starts each get their own execution", func(t *testing.T) {
 		a := newAdapter()
 		const n = 16
