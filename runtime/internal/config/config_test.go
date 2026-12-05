@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -84,7 +85,7 @@ func TestLoadMissingFileReturnsDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg != Default() {
+	if !reflect.DeepEqual(cfg, Default()) {
 		t.Errorf("Load = %+v, want defaults %+v", cfg, Default())
 	}
 }
@@ -110,7 +111,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("round trip = %+v, want %+v", got, want)
 	}
 }
@@ -233,7 +234,7 @@ func TestSet(t *testing.T) {
 				if !errors.Is(err, tt.wantErr) {
 					t.Fatalf("Set err = %v, want %v", err, tt.wantErr)
 				}
-				if cfg != Default() {
+				if !reflect.DeepEqual(cfg, Default()) {
 					t.Errorf("failed Set changed config: %+v", cfg)
 				}
 				return
@@ -272,5 +273,101 @@ func TestSupabaseURLIsOptional(t *testing.T) {
 	cfg := Default()
 	if err := cfg.Set("supabase_url", ""); err != nil {
 		t.Fatalf("clearing supabase_url: %v", err)
+	}
+}
+
+func TestLoadReadsCustomAdapters(t *testing.T) {
+	body := "server_url: https://x.example\n" +
+		"adapters:\n" +
+		"  - provider: acme_bot\n" +
+		"    command: /opt/acme/bin/acme-agent\n" +
+		"    args: [\"--json\"]\n" +
+		"    env_allow: [ACME_API_KEY]\n" +
+		"    capabilities:\n" +
+		"      supports_cancel: true\n" +
+		"      session_scope: project\n"
+	cfg, err := Load(writeFile(t, body))
+	if err != nil {
+		t.Fatalf("Load err = %v", err)
+	}
+	if len(cfg.Adapters) != 1 {
+		t.Fatalf("Adapters = %+v, want one entry", cfg.Adapters)
+	}
+	a := cfg.Adapters[0]
+	if a.Provider != "acme_bot" || a.Command != "/opt/acme/bin/acme-agent" {
+		t.Errorf("adapter = %+v", a)
+	}
+	if len(a.Args) != 1 || a.Args[0] != "--json" || len(a.EnvAllow) != 1 || a.EnvAllow[0] != "ACME_API_KEY" {
+		t.Errorf("args or env_allow = %+v / %+v", a.Args, a.EnvAllow)
+	}
+	if !a.Capabilities.SupportsCancel || a.Capabilities.SupportsResume || a.Capabilities.SessionScope != "project" {
+		t.Errorf("capabilities = %+v", a.Capabilities)
+	}
+}
+
+func TestLoadCustomAdapterKeys(t *testing.T) {
+	tests := []struct {
+		name    string
+		body    string
+		wantErr error
+	}{
+		{
+			"session_scope is a capability, not a secret",
+			"adapters:\n  - provider: acme\n    command: acme\n    capabilities:\n      session_scope: project\n",
+			nil,
+		},
+		{
+			"credential key inside an adapter is refused",
+			"adapters:\n  - provider: acme\n    command: acme\n    token: abc123\n",
+			ErrInvalid,
+		},
+		{
+			"unknown key inside an adapter is refused",
+			"adapters:\n  - provider: acme\n    command: acme\n    shell: /bin/sh\n",
+			ErrInvalid,
+		},
+		{
+			"credential key at top level is still refused",
+			"adapters:\n  - provider: acme\n    command: acme\nsession_token: abc123\n",
+			ErrSecret,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Load(writeFile(t, tt.body))
+			if tt.wantErr == nil {
+				if err != nil {
+					t.Fatalf("Load err = %v, want nil", err)
+				}
+				return
+			}
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("Load err = %v, want %v", err, tt.wantErr)
+			}
+			if strings.Contains(err.Error(), "abc123") {
+				t.Errorf("error leaks the value: %v", err)
+			}
+		})
+	}
+}
+
+func TestSaveKeepsCustomAdapters(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	cfg := Default()
+	cfg.Adapters = []CustomAdapter{{
+		Provider:     "acme",
+		Command:      "acme",
+		EnvAllow:     []string{"ACME_API_KEY"},
+		Capabilities: CustomCapabilities{SessionScope: "project"},
+	}}
+	if err := Save(path, cfg); err != nil {
+		t.Fatalf("Save err = %v", err)
+	}
+	got, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load err = %v", err)
+	}
+	if len(got.Adapters) != 1 || got.Adapters[0].Capabilities.SessionScope != "project" || got.Adapters[0].EnvAllow[0] != "ACME_API_KEY" {
+		t.Errorf("round trip = %+v", got.Adapters)
 	}
 }
