@@ -22,14 +22,16 @@ type StartInput struct {
 // conversation's: a user may start or cancel where they may contribute, and
 // read where they may read.
 type Service struct {
-	repo  Repository
-	convs Conversations
-	msgs  Messages
+	repo    Repository
+	convs   Conversations
+	msgs    Messages
+	metrics *metrics
 }
 
 // NewService returns a Service storing executions in repo.
-func NewService(repo Repository, convs Conversations, msgs Messages) *Service {
-	return &Service{repo: repo, convs: convs, msgs: msgs}
+func NewService(repo Repository, convs Conversations, msgs Messages, opts ...Option) *Service {
+	o := newOptions(opts...)
+	return &Service{repo: repo, convs: convs, msgs: msgs, metrics: newMetrics(o.meterProvider)}
 }
 
 // Start queues an execution of the agent on the message. created is false
@@ -79,6 +81,9 @@ func (s *Service) Start(ctx context.Context, p auth.Principal, in StartInput) (E
 		CorrelationID:  uuid.New(),
 		RequestedBy:    p.ID,
 	})
+	if err == nil && created {
+		s.observeStarted(ctx, e)
+	}
 	return e, created, err
 }
 
@@ -123,12 +128,15 @@ func (s *Service) Cancel(ctx context.Context, p auth.Principal, id uuid.UUID) (E
 	if !Cancelable(e.Status) {
 		return Execution{}, errs.Conflict("execution has already finished")
 	}
-	updated, _, err := s.repo.Transition(ctx, id, StatusCancelled)
+	updated, from, changed, err := s.repo.Transition(ctx, id, StatusCancelled)
 	if errors.Is(err, ErrInvalidTransition) {
 		return Execution{}, errs.Conflict("execution has already finished")
 	}
 	if err != nil {
 		return Execution{}, asExecutionNotFound(err)
+	}
+	if changed {
+		s.observeTransition(ctx, updated, from)
 	}
 	return updated, nil
 }

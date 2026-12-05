@@ -26,6 +26,7 @@ Read this index at task startup, then load the notes relevant to the work. Proje
 - [Slack rate limits](slack-rate-limits.md) — inside the slack-outbound consumer: per-workspace Retry-After window, nats.RetryAfter delayed nak without charging the row, revoked token marks the integration and is permanent.
 - [Slack outbound delivery](slack-outbound-delivery.md) — message.created to mapped Slack channels: one row per (integration, message), Slack-origin echo skip, escaped text, permanent vs transient codes, duplicate window and no-authz-in-worker gaps.
 - [Slack inbound processing](slack-inbound-processing.md) — stored Slack event to message: posts as the mapped member, skips are final, trigger mode is "/" or "<@", idempotency key slack:<inbound id>.
+- [Slack loop prevention](slack-loop-prevention.md) — echo guards on inbound (bot_id, bot user id, konduite_origin marker), IsSlackOrigin for outbound mirrors (SLACK-005 must set the marker).
 - [Tracing](tracing.md) — trace context API → outbox row → NATS headers → consumer; stops at the WebSocket and runtime (frame.json forbids extra fields).
 - [Agent discovery](agent-discovery.md) — startup Detect under a 5 s budget, only installed valid providers in runtime.hello, name = provider, local paths never announced.
 - [Runtime presence](runtime-presence.md) — online/offline from connect, heartbeat, close and sweep; a replaced connection stays online; a heartbeat can revive an offline runtime.
@@ -45,5 +46,6 @@ Read this index at task startup, then load the notes relevant to the work. Proje
 - [Untrusted input](untrusted-input.md) — trust.Origin: only the platform is trusted, messages.untrusted column (fails closed), central limits, ingress tests for messages, Slack and runtime frames.
 - [Task execution dispatch](task-execution-dispatch.md) — runtime dispatcher: resolve agent, adapter by (provider, name), approval hold (default required), failures final, cancel by context; known gaps.
 - [Agent executions](agent-executions.md) — server side of a run: one per message and agent, state machine (awaiting_approval reserved), receipt apart from status, cancel rules, ids-only execution events with project_id.
+- [Execution metrics](execution-metrics.md) — OBS-005 execution metrics recorded in-process after commit (not from the bus), bounded provider/state labels, approval wait from history, silent until runtime transitions land.
 - [Failure suite](failure-suite.md) — MSG-014 faults: router stop/start, commit-then-fail, aborted tx trigger, dropped DB connections, NATS outage via Toxiproxy (not a container restart), poison to DLQ, sweeper expiry.
 - [Custom adapters](custom-adapters.md) — third-party agents declared under adapters: in the runtime config, child process over stdin/stdout JSON, env allow-list, adapters subtree exempt from the secret-key scan.

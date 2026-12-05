@@ -66,9 +66,12 @@ type Repository interface {
 	// and agent with created false. A new execution gets its creation event.
 	Start(ctx context.Context, n NewExecution) (e Execution, created bool, err error)
 	Get(ctx context.Context, id uuid.UUID) (Execution, error)
-	// Transition moves the execution to to. changed is false, and nothing is
-	// written, when it already has that status.
-	Transition(ctx context.Context, id uuid.UUID, to Status) (e Execution, changed bool, err error)
+	// Transition moves the execution to to. from is the status it had before
+	// the call. changed is false, and nothing is written, when it already has
+	// that status.
+	Transition(ctx context.Context, id uuid.UUID, to Status) (e Execution, from Status, changed bool, err error)
+	// AgentProvider returns the provider of the agent, for metric labels.
+	AgentProvider(ctx context.Context, agentID uuid.UUID) (string, error)
 	// Events returns up to limit history rows after seq afterSeq.
 	Events(ctx context.Context, id uuid.UUID, afterSeq int32, limit int) ([]Event, error)
 	// Receipt returns the delivery state for the agent, nil when the agent
