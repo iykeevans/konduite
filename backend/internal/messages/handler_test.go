@@ -103,12 +103,17 @@ func TestPostMessageReturns201ThenTheOriginalWith200OnARetry(t *testing.T) {
 		t.Errorf("message = %+v", m)
 	}
 
-	rec, resp = do(t, h, http.MethodPost, target, "req-1", `{"content":"changed"}`)
+	rec, resp = do(t, h, http.MethodPost, target, "req-1", `{"content":"ship it","message_type":"task","metadata":{"a":1}}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("retry status = %d, want 200 (%s)", rec.Code, rec.Body)
 	}
 	if again := decode[messageJSON](t, resp.Data); again.ID != m.ID || again.Content != "ship it" {
 		t.Errorf("retry = %+v, want the original", again)
+	}
+
+	rec, _ = do(t, h, http.MethodPost, target, "req-1", `{"content":"changed"}`)
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "idempotency_key_reused") {
+		t.Errorf("reuse with another body = %d %s, want 422 idempotency_key_reused", rec.Code, rec.Body)
 	}
 }
 

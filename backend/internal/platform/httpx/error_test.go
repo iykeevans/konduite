@@ -29,6 +29,8 @@ func TestErrorMapsDomainErrorsToStatusAndEnvelope(t *testing.T) {
 		{"unauthenticated", errs.Unauthenticated("token expired"), 401, "unauthenticated", "token expired", nil},
 		{"forbidden", errs.Forbidden("not a workspace admin"), 403, "forbidden", "not a workspace admin", nil},
 		{"conflict", errs.Conflict("slug already exists"), 409, "conflict", "slug already exists", nil},
+		{"idempotency key reused", errs.IdempotencyKeyReused("key was used with a different request"),
+			422, "idempotency_key_reused", "key was used with a different request", nil},
 		{"wrapped domain error", fmt.Errorf("load project: %w", errs.NotFound("project not found")),
 			404, "not_found", "project not found", nil},
 		{"unknown error is hidden", errors.New("pq: relation \"secrets\" does not exist"),

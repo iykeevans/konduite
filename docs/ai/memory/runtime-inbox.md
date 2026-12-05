@@ -20,3 +20,5 @@ metadata:
 - **`done` means handed off, not finished** (ADP-001). Dispatch calls `AgentAdapter.Start` with the executor's long-lived ctx and returns once it returns, so a `done` record can still have a running execution. RT-009 reconciles those. See [[adapter-interface]].
 
 Related: [[message-routing]]
+
+**Open question for RT-009 (from MSG-010):** the inbox prunes `done` records after 7 days, so a resend arriving later than that could run again. Decide whether the server's resend window must stay under the inbox retention, or the retention grows.

@@ -36,6 +36,7 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/notifications"
 	"github.com/iykeevans/konduite/backend/internal/platform/config"
 	"github.com/iykeevans/konduite/backend/internal/platform/db"
+	"github.com/iykeevans/konduite/backend/internal/platform/idempotency"
 	"github.com/iykeevans/konduite/backend/internal/platform/log"
 	"github.com/iykeevans/konduite/backend/internal/platform/metrics"
 	"github.com/iykeevans/konduite/backend/internal/platform/nats"
@@ -108,20 +109,24 @@ func run() error {
 		slog.Warn("RUNTIME_TOKEN_SIGNING_KEY not set: signing runtime tokens with a throwaway key, so they stop working on restart")
 	}
 	az := newAuthorizer(pool)
+	idem, err := idempotency.New(idempotency.NewPostgresStore(pool), idempotency.Options{Logger: slog.Default()})
+	if err != nil {
+		return err
+	}
 	runtimeService := runtimes.NewService(runtimes.NewPostgresRepository(pool), az, tokenKey)
 	runtimeHandler := runtimes.NewHandler(runtimeService)
-	workspaceHandler := workspaces.NewHandler(workspaces.NewService(workspaces.NewPostgresRepository(pool), az))
-	projectHandler := projects.NewHandler(projects.NewService(projects.NewPostgresRepository(pool), az))
-	taskHandler := tasks.NewHandler(tasks.NewService(tasks.NewPostgresRepository(pool), az))
+	workspaceHandler := workspaces.NewHandler(workspaces.NewService(workspaces.NewPostgresRepository(pool), az)).WithIdempotency(idem)
+	projectHandler := projects.NewHandler(projects.NewService(projects.NewPostgresRepository(pool), az)).WithIdempotency(idem)
+	taskHandler := tasks.NewHandler(tasks.NewService(tasks.NewPostgresRepository(pool), az)).WithIdempotency(idem)
 	conversationService := conversations.NewService(conversations.NewPostgresRepository(pool), az)
-	conversationHandler := conversations.NewHandler(conversationService)
+	conversationHandler := conversations.NewHandler(conversationService).WithIdempotency(idem)
 	messageHandler := messages.NewHandler(messages.NewService(messages.NewPostgresRepository(pool), conversationService))
 	notificationHandler := notifications.NewHandler(notifications.NewService(notifications.NewPostgresRepository(pool), az))
 	dlqHandler := deadletters.NewHandler(deadletters.NewService(bus, admin.NewAllowlist(cfg.PlatformAdmins)))
 	auditHandler := audit.NewHandler(audit.NewService(audit.NewPostgresRepository(pool), az))
 	memberHandler := members.NewHandler(members.NewService(members.NewPostgresRepository(pool), az))
-	blockerHandler := blockers.NewHandler(blockers.NewService(blockers.NewPostgresRepository(pool), az))
-	decisionHandler := decisions.NewHandler(decisions.NewService(decisions.NewPostgresRepository(pool), az))
+	blockerHandler := blockers.NewHandler(blockers.NewService(blockers.NewPostgresRepository(pool), az)).WithIdempotency(idem)
+	decisionHandler := decisions.NewHandler(decisions.NewService(decisions.NewPostgresRepository(pool), az)).WithIdempotency(idem)
 	projectMemberHandler := projectmembers.NewHandler(projectmembers.NewService(projectmembers.NewPostgresRepository(pool), az))
 	projectAgentHandler := projectagents.NewHandler(projectagents.NewService(projectagents.NewPostgresRepository(pool), az))
 	activityHandler := activity.NewHandler(activity.NewService(az, activity.DefaultSources(pool)...))

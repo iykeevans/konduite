@@ -388,6 +388,17 @@ paths:
         Any signed-in user may create a workspace. The workspace, the
         caller's owner membership and a `workspace.created` audit log entry
         are written in one transaction.
+
+        Send an `Idempotency-Key` header to make the request safe to retry: a
+        repeat with the same key and the same request from the same caller
+        returns the stored response with `Idempotent-Replayed: true` and creates
+        nothing. The same key with a different method, path, query or body is
+        422 `idempotency_key_reused`. A duplicate that arrives while the first is
+        still running is 409 `idempotency_in_progress` with `Retry-After`. 5xx
+        responses are not stored, so a retry runs again. Keys are remembered for
+        24 hours.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -816,6 +827,17 @@ paths:
         developers get 403. The project, the caller's `maintainer`
         project membership and a `project.created` audit log entry are
         written in one transaction.
+
+        Send an `Idempotency-Key` header to make the request safe to retry: a
+        repeat with the same key and the same request from the same caller
+        returns the stored response with `Idempotent-Replayed: true` and creates
+        nothing. The same key with a different method, path, query or body is
+        422 `idempotency_key_reused`. A duplicate that arrives while the first is
+        still running is 409 `idempotency_in_progress` with `Retry-After`. 5xx
+        responses are not stored, so a retry runs again. Keys are remembered for
+        24 hours.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -979,6 +1001,17 @@ paths:
         project, else 422 on `assignee`. An assignee adds a `task.assigned`
         outbox event in the same transaction, and a user assignee other than
         the caller gets a `task_assigned` notification.
+
+        Send an `Idempotency-Key` header to make the request safe to retry: a
+        repeat with the same key and the same request from the same caller
+        returns the stored response with `Idempotent-Replayed: true` and creates
+        nothing. The same key with a different method, path, query or body is
+        422 `idempotency_key_reused`. A duplicate that arrives while the first is
+        still running is 409 `idempotency_in_progress` with `Retry-After`. 5xx
+        responses are not stored, so a retry runs again. Keys are remembered for
+        24 hours.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -1556,6 +1589,17 @@ paths:
         owner/admin, or project maintainer/contributor). The caller becomes
         `created_by` and the first participant (type `user`). Non-members get
         404 as if the workspace did not exist.
+
+        Send an `Idempotency-Key` header to make the request safe to retry: a
+        repeat with the same key and the same request from the same caller
+        returns the stored response with `Idempotent-Replayed: true` and creates
+        nothing. The same key with a different method, path, query or body is
+        422 `idempotency_key_reused`. A duplicate that arrives while the first is
+        still running is 409 `idempotency_in_progress` with `Retry-After`. 5xx
+        responses are not stored, so a retry runs again. Keys are remembered for
+        24 hours.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -1772,8 +1816,9 @@ paths:
 
         Send an `Idempotency-Key` header to make the request safe to retry: a
         repeat with the same key from the same caller in the same conversation
-        returns 200 with the original message, unchanged even if the body
-        differs, and uses no sequence number. Without the header the server
+        returns 200 with the original message and uses no sequence number. The
+        same key with a different content, message_type, parent_id or metadata
+        is 422 `idempotency_key_reused`. Without the header the server
         generates a key, so a retried request creates a second message.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
@@ -2202,6 +2247,17 @@ paths:
         caller; the body cannot name another actor. A blocker, its
         `blocker.raised` audit entry and a `blocker.created` outbox event are
         written in one transaction. The event carries ids only, not the text.
+
+        Send an `Idempotency-Key` header to make the request safe to retry: a
+        repeat with the same key and the same request from the same caller
+        returns the stored response with `Idempotent-Replayed: true` and creates
+        nothing. The same key with a different method, path, query or body is
+        422 `idempotency_key_reused`. A duplicate that arrives while the first is
+        still running is 409 `idempotency_in_progress` with `Retry-After`. 5xx
+        responses are not stored, so a retry runs again. Keys are remembered for
+        24 hours.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -2341,6 +2397,17 @@ paths:
         `created` history entry and a `decision.created` outbox event are
         written in one transaction. Callers who cannot view the project get
         404; viewers get 403.
+
+        Send an `Idempotency-Key` header to make the request safe to retry: a
+        repeat with the same key and the same request from the same caller
+        returns the stored response with `Idempotent-Replayed: true` and creates
+        nothing. The same key with a different method, path, query or body is
+        422 `idempotency_key_reused`. A duplicate that arrives while the first is
+        still running is 409 `idempotency_in_progress` with `Retry-After`. 5xx
+        responses are not stored, so a retry runs again. Keys are remembered for
+        24 hours.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -2439,6 +2506,17 @@ paths:
         Needs `project.contribute` on the decision's project. Proposing to a
         resolved decision is 409. A `proposal_added` history entry is written
         in the same transaction.
+
+        Send an `Idempotency-Key` header to make the request safe to retry: a
+        repeat with the same key and the same request from the same caller
+        returns the stored response with `Idempotent-Replayed: true` and creates
+        nothing. The same key with a different method, path, query or body is
+        422 `idempotency_key_reused`. A duplicate that arrives while the first is
+        still running is 409 `idempotency_in_progress` with `Retry-After`. 5xx
+        responses are not stored, so a retry runs again. Keys are remembered for
+        24 hours.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -2873,6 +2951,11 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
   parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      description: Client-chosen key (a UUID is a good choice), scoped to the caller, remembered for 24 hours.
+      schema: { type: string, minLength: 1, maxLength: 255 }
     WorkspaceId:
       name: workspaceId
       in: path
@@ -3253,10 +3336,11 @@ components:
           properties:
             code:
               type: string
-              enum: [not_found, invalid, unauthenticated, forbidden, conflict, unavailable, internal]
+              enum: [not_found, invalid, unauthenticated, forbidden, conflict, idempotency_key_reused, idempotency_in_progress, unavailable, internal]
               description: |
                 not_found 404, invalid 422, unauthenticated 401, forbidden 403,
-                conflict 409, unavailable 503, internal 500 (message is always generic).
+                conflict 409, idempotency_key_reused 422, idempotency_in_progress 409
+                (with Retry-After), unavailable 503, internal 500 (message is always generic).
             message: { type: string, description: Safe to show to API callers. }
             details:
               type: object

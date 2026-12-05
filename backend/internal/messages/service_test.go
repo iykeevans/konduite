@@ -202,12 +202,67 @@ func TestPostWithARepeatedKeyReturnsTheOriginal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, created, err := f.svc.Post(t.Context(), f.teammate, f.open, messages.PostInput{IdempotencyKey: "k", Content: "two"})
+	again, created, err := f.svc.Post(t.Context(), f.teammate, f.open, messages.PostInput{IdempotencyKey: "k", Content: "one"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if created || again.ID != first.ID || again.Content != "one" {
+	if created || again.ID != first.ID {
 		t.Errorf("retry = %+v (created %v), want the original", again, created)
+	}
+}
+
+func TestPostWithARepeatedKeyAndADifferentBodyIsRefused(t *testing.T) {
+	parent := uuid.New()
+	base := messages.PostInput{IdempotencyKey: "k", Content: "one", Type: messages.TypeText, ParentID: &parent, Metadata: json.RawMessage(`{"a":1,"b":2}`)}
+	other := uuid.New()
+	tests := []struct {
+		name    string
+		retry   func(in messages.PostInput) messages.PostInput
+		wantErr bool
+	}{
+		{"identical", func(in messages.PostInput) messages.PostInput { return in }, false},
+		{"same metadata reordered", func(in messages.PostInput) messages.PostInput {
+			in.Metadata = json.RawMessage(`{ "b": 2, "a": 1 }`)
+			return in
+		}, false},
+		{"different content", func(in messages.PostInput) messages.PostInput { in.Content = "two"; return in }, true},
+		{"different type", func(in messages.PostInput) messages.PostInput { in.Type = messages.TypeTask; return in }, true},
+		{"different parent", func(in messages.PostInput) messages.PostInput { in.ParentID = &other; return in }, true},
+		{"no parent", func(in messages.PostInput) messages.PostInput { in.ParentID = nil; return in }, true},
+		{"different metadata", func(in messages.PostInput) messages.PostInput {
+			in.Metadata = json.RawMessage(`{"a":2}`)
+			return in
+		}, true},
+		{"no metadata", func(in messages.PostInput) messages.PostInput { in.Metadata = nil; return in }, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			first := base
+			if _, _, err := f.svc.Post(t.Context(), f.teammate, f.open, first); err != nil {
+				t.Fatal(err)
+			}
+			m, created, err := f.svc.Post(t.Context(), f.teammate, f.open, tt.retry(base))
+			if tt.wantErr {
+				if errKind(err) != errs.KindIdempotencyKeyReused {
+					t.Fatalf("err = %v, want idempotency_key_reused", err)
+				}
+				return
+			}
+			if err != nil || created || m.Content != "one" {
+				t.Errorf("retry = %+v, %v, %v; want the original", m, created, err)
+			}
+		})
+	}
+}
+
+func TestPostRetryWithoutMetadataMatchesAnEmptyObject(t *testing.T) {
+	f := newFixture(t)
+	if _, _, err := f.svc.Post(t.Context(), f.teammate, f.open, messages.PostInput{IdempotencyKey: "k", Content: "one", Metadata: json.RawMessage(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, created, err := f.svc.Post(t.Context(), f.teammate, f.open, messages.PostInput{IdempotencyKey: "k", Content: "one"}); err != nil || created {
+		t.Errorf("created = %v, err = %v; want the original", created, err)
 	}
 }
 

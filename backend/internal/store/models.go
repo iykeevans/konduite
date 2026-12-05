@@ -150,6 +150,21 @@ type DecisionProposal struct {
 	CreatedAt  time.Time
 }
 
+type IdempotencyKey struct {
+	PrincipalID         uuid.UUID
+	Key                 string
+	ClaimID             uuid.UUID
+	Method              string
+	Route               string
+	RequestHash         []byte
+	State               string
+	ResponseStatus      *int32
+	ResponseContentType *string
+	ResponseBody        []byte
+	CreatedAt           time.Time
+	ExpiresAt           time.Time
+}
+
 type InboundEvent struct {
 	ID              uuid.UUID
 	Provider        string
