@@ -85,6 +85,12 @@ type Repository interface {
 	Receipt(ctx context.Context, messageID, agentID uuid.UUID) (*Receipt, error)
 	// Mode returns the workspace's approval mode, required when it has none.
 	Mode(ctx context.Context, workspaceID uuid.UUID) (Mode, error)
+	// AgentRuntime returns the runtime that holds the agent and the approval
+	// mode it last reported. The mode is required when it reported none.
+	AgentRuntime(ctx context.Context, agentID uuid.UUID) (runtimeID uuid.UUID, mode Mode, err error)
+	// AwaitingForRuntime lists up to limit runs of the runtime's agents that
+	// wait for approval, oldest first.
+	AwaitingForRuntime(ctx context.Context, runtimeID uuid.UUID, limit int) ([]Execution, error)
 	// Decide applies an approval decision by actor to the run. It writes the
 	// status change, its history row, the outbox event and the audit row in one
 	// transaction. changed is false, and nothing is written, when the run is

@@ -358,9 +358,12 @@ func (q *Queries) ListRoutingParticipants(ctx context.Context, arg ListRoutingPa
 const listUnackedDeliveries = `-- name: ListUnackedDeliveries :many
 SELECT d.id, d.message_id, d.conversation_id, d.sequence_number,
        d.recipient_type, d.recipient_id, d.frame_id,
-       m.sender_type, m.sender_id, m.message_type, m.parent_id, m.content, m.metadata
+       m.sender_type, m.sender_id, m.message_type, m.parent_id, m.content, m.metadata,
+       p.mode AS workspace_mode, r.approval_mode AS runtime_mode
 FROM message_deliveries d
 JOIN messages m ON m.id = d.message_id AND m.conversation_id = d.conversation_id
+JOIN agent_runtime_instances r ON r.id = d.runtime_id
+LEFT JOIN execution_policies p ON p.workspace_id = d.workspace_id
 WHERE d.runtime_id = $1
   AND d.runtime_id IS NOT NULL
   AND d.status = ANY($2::text[])
@@ -392,10 +395,13 @@ type ListUnackedDeliveriesRow struct {
 	ParentID       *uuid.UUID
 	Content        string
 	Metadata       json.RawMessage
+	WorkspaceMode  *string
+	RuntimeMode    *string
 }
 
 // One runtime's unacknowledged deliveries in conversation order, with the
-// message each one carries. Keyset-paged on (conversation, sequence, id).
+// message each one carries, and the two approval modes the delivery's
+// approval stamp is computed from (ADR-009). Keyset-paged on (conversation, sequence, id).
 func (q *Queries) ListUnackedDeliveries(ctx context.Context, arg ListUnackedDeliveriesParams) ([]ListUnackedDeliveriesRow, error) {
 	rows, err := q.db.Query(ctx, listUnackedDeliveries,
 		arg.RuntimeID,
@@ -426,6 +432,8 @@ func (q *Queries) ListUnackedDeliveries(ctx context.Context, arg ListUnackedDeli
 			&i.ParentID,
 			&i.Content,
 			&i.Metadata,
+			&i.WorkspaceMode,
+			&i.RuntimeMode,
 		); err != nil {
 			return nil, err
 		}

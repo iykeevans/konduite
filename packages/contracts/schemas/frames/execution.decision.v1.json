@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/iykeevans/konduite/packages/contracts/schemas/frames/execution.decision.v1.json",
+  "title": "ExecutionDecision",
+  "description": "An owner's decision on a run the runtime holds for approval, pushed by the server. The frame id is the decision's id: it is stable across resends, so the runtime dedupes by it and acks it with runtime.event_ack. The runtime matches the held delivery by message_id and agent_id. Ids and status only: the decision never carries message content and never grants permission by itself.",
+  "type": "object",
+  "required": ["execution_id", "message_id", "agent_id", "decision"],
+  "additionalProperties": false,
+  "properties": {
+    "execution_id": { "type": "string", "format": "uuid" },
+    "message_id": { "type": "string", "format": "uuid" },
+    "agent_id": { "type": "string", "format": "uuid" },
+    "decision": { "type": "string", "enum": ["approved", "denied"] }
+  }
+}

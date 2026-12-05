@@ -87,15 +87,24 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 				Mode:     execution.Mode(cfg.ApprovalMode),
 				Run:      runCtx,
 				Logger:   log,
+				Holds:    in,
 			})
 			defer func() { stopRuns(); disp.Wait() }()
+			if err := disp.Restore(); err != nil {
+				return err
+			}
 
 			var sup *supervisor.Supervisor
-			handler := in.Handler(map[string]bool{"message.deliver": true},
+			handler := in.Handler(map[string]bool{"message.deliver": true, "execution.decision": true},
 				func(ctx context.Context, f contracts.Frame) error { return sup.Send(ctx, f) },
 				disp.Dispatch)
+			mode := contracts.RuntimeHelloApprovalModeRequired
+			if execution.Mode(cfg.ApprovalMode) == execution.ModeAuto {
+				mode = contracts.RuntimeHelloApprovalModeAuto
+			}
 			hello := contracts.RuntimeHello{
 				RuntimeVersion: ver.Version,
+				ApprovalMode:   &mode,
 				Agents: discovery.Run(cmd.Context(), log, discovery.DefaultTimeout,
 					detectors),
 			}

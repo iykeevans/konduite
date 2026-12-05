@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/iykeevans/konduite/packages/contracts/schemas/events/runtime.decision.v1.json",
+  "title": "RuntimeDecision",
+  "description": "An owner decided a run waiting on a runtime. Published on agenthub.rt.<runtime_id>.deliver to wake that runtime's connection, which then pushes the decision as execution.decision. Carries ids and status only; the connection loads the decision row.",
+  "type": "object",
+  "required": ["runtime_id", "decision_id", "execution_id", "message_id", "agent_id", "decision"],
+  "additionalProperties": false,
+  "properties": {
+    "runtime_id": { "type": "string", "format": "uuid" },
+    "decision_id": { "type": "string", "format": "uuid" },
+    "execution_id": { "type": "string", "format": "uuid" },
+    "message_id": { "type": "string", "format": "uuid" },
+    "agent_id": { "type": "string", "format": "uuid" },
+    "decision": { "type": "string", "enum": ["approved", "denied"] }
+  }
+}

@@ -2437,6 +2437,131 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/runtime/approvals:
+    get:
+      summary: List the runs waiting for approval on this runtime's agents.
+      description: |
+        Used by `agenthub approvals list`. Authenticated with the runtime access
+        token (checked against the live credential, so a revoked runtime gets
+        401). Lists up to 200 runs of this runtime's agents in
+        `awaiting_approval`, oldest first. Ids and status only.
+      security: []
+      parameters:
+        - { name: Authorization, in: header, required: true, schema: { type: string }, description: "Bearer runtime access token" }
+      responses:
+        "200":
+          description: The waiting runs, in `data`.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AgentExecution"
+        "401":
+          description: Missing, invalid or revoked runtime access token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/runtime/executions/{executionID}/approve:
+    post:
+      summary: Approve a run on this runtime's agent.
+      description: |
+        Used by `agenthub approvals approve`. The approval is made as the user
+        who registered this runtime, so `authz.Can` decides it from that user's
+        current role: only a workspace owner or admin may approve (ADR-009). A
+        run on another runtime's agent gets 404. On success the server queues
+        an `execution.decision` frame to this runtime, which releases the held
+        delivery when the runtime is connected.
+      security: []
+      parameters:
+        - { name: Authorization, in: header, required: true, schema: { type: string }, description: "Bearer runtime access token" }
+        - { name: executionID, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The run, now queued. Repeating the approval returns it unchanged.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AgentExecution"
+        "401":
+          description: Missing, invalid or revoked runtime access token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The registering user is no longer a workspace owner or admin.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No such run on this runtime.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The run is no longer awaiting approval.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/runtime/executions/{executionID}/deny:
+    post:
+      summary: Deny a run on this runtime's agent.
+      description: |
+        Used by `agenthub approvals deny`. Same authorization as approve. The run
+        is cancelled and an `execution.decision` frame tells the runtime to drop
+        the held delivery.
+      security: []
+      parameters:
+        - { name: Authorization, in: header, required: true, schema: { type: string }, description: "Bearer runtime access token" }
+        - { name: executionID, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The run, now cancelled. Repeating the denial returns it unchanged.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AgentExecution"
+        "401":
+          description: Missing, invalid or revoked runtime access token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The registering user is no longer a workspace owner or admin.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No such run on this runtime.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The run is no longer awaiting approval.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /v1/runtime/agents:
     post:
       summary: Register an agent on the token's own runtime.

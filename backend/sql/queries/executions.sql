@@ -42,3 +42,41 @@ SELECT COALESCE(MAX(seq), 0)::integer + 1 FROM agent_execution_events WHERE exec
 
 -- name: GetExecutionPolicyMode :one
 SELECT mode FROM execution_policies WHERE workspace_id = @workspace_id;
+
+-- name: InsertExecutionDecision :one
+INSERT INTO execution_decisions (workspace_id, runtime_id, execution_id, message_id, agent_id, decision)
+VALUES (@workspace_id, @runtime_id, @execution_id, @message_id, @agent_id, @decision)
+RETURNING *;
+
+-- name: ListUnackedExecutionDecisions :many
+-- A runtime's decisions the runtime has not acked, oldest first, keyset-paged on
+-- (created_at, id). Without include_sent it lists only decisions never sent on
+-- this connection; the connect pass sets it so every unacked one is resent. A
+-- decision waits until the runtime has the delivery it answers (not pending), so
+-- the runtime never sees a decision before the run it decides.
+SELECT e.* FROM execution_decisions e
+WHERE e.runtime_id = @runtime_id
+  AND e.acked_at IS NULL
+  AND (@include_sent::boolean OR e.sent_at IS NULL)
+  AND EXISTS (SELECT 1 FROM message_deliveries d
+              WHERE d.runtime_id = e.runtime_id AND d.message_id = e.message_id
+                AND d.recipient_id = e.agent_id AND d.status <> 'pending')
+  AND (e.created_at, e.id) > (@after_created_at::timestamptz, @after_id::uuid)
+ORDER BY created_at, id
+LIMIT @row_limit;
+
+-- name: MarkExecutionDecisionsSent :exec
+UPDATE execution_decisions
+SET sent_at = COALESCE(sent_at, now())
+WHERE id = ANY(@ids::uuid[]) AND runtime_id = @runtime_id AND acked_at IS NULL;
+
+-- name: AcknowledgeExecutionDecision :execrows
+UPDATE execution_decisions SET acked_at = now()
+WHERE id = @id AND runtime_id = @runtime_id AND acked_at IS NULL;
+
+-- name: ListRuntimeAwaitingApproval :many
+SELECT e.* FROM agent_executions e
+JOIN agents a ON a.id = e.agent_id
+WHERE a.runtime_id = @runtime_id AND e.status = 'awaiting_approval'
+ORDER BY e.created_at, e.id
+LIMIT @row_limit;

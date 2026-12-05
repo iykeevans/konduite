@@ -21,7 +21,7 @@ type fakeRepo struct {
 	err       error
 }
 
-func (f *fakeRepo) Sync(_ context.Context, rt agents.Runtime, announced []agents.Announcement) ([]agents.Agent, error) {
+func (f *fakeRepo) Sync(_ context.Context, rt agents.Runtime, announced []agents.Announcement, _ string) ([]agents.Agent, error) {
 	f.syncCalls++
 	f.gotRT, f.got = rt, announced
 	return f.agents, f.err

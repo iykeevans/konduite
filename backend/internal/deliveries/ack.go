@@ -29,8 +29,9 @@ func NewAcknowledger(pool db.Beginner, opts ...Option) *Acknowledger {
 }
 
 // Acknowledge marks the runtime's deliveries sent under frameID as
-// acknowledged and enqueues one message.acknowledged event per row that
-// changed, in the same transaction. The runtime id comes from the verified
+// acknowledged, and an execution decision with that id as acked, and enqueues
+// one message.acknowledged event per delivery row that changed, in the same
+// transaction. The runtime id comes from the verified
 // connection, so a runtime can only acknowledge its own rows. A repeat ack,
 // or an unknown frame id, changes nothing and returns 0.
 func (a *Acknowledger) Acknowledge(ctx context.Context, runtimeID, frameID uuid.UUID) (int, error) {
@@ -41,6 +42,11 @@ func (a *Acknowledger) Acknowledge(ctx context.Context, runtimeID, frameID uuid.
 		rows, err := q.AcknowledgeDeliveries(ctx, store.AcknowledgeDeliveriesParams{RuntimeID: &runtimeID, FrameID: &frameID})
 		if err != nil {
 			return fmt.Errorf("acknowledge deliveries: %w", err)
+		}
+		// Frame ids are unique, so a decision frame matches no delivery and the
+		// reverse, and at most one of the two writes changes anything.
+		if _, err := q.AcknowledgeExecutionDecision(ctx, store.AcknowledgeExecutionDecisionParams{ID: frameID, RuntimeID: runtimeID}); err != nil {
+			return fmt.Errorf("acknowledge decision: %w", err)
 		}
 		for _, r := range rows {
 			if _, err := events.Enqueue(ctx, q, events.Event{

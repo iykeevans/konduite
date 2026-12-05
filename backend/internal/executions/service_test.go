@@ -103,6 +103,27 @@ type fakeRepo struct {
 	mode Mode
 	// decisions records the audit kinds written by Decide, in order.
 	decisions []string
+	// runtime is the agent's runtime and runtimeMode its reported mode; an
+	// empty mode means the runtime reported none (required).
+	runtime     uuid.UUID
+	runtimeMode Mode
+}
+
+func (r *fakeRepo) AgentRuntime(context.Context, uuid.UUID) (uuid.UUID, Mode, error) {
+	if r.runtimeMode == "" {
+		return r.runtime, ModeRequired, nil
+	}
+	return r.runtime, r.runtimeMode, nil
+}
+
+func (r *fakeRepo) AwaitingForRuntime(_ context.Context, _ uuid.UUID, limit int) ([]Execution, error) {
+	var out []Execution
+	for _, e := range r.rows {
+		if e.Status == StatusAwaitingApproval && len(out) < limit {
+			out = append(out, e)
+		}
+	}
+	return out, nil
 }
 
 func (r *fakeRepo) Mode(context.Context, uuid.UUID) (Mode, error) {

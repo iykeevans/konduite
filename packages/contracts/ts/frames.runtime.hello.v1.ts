@@ -6,6 +6,10 @@
 export interface RuntimeHello {
   runtime_version: string;
   /**
+   * The runtime's local approval setting (ADR-009). The server applies the stricter of this and the workspace policy. Absent means unknown, which the server treats as required.
+   */
+  approval_mode?: "required" | "auto";
+  /**
    * @maxItems 64
    */
   agents: AnnouncedAgent[];

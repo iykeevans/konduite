@@ -123,7 +123,9 @@ func run() error {
 	conversationHandler := conversations.NewHandler(conversationService).WithIdempotency(idem)
 	messageRepo := messages.NewPostgresRepository(pool)
 	messageHandler := messages.NewHandler(messages.NewService(messageRepo, conversationService))
-	executionHandler := executions.NewHandler(executions.NewService(executions.NewPostgresRepository(pool), conversationService, messageRepo, az))
+	executionService := executions.NewService(executions.NewPostgresRepository(pool), conversationService, messageRepo, az)
+	executionHandler := executions.NewHandler(executionService)
+	executionRuntimeHandler := executions.NewRuntimeHandler(executionService, executionRuntimeVerifier(runtimeService))
 	notificationHandler := notifications.NewHandler(notifications.NewService(notifications.NewPostgresRepository(pool), az))
 	dlqHandler := deadletters.NewHandler(deadletters.NewService(bus, admin.NewAllowlist(cfg.PlatformAdmins), deadletters.NewPostgresRecorder(pool)))
 	auditHandler := audit.NewHandler(audit.NewService(audit.NewPostgresRepository(pool), az).WithPlatformGate(admin.NewAllowlist(cfg.PlatformAdmins)))
@@ -169,7 +171,7 @@ func run() error {
 	}
 
 	routes := []func(chi.Router){runtimeHandler.Routes, workspaceHandler.Routes, projectHandler.Routes, taskHandler.Routes, conversationHandler.Routes, messageHandler.Routes, memberHandler.Routes, projectMemberHandler.Routes, projectAgentHandler.Routes, activityHandler.Routes, dlqHandler.Routes, agentHandler.Routes, sessionHandler.Routes, blockerHandler.Routes, decisionHandler.Routes, executionHandler.Routes, notificationHandler.Routes, dashboard.TicketRoutes, auditHandler.Routes}
-	publicRoutes := []func(chi.Router){runtimeHandler.TokenRoutes, agentHandler.RuntimeRoutes, sessionHandler.RuntimeRoutes, runtimeGateway.Routes, dashboard.Routes}
+	publicRoutes := []func(chi.Router){runtimeHandler.TokenRoutes, agentHandler.RuntimeRoutes, sessionHandler.RuntimeRoutes, executionRuntimeHandler.RuntimeRoutes, runtimeGateway.Routes, dashboard.Routes}
 	if cfg.Slack.Enabled() {
 		cipher, err := integrations.NewCipher(cfg.Slack.EncryptionKey.Bytes())
 		if err != nil {
@@ -229,6 +231,13 @@ func runtimeVerifier(svc *runtimes.Service) agents.RuntimeVerifier {
 	return func(ctx context.Context, token string) (agents.Runtime, error) {
 		c, err := svc.VerifyActive(ctx, token)
 		return agents.Runtime{ID: c.RuntimeID, WorkspaceID: c.WorkspaceID}, err
+	}
+}
+
+func executionRuntimeVerifier(svc *runtimes.Service) executions.RuntimeVerifier {
+	return func(ctx context.Context, token string) (executions.RuntimeCaller, error) {
+		c, err := svc.VerifyActive(ctx, token)
+		return executions.RuntimeCaller{RuntimeID: c.RuntimeID, WorkspaceID: c.WorkspaceID, OwnerID: c.OwnerID}, err
 	}
 }
 

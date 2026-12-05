@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -22,7 +23,7 @@ func NewPostgresRepository(pool *pgxpool.Pool) Repository {
 	return postgresRepository{pool: pool}
 }
 
-func (r postgresRepository) Sync(ctx context.Context, rt Runtime, announced []Announcement) ([]Agent, error) {
+func (r postgresRepository) Sync(ctx context.Context, rt Runtime, announced []Announcement, approvalMode string) ([]Agent, error) {
 	out := make([]Agent, 0, len(announced))
 	err := db.WithTx(ctx, r.pool, func(ctx context.Context, tx pgx.Tx) error {
 		q := store.New(tx)
@@ -34,6 +35,13 @@ func (r postgresRepository) Sync(ctx context.Context, rt Runtime, announced []An
 		}
 		if err != nil {
 			return err
+		}
+		var mode *string
+		if approvalMode != "" {
+			mode = &approvalMode
+		}
+		if err := q.SetRuntimeApprovalMode(ctx, store.SetRuntimeApprovalModeParams{ID: rt.ID, ApprovalMode: mode}); err != nil {
+			return fmt.Errorf("record runtime approval mode: %w", err)
 		}
 		ids := make([]uuid.UUID, 0, len(announced))
 		for _, a := range announced {

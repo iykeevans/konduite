@@ -16,13 +16,14 @@ Every message is one text frame holding JSON that validates against `packages/co
 
 | Direction | Type | Notes |
 | --- | --- | --- |
-| runtime to server | `runtime.hello` | Must be the first frame. Announces the runtime version and its agents. |
+| runtime to server | `runtime.hello` | Must be the first frame. Announces the runtime version, its agents and its `approval_mode` (`required` or `auto`; absent counts as required). |
 | runtime to server | `runtime.heartbeat` | Every 15 seconds after hello, with an empty `data`. See Presence. |
 | runtime to server | `runtime.event_ack` | Receipt ack for a pushed frame; see Acknowledgement. |
 | runtime to server | `runtime.reconcile` | Once per connection, right after hello: the frame ids of deliveries the runtime holds for approval or is running. See Reconciliation. |
 | runtime to server | `runtime.session.discovered` | A provider session found for one of the runtime's agents; see Sessions. |
 | runtime to server | `runtime.session.updated` | A session changed state; `status: ended` ends it. See Sessions. |
-| server to runtime | `message.deliver` | One message for this runtime, with the delivery rows it covers. Carries content; the socket is authenticated and runtime-scoped. |
+| server to runtime | `message.deliver` | One message for this runtime, with the delivery rows it covers. Carries content; the socket is authenticated and runtime-scoped. Each target carries `approval` (`auto` or `required`), the effective mode. |
+| server to runtime | `execution.decision` | An owner's approval or denial of a run the runtime holds. Ids and status only; the frame id is the decision's id. See Approvals. |
 
 ## Lifecycle
 
@@ -90,3 +91,11 @@ Right after `runtime.hello`, the runtime sends `runtime.reconcile` with `in_flig
 Resends never run work twice. The runtime inbox keeps done records for 14 days, longer than the default 7-day pending TTL, so a resend of an already-handled frame is only re-acked.
 
 A revoked runtime's access token is rejected at connect (401), at `GET /v1/runtime/self` and on `/v1/runtime/agents` (401), and a live connection closes with 4004 when the API instance holding it sees the `runtime.revoked` event.
+
+## Approvals
+
+A run waits for its owner (ADR-009). The runtime holds a delivery whose `approval` is not `auto`, or any delivery when its own `approval_mode` is not `auto`. The server stamps `approval: auto` only for a task message whose workspace policy and the runtime both say `auto`, so neither side alone can loosen the gate.
+
+An approval or denial made on the server becomes an `execution.decision` frame. The server sends it after the deliveries of the same pass, only once the runtime has the delivery it answers, and it stays unacked until the runtime acks it, so every connect resends it. The runtime matches the held delivery by `(message_id, agent_id)`: an approval releases it, a denial drops it. A decision for a delivery the runtime does not hold is acked and ignored. Held deliveries are persisted in the inbox file, so they survive a restart and are reported in `runtime.reconcile` until decided.
+
+The owner decides from the runtime with `agenthub approvals`, which calls `/v1/runtime/approvals` and `/v1/runtime/executions/{id}/approve|deny` with the runtime access token. The server acts as the runtime's registering user and `authz.Can` checks that user's current role.

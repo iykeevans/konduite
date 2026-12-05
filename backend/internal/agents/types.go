@@ -67,9 +67,10 @@ var ErrRuntimeNotFound = errors.New("agents: runtime not found")
 
 // Repository stores agents and their project grants.
 type Repository interface {
-	// Sync atomically upserts every announced agent as online and marks the
-	// runtime's other agents offline. It returns the announced agents in order.
-	Sync(ctx context.Context, rt Runtime, announced []Announcement) ([]Agent, error)
+	// Sync atomically upserts every announced agent as online, marks the
+	// runtime's other agents offline and records the runtime's approval mode
+	// (empty when it reported none). It returns the announced agents in order.
+	Sync(ctx context.Context, rt Runtime, announced []Announcement, approvalMode string) ([]Agent, error)
 	HasProjectAccess(ctx context.Context, agentID, projectID uuid.UUID) (bool, error)
 }
 
