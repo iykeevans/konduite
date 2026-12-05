@@ -11,8 +11,7 @@ import (
 // Status is where an execution is in its lifecycle.
 type Status string
 
-// Execution statuses. awaiting_approval is part of the machine now; nothing
-// enters it until SEC-006 adds approval enforcement.
+// Execution statuses.
 const (
 	StatusQueued           Status = "queued"
 	StatusAwaitingApproval Status = "awaiting_approval"

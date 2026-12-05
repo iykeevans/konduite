@@ -76,6 +76,15 @@ func originOf(kind conversations.ParticipantKind) trust.Origin {
 	return ""
 }
 
+// untrusted reports whether n's content must be treated as data. An origin
+// set by the writer wins over the sender's kind.
+func (n NewMessage) untrusted() bool {
+	if n.Origin != "" {
+		return n.Origin.Untrusted()
+	}
+	return originOf(n.Sender.Kind).Untrusted()
+}
+
 func isObject(raw json.RawMessage) bool {
 	return json.Valid(raw) && bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{"))
 }

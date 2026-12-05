@@ -11,6 +11,7 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/auth"
 	"github.com/iykeevans/konduite/backend/internal/conversations"
 	"github.com/iykeevans/konduite/backend/internal/platform/errs"
+	"github.com/iykeevans/konduite/backend/internal/trust"
 )
 
 // Conversations resolves a conversation and checks the caller's right to it.
@@ -64,6 +65,20 @@ func NewService(repo Repository, convs Conversations) *Service {
 // already be one. created is false when p already posted with the same
 // idempotency key, and the original message is returned unchanged.
 func (s *Service) Post(ctx context.Context, p auth.Principal, conversationID uuid.UUID, in PostInput) (Message, bool, error) {
+	return s.post(ctx, p, conversationID, in, "")
+}
+
+// PostFromSlack is Post for content that arrived from Slack. p is the
+// workspace member the Slack sender is linked to, and their own authorization
+// still decides whether the message lands. The only difference is the trust
+// origin stored with the row. Only the Slack inbound processor calls this;
+// the HTTP handler cannot reach it.
+func (s *Service) PostFromSlack(ctx context.Context, p auth.Principal, conversationID uuid.UUID, in PostInput) (Message, bool, error) {
+	return s.post(ctx, p, conversationID, in, trust.Slack)
+}
+
+// post stores the message. An empty origin means the sender's own kind.
+func (s *Service) post(ctx context.Context, p auth.Principal, conversationID uuid.UUID, in PostInput, origin trust.Origin) (Message, bool, error) {
 	kind, ok := senderKind(p)
 	if !ok {
 		return Message{}, false, errs.NotFound("conversation not found")
@@ -74,9 +89,13 @@ func (s *Service) Post(ctx context.Context, p auth.Principal, conversationID uui
 	if in.IdempotencyKey == "" {
 		in.IdempotencyKey = uuid.NewString()
 	}
+	if origin == "" {
+		origin = originOf(kind)
+	}
 	n := NewMessage{
 		ConversationID: conversationID,
 		Sender:         Sender{Kind: kind, ID: p.ID},
+		Origin:         origin,
 		IdempotencyKey: in.IdempotencyKey,
 		ParentID:       in.ParentID,
 		Type:           in.Type,

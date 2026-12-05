@@ -1,12 +1,5 @@
 import { api } from "./client";
 
-// Expected contract: ADP-006 has not shipped, so none of these endpoints exist
-// on the backend yet. Shapes follow ADR-009 (approval-first state machine) and
-// the API envelope conventions. Adjust here when the real contract lands.
-//
-//   GET /api/v1/workspaces/{workspaceId}/executions?agent_id=&status=&limit=
-//   GET /api/v1/executions/{id}
-//   GET /api/v1/executions/{id}/events?limit=
 import type { Execution, ExecutionEvent, ExecutionFilters } from "./execution-types";
 
 export { executionStatuses, type ExecutionFilters } from "./execution-types";

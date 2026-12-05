@@ -72,9 +72,10 @@ type ProcessorStore interface {
 	RecordHealth(ctx context.Context, integrationID uuid.UUID, change func(*Health)) error
 }
 
-// Poster posts a message as a user. *messages.Service satisfies it.
+// Poster posts a message as a user with the Slack trust origin.
+// *messages.Service satisfies it.
 type Poster interface {
-	Post(ctx context.Context, p auth.Principal, conversationID uuid.UUID, in messages.PostInput) (messages.Message, bool, error)
+	PostFromSlack(ctx context.Context, p auth.Principal, conversationID uuid.UUID, in messages.PostInput) (messages.Message, bool, error)
 }
 
 // InboundProcessor turns a stored Slack message into a platform message. It
@@ -219,7 +220,7 @@ func (p *InboundProcessor) process(ctx context.Context, rec InboundRecord) (stri
 		}
 	}
 
-	msg, _, err := p.poster.Post(ctx, auth.Principal{Kind: auth.KindUser, ID: userID}, ch.ConversationID, messages.PostInput{
+	msg, _, err := p.poster.PostFromSlack(ctx, auth.Principal{Kind: auth.KindUser, ID: userID}, ch.ConversationID, messages.PostInput{
 		IdempotencyKey: "slack:" + rec.ID.String(),
 		ParentID:       parentID,
 		Type:           messages.TypeText,
@@ -261,8 +262,8 @@ func skipReason(e slackEvent) string {
 }
 
 // triggers reports whether a trigger-mode channel should forward text: a
-// slash command or a user mention. The bot's own user id is not stored yet,
-// so any mention counts.
+// slash command or a user mention. It does not check which user is mentioned,
+// so a mention of anyone counts.
 func triggers(text string) bool {
 	t := strings.TrimSpace(text)
 	return strings.HasPrefix(t, "/") || strings.Contains(t, "<@")

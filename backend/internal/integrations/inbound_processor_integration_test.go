@@ -98,8 +98,9 @@ func assertOneSlackMessage(ctx context.Context, t *testing.T, pool *pgxpool.Pool
 	var content string
 	var metadata []byte
 	var senderID uuid.UUID
-	err := pool.QueryRow(ctx, `SELECT count(*) over (), content, metadata, sender_id FROM messages WHERE conversation_id = $1`, conv).
-		Scan(&n, &content, &metadata, &senderID)
+	var untrusted bool
+	err := pool.QueryRow(ctx, `SELECT count(*) over (), content, metadata, sender_id, untrusted FROM messages WHERE conversation_id = $1`, conv).
+		Scan(&n, &content, &metadata, &senderID, &untrusted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,6 +109,9 @@ func assertOneSlackMessage(ctx context.Context, t *testing.T, pool *pgxpool.Pool
 	}
 	if content != "ship it" || senderID != sender {
 		t.Errorf("message = %q from %s, want %q from %s", content, senderID, "ship it", sender)
+	}
+	if !untrusted {
+		t.Error("messages.untrusted = false for a forwarded Slack message, want true")
 	}
 	var meta struct {
 		Source    string `json:"source"`

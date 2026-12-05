@@ -83,6 +83,30 @@ func startLocked(ctx context.Context, q *store.Queries, n NewExecution) (Executi
 	return out, true, nil
 }
 
+func (r postgresRepository) List(ctx context.Context, f ListFilter) ([]Execution, error) {
+	params := store.ListAgentExecutionsParams{
+		WorkspaceID: f.WorkspaceID, ProjectID: f.ProjectID, AgentID: f.AgentID, ViewerID: f.ViewerID,
+		RowLimit: int32(f.Limit), //nolint:gosec // Limit is at most 101, set by the service.
+	}
+	if f.Status != nil {
+		s := string(*f.Status)
+		params.Status = &s
+	}
+	if f.After != nil {
+		params.AfterCreatedAt = &f.After.CreatedAt
+		params.AfterID = &f.After.ID
+	}
+	rows, err := store.New(r.pool).ListAgentExecutions(ctx, params)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Execution, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, fromRow(row))
+	}
+	return out, nil
+}
+
 func (r postgresRepository) Get(ctx context.Context, id uuid.UUID) (Execution, error) {
 	row, err := store.New(r.pool).GetAgentExecution(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {

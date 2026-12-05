@@ -50,6 +50,9 @@ type NewMessage struct {
 	Type           Type
 	Content        string
 	Metadata       json.RawMessage
+	// Origin is where the content came from. Empty means the sender's own
+	// kind. Only server code sets it: no request field maps to it.
+	Origin trust.Origin
 }
 
 // Message is a stored message.

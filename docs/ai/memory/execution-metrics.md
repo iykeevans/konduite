@@ -1,6 +1,6 @@
 ---
 name: execution-metrics
-description: "OBS-005 execution metrics: recorded in-process by the executions service after commit (not from the bus), the four instruments and their bounded labels, why no consumer or dedupe table, and what is still silent until runtime transitions land; read before changing executions metrics or adding a transition path"
+description: "OBS-005 execution metrics: recorded in-process by the executions service after commit (not from the bus), the four instruments and their bounded labels, why no consumer or dedupe table, and and that every transition path is counted; read before changing executions metrics or adding a transition path"
 metadata:
   type: project
   modified: 2026-12-05
@@ -19,6 +19,6 @@ Decided in OBS-005 (#36), 2026-12-05. Code: `backend/internal/executions/metrics
   - `konduite.execution.duration` (histogram, seconds, `provider`, `state`): `finished_at - created_at`, terminal states only.
   - `konduite.execution.approval_wait` (histogram, seconds, `provider`, `outcome`): `approved` (to queued) or `cancelled`. The machine does not tell a denial from a cancel.
 - **Labels stay bounded:** provider, state and outcome only. Run, agent, message and conversation ids never become attributes.
-- **Still silent:** only cancel reaches `Transition` today. Running, succeeded and failed come from runtime frames that do not exist yet, and nothing enters `awaiting_approval` until SEC-006. Once those land, they must go through the same `Transition` path so they are counted, and the failure metric needs a test that drives a real transition.
+- **Every path is counted (corrected 2026-12-06).** Running, succeeded and failed are driven by the runtime's `execution.status` report through `status.go` `ApplyStatus`, and the lost-run paths (reconcile, restart report, offline sweeper) fail runs through the same code, so they all reach `observeTransition`. Runs start `awaiting_approval` by default and approve/deny moves them out. A new transition path must call `observeTransition` after its commit and have a test that drives it, including `failed`.
 
 Related: [[agent-executions]], [[delivery-push-and-ack]], [[task-execution-dispatch]]
