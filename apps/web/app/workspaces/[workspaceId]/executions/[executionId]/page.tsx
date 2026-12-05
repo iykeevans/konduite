@@ -19,7 +19,7 @@ export default function ExecutionPage({ params }: PageProps<"/workspaces/[worksp
 async function Execution({ workspaceId, id }: { workspaceId: string; id: string }) {
   const execution = await getExecution(id);
   if (!execution || execution.workspace_id !== workspaceId) notFound();
-  const events = await listExecutionEvents(id);
+  const { events, truncated } = await listExecutionEvents(id);
 
   return (
     <div className="flex w-full max-w-2xl flex-col gap-4">
@@ -28,7 +28,7 @@ async function Execution({ workspaceId, id }: { workspaceId: string; id: string 
       </Link>
       <h1 className="text-2xl font-semibold">Execution</h1>
       <p className="font-mono text-xs text-zinc-500">{execution.id}</p>
-      <ExecutionDetail workspaceId={workspaceId} initial={execution} initialEvents={events} />
+      <ExecutionDetail workspaceId={workspaceId} execution={execution} events={events} truncated={truncated} />
     </div>
   );
 }

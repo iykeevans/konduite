@@ -1,6 +1,8 @@
 import { Suspense } from "react";
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import { ExecutionList } from "@/components/executions/execution-list";
+import { statusLabel } from "@/lib/api/execution-types";
 import {
   executionStatuses,
   listAgentOptions,
@@ -18,6 +20,7 @@ export default function ExecutionsPage({ params, searchParams }: PageProps<"/wor
             filters={{
               agent_id: typeof sp.agent_id === "string" ? sp.agent_id : undefined,
               status: typeof sp.status === "string" ? sp.status : undefined,
+              cursor: typeof sp.cursor === "string" ? sp.cursor : undefined,
             }}
           />
         ))}
@@ -27,10 +30,13 @@ export default function ExecutionsPage({ params, searchParams }: PageProps<"/wor
 }
 
 async function Executions({ workspaceId, filters }: { workspaceId: string; filters: ExecutionFilters }) {
-  const [{ executions, available }, agents] = await Promise.all([
-    listExecutions(workspaceId, filters),
-    listAgentOptions(workspaceId),
-  ]);
+  const [page, agents] = await Promise.all([listExecutions(workspaceId, filters), listAgentOptions(workspaceId)]);
+  if (!page) notFound();
+  const { executions, nextCursor } = page;
+  const older = new URLSearchParams();
+  if (filters.agent_id) older.set("agent_id", filters.agent_id);
+  if (filters.status) older.set("status", filters.status);
+  if (nextCursor) older.set("cursor", nextCursor);
   const agentLabels = Object.fromEntries(agents.map((a) => [a.id, a.label]));
 
   return (
@@ -57,7 +63,7 @@ async function Executions({ workspaceId, filters }: { workspaceId: string; filte
             <option value="">All states</option>
             {executionStatuses.map((s) => (
               <option key={s} value={s}>
-                {s.replace("_", " ")}
+                {statusLabel(s)}
               </option>
             ))}
           </select>
@@ -66,13 +72,19 @@ async function Executions({ workspaceId, filters }: { workspaceId: string; filte
           Filter
         </button>
       </form>
-      {!available ? (
-        <p className="text-sm text-zinc-500">
-          Execution monitoring is not available yet. It starts working once the backend serves executions.
-        </p>
-      ) : (
-        <ExecutionList workspaceId={workspaceId} executions={executions} agentLabels={agentLabels} />
-      )}
+      <ExecutionList workspaceId={workspaceId} executions={executions} agentLabels={agentLabels} />
+      <div className="flex gap-4 text-sm">
+        {filters.cursor ? (
+          <Link href={`/workspaces/${workspaceId}/executions`} className="underline">
+            Back to newest
+          </Link>
+        ) : null}
+        {nextCursor ? (
+          <Link href={`/workspaces/${workspaceId}/executions?${older}`} className="underline">
+            Older executions
+          </Link>
+        ) : null}
+      </div>
     </div>
   );
 }
