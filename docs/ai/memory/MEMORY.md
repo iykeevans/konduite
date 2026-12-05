@@ -33,4 +33,5 @@ Read this index at task startup, then load the notes relevant to the work. Proje
 - [Runtime reconnection](runtime-reconnection.md) — agenthub start supervisor, backoff, which close codes stop it.
 - [Runtime agent id mapping](runtime-agent-id-mapping.md) — deliver recipient agent uuid → (provider, name) via a runtime-side cache over GET /v1/runtime/agents, refresh on miss; frame schema unchanged.
 - [M1 round-trip gate](m1-roundtrip-gate.md) — MSG-013 e2e in backend/e2e: what is real vs a frame-level test client, no polling rules, cases covered.
+- [Untrusted input](untrusted-input.md) — trust.Origin: only the platform is trusted, messages.untrusted column (fails closed), central limits, ingress tests for messages, Slack and runtime frames.
 - [Task execution dispatch](task-execution-dispatch.md) — runtime dispatcher: resolve agent, adapter by (provider, name), approval hold (default required), failures final, cancel by context; known gaps.

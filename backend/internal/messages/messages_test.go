@@ -50,6 +50,7 @@ func TestValidate(t *testing.T) {
 		{"unknown type", func(n *messages.NewMessage) { n.Type = "poll" }, "message_type"},
 		{"empty content", func(n *messages.NewMessage) { n.Content = "  \n" }, "content"},
 		{"content too long", func(n *messages.NewMessage) { n.Content = strings.Repeat("x", messages.MaxContentLen+1) }, "content"},
+		{"content with a NUL byte", func(n *messages.NewMessage) { n.Content = "a\x00b" }, "content"},
 		{"metadata is an array", func(n *messages.NewMessage) { n.Metadata = json.RawMessage(`[1]`) }, "metadata"},
 		{"metadata is not json", func(n *messages.NewMessage) { n.Metadata = json.RawMessage(`{`) }, "metadata"},
 		{"parent is nil uuid", func(n *messages.NewMessage) { p := uuid.Nil; n.ParentID = &p }, "parent_id"},
