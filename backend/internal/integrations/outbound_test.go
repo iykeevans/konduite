@@ -140,10 +140,11 @@ type chatRecorder struct {
 
 type fakePost struct {
 	token, channel, text, threadTS string
+	messageID                      uuid.UUID
 }
 
-func (f *chatRecorder) PostMessage(_ context.Context, token, channel, text, threadTS string) (string, error) {
-	f.posts = append(f.posts, fakePost{token: token, channel: channel, text: text, threadTS: threadTS})
+func (f *chatRecorder) PostMessage(_ context.Context, token, channel, text, threadTS string, messageID uuid.UUID) (string, error) {
+	f.posts = append(f.posts, fakePost{token: token, channel: channel, text: text, threadTS: threadTS, messageID: messageID})
 	var err error
 	if len(f.errs) > 0 {
 		err = f.errs[0]
@@ -241,6 +242,9 @@ func TestOutboundForwardsTextMessageOnceWithDecryptedToken(t *testing.T) {
 	got := f.poster.posts[0]
 	if got.token != "xoxb-secret" || got.channel != "C1" || got.text != "hi &lt;!here&gt;" {
 		t.Fatalf("post = %+v", got)
+	}
+	if got.messageID != f.msgID {
+		t.Errorf("post messageID = %s, want %s (it feeds the konduite_origin marker)", got.messageID, f.msgID)
 	}
 	if len(f.store.sent) != 1 || f.store.sentTS[f.store.sent[0]] == "" {
 		t.Fatalf("sent = %v ts = %v, want one row with a ts", f.store.sent, f.store.sentTS)

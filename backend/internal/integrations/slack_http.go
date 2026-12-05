@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 const (
@@ -164,9 +166,22 @@ type SlackAPIError struct {
 func (e *SlackAPIError) Error() string { return "slack chat.postMessage: " + e.Code }
 
 type postMessageBody struct {
-	Channel  string `json:"channel"`
-	Text     string `json:"text"`
-	ThreadTS string `json:"thread_ts,omitempty"`
+	Channel  string         `json:"channel"`
+	Text     string         `json:"text"`
+	ThreadTS string         `json:"thread_ts,omitempty"`
+	Metadata originMetadata `json:"metadata"`
+}
+
+// originMetadata is the Slack message metadata that marks a post as
+// Konduite's own. Slack returns it on the echo event, where skipReason
+// recognises OriginEventType. It carries ids only.
+type originMetadata struct {
+	EventType    string        `json:"event_type"`
+	EventPayload originPayload `json:"event_payload"`
+}
+
+type originPayload struct {
+	MessageID string `json:"message_id"`
 }
 
 type postMessageResponse struct {
@@ -175,11 +190,14 @@ type postMessageResponse struct {
 	TS    string `json:"ts"`
 }
 
-// PostMessage posts text to channel as the bot whose token is given, and
-// returns Slack's ts for the message. The token travels in the Authorization
+// PostMessage posts text to channel as the bot whose token is given, marked
+// with the konduite_origin metadata, and returns Slack's ts for the message. The token travels in the Authorization
 // header and the text in a JSON body, never in the URL.
-func (c *SlackClient) PostMessage(ctx context.Context, token, channel, text, threadTS string) (string, error) {
-	raw, err := json.Marshal(postMessageBody{Channel: channel, Text: text, ThreadTS: threadTS})
+func (c *SlackClient) PostMessage(ctx context.Context, token, channel, text, threadTS string, messageID uuid.UUID) (string, error) {
+	raw, err := json.Marshal(postMessageBody{
+		Channel: channel, Text: text, ThreadTS: threadTS,
+		Metadata: originMetadata{EventType: OriginEventType, EventPayload: originPayload{MessageID: messageID.String()}},
+	})
 	if err != nil {
 		return "", err
 	}
