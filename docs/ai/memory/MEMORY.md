@@ -33,6 +33,7 @@ Read this index at task startup, then load the notes relevant to the work. Proje
 - [Runtime presence](runtime-presence.md) — online/offline from connect, heartbeat, close and sweep; a replaced connection stays online; a heartbeat can revive an offline runtime.
 - [Claude Code adapter](claude-code-adapter.md) — claude -p stream-json, prompt on stdin, output and terminal mapping, SIGINT then kill on cancel, capabilities cancel+streaming only; stream shape not yet live-verified.
 - [Adapter interface](adapter-interface.md) — AgentAdapter contract: Start/handle/events, cancel by context, resume in Start, shared adaptertest suite.
+- [Agent sessions](agent-sessions.md) — runtime.session.* frames, upsert rules, nothing on the bus, read routes, session discovery on connect (ADP-004).
 - [Codex adapter](codex-adapter.md) — codex exec --json per message, read-only sandbox pinned, prompt after `--`, resume by session id, fake-runner seam; live CLI flags unverified.
 - [Agent sessions](agent-sessions.md) — runtime.session.* frames, upsert rules, nothing on the bus, read routes.
 - [Session resumption](session-resumption.md) — runtime half of ADP-005: conversation+agent → session in the Dispatcher, resume only when SupportsResume, one fresh retry on failure, in-memory store; server linkage still missing.

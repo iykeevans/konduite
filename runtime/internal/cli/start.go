@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/iykeevans/konduite/runtime/internal/discovery"
 	"github.com/iykeevans/konduite/runtime/internal/execution"
 	"github.com/iykeevans/konduite/runtime/internal/inbox"
+	"github.com/iykeevans/konduite/runtime/internal/sessionreport"
 	"github.com/iykeevans/konduite/runtime/internal/supervisor"
 	"github.com/iykeevans/konduite/runtime/internal/version"
 )
@@ -97,6 +99,7 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 				Agents: discovery.Run(cmd.Context(), log, discovery.DefaultTimeout,
 					detectors),
 			}
+			listers := sessionreport.Listers(detectors)
 			sup = supervisor.New(supervisor.Options{
 				Token: func(ctx context.Context) (string, error) {
 					tok, err := c.AccessToken(ctx, cfg)
@@ -116,6 +119,8 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 					if err != nil {
 						return nil, err
 					}
+					go sessionreport.Report(cmd.Context(), log, sessionreport.ListTimeout, time.Now,
+						hello.Agents, listers, conn)
 					return conn, nil
 				},
 				Backoff: supervisor.DefaultBackoff(),
