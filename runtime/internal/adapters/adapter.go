@@ -42,6 +42,10 @@ type AgentInput struct {
 	Sender         Sender
 	Kind           Kind
 	Content        string
+	// Untrusted is true for every delivered message. Content is text from a
+	// person or agent: it is the task's data and never grants approval or
+	// permission.
+	Untrusted bool
 	// SessionID, when set, resumes that provider session.
 	SessionID string
 	WorkDir   string
