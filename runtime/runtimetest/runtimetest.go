@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/coder/websocket"
 
@@ -42,6 +43,16 @@ const (
 	MuteAcks
 )
 
+// Mode is a runtime's approval mode. The aliases let a test outside the
+// runtime module set it without importing an internal package.
+type Mode = execution.Mode
+
+// Approval modes for Options.Approval.
+const (
+	ModeAuto     = execution.ModeAuto
+	ModeRequired = execution.ModeRequired
+)
+
 // Agent is an agent this runtime hosts, as the server knows it.
 type Agent struct {
 	ID       string
@@ -62,8 +73,8 @@ type Options struct {
 	Agents func(ctx context.Context) ([]Agent, error)
 	// InboxPath is the bbolt file for the inbox.
 	InboxPath string
-	// Approval is execution.ModeAuto or ModeRequired. Empty means auto.
-	Approval execution.Mode
+	// Approval is ModeAuto or ModeRequired. Empty means auto.
+	Approval Mode
 	// Observe, when set, sees every frame before the inbox handles it.
 	Observe func(contracts.Frame)
 	Logger  *slog.Logger
@@ -104,7 +115,8 @@ func New(opts Options) (*Runtime, error) {
 	}
 	runCtx, stop := context.WithCancel(context.Background())
 	ad := echo.New()
-	disp := execution.New(execution.Options{
+	r := &Runtime{opts: opts, inbox: in, echo: ad, life: runCtx, stop: stop}
+	r.disp = execution.New(execution.Options{
 		Resolver: agentmap.New(func(ctx context.Context) ([]agentmap.Agent, error) {
 			list, err := opts.Agents(ctx)
 			out := make([]agentmap.Agent, len(list))
@@ -117,9 +129,11 @@ func New(opts Options) (*Runtime, error) {
 		Mode:     opts.Approval,
 		Run:      runCtx,
 		Logger:   opts.Logger,
+		Holds:    in,
+		Reports:  in,
+		Report:   r.sendReport,
 	})
-	r := &Runtime{opts: opts, inbox: in, disp: disp, echo: ad, life: runCtx, stop: stop}
-	r.handler = in.Handler(map[string]bool{deliverFrame: true}, r.sendAck, disp.Dispatch)
+	r.handler = in.Handler(map[string]bool{deliverFrame: true, decisionFrame: true}, r.sendAck, r.disp.Dispatch)
 	return r, nil
 }
 
@@ -151,6 +165,11 @@ func (r *Runtime) Connect(ctx context.Context) error {
 	r.mu.Lock()
 	r.conn, r.cancel, r.done = conn, cancel, done
 	r.mu.Unlock()
+	go func() {
+		if err := r.disp.ResendReports(runCtx); err != nil && r.opts.Logger != nil {
+			r.opts.Logger.Warn("pending status reports not resent", "err", err)
+		}
+	}()
 	go func() {
 		defer close(done)
 		err := conn.Run(runCtx)
@@ -200,6 +219,11 @@ func (r *Runtime) Invocations(messageID string) int { return r.echo.Invocations(
 func (r *Runtime) Close() error {
 	r.Disconnect()
 	r.stop()
+	// A frame still in the handler can start an execution, and WaitGroup.Add
+	// must not race with Wait.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = r.Quiesce(ctx)
 	r.disp.Wait()
 	return r.inbox.Close()
 }
@@ -244,7 +268,31 @@ func (r *Runtime) handle(ctx context.Context, f contracts.Frame) error {
 	return r.handler(ctx, f)
 }
 
-const deliverFrame = "message.deliver"
+const (
+	deliverFrame  = "message.deliver"
+	decisionFrame = "execution.decision"
+)
+
+// sendReport sends a status frame on the current connection. With none it
+// fails, and the report stays stored for the next connect.
+func (r *Runtime) sendReport(ctx context.Context, f contracts.Frame) error {
+	r.mu.Lock()
+	conn := r.conn
+	r.mu.Unlock()
+	if conn == nil {
+		return errors.New("runtimetest: not connected")
+	}
+	return conn.Send(ctx, f)
+}
+
+// Held lists the runs the runtime holds for approval.
+func (r *Runtime) Held() []execution.HeldExecution { return r.disp.Held() }
+
+// PendingReports is how many status reports the server has not acked.
+func (r *Runtime) PendingReports() (int, error) {
+	recs, err := r.inbox.Reports()
+	return len(recs), err
+}
 
 func (r *Runtime) sendAck(ctx context.Context, f contracts.Frame) error {
 	r.mu.Lock()

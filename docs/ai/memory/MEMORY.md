@@ -31,6 +31,7 @@ Read this index at task startup, then load the notes relevant to the work. Proje
 - [Slack loop prevention](slack-loop-prevention.md) — echo guards on inbound (bot_id, bot user id, konduite_origin marker), IsSlackOrigin for outbound mirrors (SLACK-005 must set the marker).
 - [Tracing](tracing.md) — trace context API → outbox row → NATS headers → consumer; stops at the WebSocket and runtime (frame.json forbids extra fields).
 - [Agent discovery](agent-discovery.md) — startup Detect under a 5 s budget, only installed valid providers in runtime.hello, name = provider, local paths never announced.
+- [Approvals follow-up](approvals-followup.md) — the router creates the run row with each agent delivery, runtime execution.status reports and their ack, hold expiry, when a decision stops resending; COL-005 generic approvals still open.
 - [Runtime presence](runtime-presence.md) — online/offline from connect, heartbeat, close and sweep; a replaced connection stays online; a heartbeat can revive an offline runtime.
 - [Claude Code adapter](claude-code-adapter.md) — claude -p stream-json, prompt on stdin, output and terminal mapping, SIGINT then kill on cancel, capabilities cancel+streaming only; stream shape not yet live-verified.
 - [Adapter interface](adapter-interface.md) — AgentAdapter contract: Start/handle/events, cancel by context, resume in Start, shared adaptertest suite.

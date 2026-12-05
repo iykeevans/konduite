@@ -347,7 +347,9 @@ WHERE e.runtime_id = $1
   AND ($2::boolean OR e.sent_at IS NULL)
   AND EXISTS (SELECT 1 FROM message_deliveries d
               WHERE d.runtime_id = e.runtime_id AND d.message_id = e.message_id
-                AND d.recipient_id = e.agent_id AND d.status <> 'pending')
+                AND d.recipient_id = e.agent_id AND d.status IN ('sent', 'acknowledged'))
+  AND (e.decision = 'denied'
+       OR EXISTS (SELECT 1 FROM agent_executions x WHERE x.id = e.execution_id AND x.status = 'queued'))
   AND (e.created_at, e.id) > ($3::timestamptz, $4::uuid)
 ORDER BY created_at, id
 LIMIT $5
@@ -365,7 +367,10 @@ type ListUnackedExecutionDecisionsParams struct {
 // (created_at, id). Without include_sent it lists only decisions never sent on
 // this connection; the connect pass sets it so every unacked one is resent. A
 // decision waits until the runtime has the delivery it answers (not pending), so
-// the runtime never sees a decision before the run it decides.
+// the runtime never sees a decision before the run it decides, and stops once
+// that delivery failed (the runtime never got the run) or, for an approval,
+// once the run left queued (it started, finished or was cancelled). A denial
+// keeps going until acked: the runtime must drop the hold it still has.
 func (q *Queries) ListUnackedExecutionDecisions(ctx context.Context, arg ListUnackedExecutionDecisionsParams) ([]ExecutionDecision, error) {
 	rows, err := q.db.Query(ctx, listUnackedExecutionDecisions,
 		arg.RuntimeID,

@@ -30,6 +30,7 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/decisions"
 	"github.com/iykeevans/konduite/backend/internal/deliveries"
 	"github.com/iykeevans/konduite/backend/internal/events"
+	"github.com/iykeevans/konduite/backend/internal/executions"
 	"github.com/iykeevans/konduite/backend/internal/gateway"
 	"github.com/iykeevans/konduite/backend/internal/messages"
 	"github.com/iykeevans/konduite/backend/internal/outbox"
@@ -110,6 +111,9 @@ type stack struct {
 	stopRouter func()
 	connected  chan uuid.UUID
 	acks       chan contracts.MessageAcknowledged
+	// updates carries agent_execution.updated events off the bus. A full
+	// channel drops the event, so a test that does not read it never blocks.
+	updates chan contracts.AgentExecutionUpdated
 
 	workspace uuid.UUID
 	alice     auth.Principal
@@ -143,6 +147,7 @@ func newStackOn(t *testing.T, bus *natstest.Server, proxy *natstest.Proxy) *stac
 		t: t, pool: pool, bus: bus, proxy: proxy,
 		connected: make(chan uuid.UUID, 32),
 		acks:      make(chan contracts.MessageAcknowledged, 32),
+		updates:   make(chan contracts.AgentExecutionUpdated, 256),
 		alice:     auth.Principal{Kind: auth.KindUser, ID: uuid.New()},
 		bob:       auth.Principal{Kind: auth.KindUser, ID: uuid.New()},
 	}
@@ -172,6 +177,8 @@ func newStackOn(t *testing.T, bus *natstest.Server, proxy *natstest.Proxy) *stac
 	pusher := connectedPusher{Pusher: deliveries.NewPusher(pool, nil), connected: s.connected}
 	mux := gateway.NewMux()
 	mux.Handle(deliveries.FrameEventAck, deliveries.NewAcknowledger(pool).HandleEventAck)
+	executionService := executions.NewService(executions.NewPostgresRepository(pool), conversationService, messages.NewPostgresRepository(pool), az)
+	mux.Handle(executions.FrameStatus, executionService.HandleStatus)
 	presenceService := presence.NewService(pool, presence.DefaultTimeout)
 	mux.Handle(presence.FrameHeartbeat, presenceService.HandleHeartbeat)
 	gw := gateway.New(gateway.Config{
@@ -192,6 +199,7 @@ func newStackOn(t *testing.T, bus *natstest.Server, proxy *natstest.Proxy) *stac
 		Routes: []func(chi.Router){
 			conversations.NewHandler(conversationService).Routes,
 			messageHandler.Routes,
+			executions.NewHandler(executionService).Routes,
 		},
 		PublicRoutes: []func(chi.Router){
 			runtimes.NewHandler(s.rts).TokenRoutes, messageHandler.RuntimeRoutes(asAgent),
@@ -225,6 +233,27 @@ func newStackOn(t *testing.T, bus *natstest.Server, proxy *natstest.Proxy) *stac
 	}
 	t.Cleanup(func() { _ = unsub() })
 
+	unsubUpdates, err := bus.Client.Subscribe(events.Subject("agent_execution.updated"), func(m nats.Msg) {
+		env, err := validate.Event(m.Data)
+		if err != nil {
+			t.Errorf("agent_execution.updated fails its schema: %v", err)
+			return
+		}
+		var ev contracts.AgentExecutionUpdated
+		if err := json.Unmarshal(env.Data, &ev); err != nil {
+			t.Errorf("agent_execution.updated data: %v", err)
+			return
+		}
+		select {
+		case s.updates <- ev:
+		default:
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = unsubUpdates() })
+
 	var workers sync.WaitGroup
 	run := func(name string, f func(context.Context) error) {
 		workers.Add(1)
@@ -236,7 +265,7 @@ func newStackOn(t *testing.T, bus *natstest.Server, proxy *natstest.Proxy) *stac
 		}()
 	}
 	run("outbox-relay", outbox.NewRelay(pool, bus.Client, outbox.Config{}).Run)
-	s.router = deliveries.NewRouter(pool, nil)
+	s.router = deliveries.NewRouter(pool, nil, deliveries.WithExecutionStarter(executions.NewRouteStarter()))
 	s.startRouter(s.router.Handle)
 	t.Cleanup(workers.Wait)
 	return s
@@ -445,6 +474,12 @@ type runtimeClient struct {
 	// the inbox handles it.
 	OnDeliver func(contracts.MessageDeliver)
 
+	// approval is the runtime's local mode; empty means auto. Set it before
+	// the first connect.
+	approval runtimetest.Mode
+	// decided carries the id of each execution.decision frame that arrives.
+	decided chan string
+
 	mu       sync.Mutex
 	frames   map[string]int // frame id -> copies seen
 	frameIDs []string       // frame ids in arrival order
@@ -528,9 +563,10 @@ func (c *runtimeClient) newClient() {
 			c.mu.Unlock()
 			return tok.Token, nil
 		},
+		Approval: c.approval,
 		Hello: contracts.RuntimeHello{
 			RuntimeVersion: "e2e",
-			ApprovalMode:   ptrTo(contracts.RuntimeHelloApprovalModeAuto),
+			ApprovalMode:   ptrTo(helloMode(c.approval)),
 			Agents:         []contracts.AnnouncedAgent{{Provider: "echo", Name: "echo"}},
 		},
 		Agents: func(ctx context.Context) ([]runtimetest.Agent, error) {
@@ -559,6 +595,14 @@ func (c *runtimeClient) newClient() {
 	c.rtm = rtm
 	c.frames = map[string]int{}
 	c.arrived = make(chan string, 32)
+	c.decided = make(chan string, 32)
+}
+
+func helloMode(m runtimetest.Mode) contracts.RuntimeHelloApprovalMode {
+	if m == runtimetest.ModeRequired {
+		return contracts.RuntimeHelloApprovalModeRequired
+	}
+	return contracts.RuntimeHelloApprovalModeAuto
 }
 
 // connect dials, says hello and returns once the server reports the
@@ -596,6 +640,10 @@ func (c *runtimeClient) crash() {
 
 // observe sees every frame before the inbox does.
 func (c *runtimeClient) observe(f contracts.Frame) {
+	if f.Type == deliveries.FrameDecision {
+		c.decided <- f.ID
+		return
+	}
 	if f.Type != deliveries.FrameDeliver {
 		return
 	}

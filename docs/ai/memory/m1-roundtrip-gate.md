@@ -27,4 +27,6 @@ Built in MSG-013 (#63). Code: `backend/e2e/{harness,roundtrip}_test.go` (build t
 - Ignoring ack-send errors fails the dropped-connection case.
 - Re-checked after the agent-posting change (2026-12-05): the inbox-only dedupe mutation still passes, and removing both dedupes fails the dropped-connection and sweeper cases.
 
+- **Approval cases (2026-12-05, `backend/e2e/approval_test.go`):** with the workspace policy removed and the runtime in required mode, a text message is held and the server run waits; an owner approval through `POST /executions/{id}/approve` (a developer gets 403) runs it exactly once and the run moves queued, running, succeeded off `agent_execution.updated`; a denial drops the hold and cancels the run, and the adapter never runs. A third case checks the auto setup now records its run. The base cases keep the auto workspace and runtime. The harness mounts the execution routes, the status handler and the router's `ExecutionStarter`.
+- `TestSweeperRepushUsesTheSameFrameIDAndRunsOnce` is flaky on main as well (about one run in three failed on an unchanged checkout under load, timing out on the re-push); not caused by the approval work.
 Related: [[message-routing]], [[delivery-push-and-ack]], [[delivery-sweeper]], [[runtime-inbox]], [[runtime-reconnection]], [[task-execution-dispatch]]

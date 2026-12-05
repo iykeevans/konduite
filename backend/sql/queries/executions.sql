@@ -53,14 +53,19 @@ RETURNING *;
 -- (created_at, id). Without include_sent it lists only decisions never sent on
 -- this connection; the connect pass sets it so every unacked one is resent. A
 -- decision waits until the runtime has the delivery it answers (not pending), so
--- the runtime never sees a decision before the run it decides.
+-- the runtime never sees a decision before the run it decides, and stops once
+-- that delivery failed (the runtime never got the run) or, for an approval,
+-- once the run left queued (it started, finished or was cancelled). A denial
+-- keeps going until acked: the runtime must drop the hold it still has.
 SELECT e.* FROM execution_decisions e
 WHERE e.runtime_id = @runtime_id
   AND e.acked_at IS NULL
   AND (@include_sent::boolean OR e.sent_at IS NULL)
   AND EXISTS (SELECT 1 FROM message_deliveries d
               WHERE d.runtime_id = e.runtime_id AND d.message_id = e.message_id
-                AND d.recipient_id = e.agent_id AND d.status <> 'pending')
+                AND d.recipient_id = e.agent_id AND d.status IN ('sent', 'acknowledged'))
+  AND (e.decision = 'denied'
+       OR EXISTS (SELECT 1 FROM agent_executions x WHERE x.id = e.execution_id AND x.status = 'queued'))
   AND (e.created_at, e.id) > (@after_created_at::timestamptz, @after_id::uuid)
 ORDER BY created_at, id
 LIMIT @row_limit;
