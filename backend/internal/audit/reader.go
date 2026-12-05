@@ -55,6 +55,13 @@ type Page struct {
 // Repository reads audit rows.
 type Repository interface {
 	List(ctx context.Context, f Filter) ([]Log, error)
+	// ListPlatform reads rows with no workspace; f.WorkspaceID is ignored.
+	ListPlatform(ctx context.Context, f Filter) ([]Log, error)
+}
+
+// PlatformGate decides who is a platform admin. admin.Allowlist satisfies it.
+type PlatformGate interface {
+	Check(p auth.Principal) error
 }
 
 // Authorizer is satisfied by *authz.Authorizer.
@@ -86,18 +93,76 @@ func (r postgresRepository) List(ctx context.Context, f Filter) ([]Log, error) {
 	}
 	out := make([]Log, len(rows))
 	for i, row := range rows {
-		out[i] = Log{
-			ID: row.ID, ActorType: row.ActorType, ActorID: row.ActorID, Action: row.Action,
-			ResourceType: row.ResourceType, ResourceID: row.ResourceID, Metadata: row.Metadata, CreatedAt: row.CreatedAt,
-		}
+		out[i] = logFrom(row.ID, row.ActorType, row.ActorID, row.Action, row.ResourceType, row.ResourceID, row.Metadata, row.CreatedAt)
 	}
 	return out, nil
+}
+
+func (r postgresRepository) ListPlatform(ctx context.Context, f Filter) ([]Log, error) {
+	params := store.ListPlatformAuditLogsParams{
+		Action: f.Action, ActorID: f.ActorID,
+		ResourceType: f.ResourceType, ResourceID: f.ResourceID,
+		RowLimit: int32(f.Limit), //nolint:gosec // Limit is at most 101, set by the service.
+	}
+	if f.After != nil {
+		params.AfterCreatedAt, params.AfterID = &f.After.CreatedAt, &f.After.ID
+	}
+	rows, err := store.New(r.pool).ListPlatformAuditLogs(ctx, params)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Log, len(rows))
+	for i, row := range rows {
+		out[i] = logFrom(row.ID, row.ActorType, row.ActorID, row.Action, row.ResourceType, row.ResourceID, row.Metadata, row.CreatedAt)
+	}
+	return out, nil
+}
+
+func logFrom(id uuid.UUID, actorType string, actorID *uuid.UUID, action, resourceType string, resourceID *uuid.UUID, metadata []byte, at time.Time) Log {
+	return Log{
+		ID: id, ActorType: actorType, ActorID: actorID, Action: action,
+		ResourceType: resourceType, ResourceID: resourceID, Metadata: metadata, CreatedAt: at,
+	}
 }
 
 // Service reads a workspace's audit log for owners and admins.
 type Service struct {
 	repo Repository
 	az   Authorizer
+	gate PlatformGate
+}
+
+// WithPlatformGate enables the platform-scope read. Without a gate nobody
+// passes.
+func (s *Service) WithPlatformGate(g PlatformGate) *Service {
+	s.gate = g
+	return s
+}
+
+// ListPlatform returns a page of platform-scope rows for a platform admin.
+func (s *Service) ListPlatform(ctx context.Context, p auth.Principal, f Filter) (Page, error) {
+	if s.gate == nil {
+		return Page{}, errs.NotFound("not found")
+	}
+	if err := s.gate.Check(p); err != nil {
+		return Page{}, err
+	}
+	return s.page(ctx, f, s.repo.ListPlatform)
+}
+
+func (s *Service) page(ctx context.Context, f Filter, list func(context.Context, Filter) ([]Log, error)) (Page, error) {
+	size := f.Limit
+	f.Limit = size + 1
+	items, err := list(ctx, f)
+	if err != nil {
+		return Page{}, err
+	}
+	if len(items) <= size {
+		return Page{Items: items}, nil
+	}
+	items = items[:size]
+	last := items[size-1]
+	return Page{Items: items, Next: &Position{CreatedAt: last.CreatedAt, ID: last.ID}}, nil
 }
 
 // NewService returns a Service reading from repo and checking permissions with az.
@@ -110,18 +175,7 @@ func (s *Service) List(ctx context.Context, p auth.Principal, f Filter) (Page, e
 	if err := s.az.Can(ctx, p, authz.ActionViewAuditLog, authz.Workspace(f.WorkspaceID)); err != nil {
 		return Page{}, err
 	}
-	size := f.Limit
-	f.Limit = size + 1
-	items, err := s.repo.List(ctx, f)
-	if err != nil {
-		return Page{}, err
-	}
-	if len(items) <= size {
-		return Page{Items: items}, nil
-	}
-	items = items[:size]
-	last := items[size-1]
-	return Page{Items: items, Next: &Position{CreatedAt: last.CreatedAt, ID: last.ID}}, nil
+	return s.page(ctx, f, s.repo.List)
 }
 
 // Handler serves GET /api/v1/workspaces/{workspaceID}/audit-logs.
@@ -137,6 +191,7 @@ func NewHandler(svc *Service) *Handler {
 // Routes mounts the audit log route behind the Supabase auth middleware.
 func (h *Handler) Routes(r chi.Router) {
 	r.Get("/workspaces/{workspaceID}/audit-logs", h.list)
+	r.Get("/admin/audit-logs", h.listPlatform)
 }
 
 type logResponse struct {
@@ -161,25 +216,56 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, errs.NotFound("workspace not found"))
 		return
 	}
-	page, err := httpx.ParsePage(r)
-	if err != nil {
-		httpx.Error(w, r, err)
+	f, ok := readFilter(w, r)
+	if !ok {
 		return
 	}
-	f := Filter{WorkspaceID: ws, Limit: page.Limit}
-	if err := page.DecodeCursor(&f.After); err != nil {
-		httpx.Error(w, r, errs.Invalid("invalid pagination parameters", map[string]string{"cursor": "is not a valid cursor"}))
-		return
-	}
-	if err := readFilters(r, &f); err != nil {
-		httpx.Error(w, r, err)
-		return
-	}
+	f.WorkspaceID = ws
 	res, err := h.svc.List(r.Context(), p, f)
 	if err != nil {
 		httpx.Error(w, r, err)
 		return
 	}
+	writePage(w, res)
+}
+
+func (h *Handler) listPlatform(w http.ResponseWriter, r *http.Request) {
+	p, ok := auth.PrincipalFrom(r.Context())
+	if !ok {
+		httpx.Error(w, r, errs.Unauthenticated("missing or invalid access token"))
+		return
+	}
+	f, ok := readFilter(w, r)
+	if !ok {
+		return
+	}
+	res, err := h.svc.ListPlatform(r.Context(), p, f)
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	writePage(w, res)
+}
+
+func readFilter(w http.ResponseWriter, r *http.Request) (Filter, bool) {
+	page, err := httpx.ParsePage(r)
+	if err != nil {
+		httpx.Error(w, r, err)
+		return Filter{}, false
+	}
+	f := Filter{Limit: page.Limit}
+	if err := page.DecodeCursor(&f.After); err != nil {
+		httpx.Error(w, r, errs.Invalid("invalid pagination parameters", map[string]string{"cursor": "is not a valid cursor"}))
+		return Filter{}, false
+	}
+	if err := readFilters(r, &f); err != nil {
+		httpx.Error(w, r, err)
+		return Filter{}, false
+	}
+	return f, true
+}
+
+func writePage(w http.ResponseWriter, res Page) {
 	items := make([]logResponse, len(res.Items))
 	for i, l := range res.Items {
 		items[i] = logResponse(l)

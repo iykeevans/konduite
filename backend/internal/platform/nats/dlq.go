@@ -67,32 +67,36 @@ func (c *Client) DeadLetters(ctx context.Context, after uint64, limit int) ([]De
 // the replay silently. A repeated replay of the same entry within the
 // window is dropped, which makes a double click harmless. The original id
 // travels in the Konduite-Event-Id header.
-func (c *Client) ReplayDeadLetter(ctx context.Context, seq uint64) error {
+//
+// It returns the entry that was replayed, so callers can record what was
+// republished without a second read.
+func (c *Client) ReplayDeadLetter(ctx context.Context, seq uint64) (DeadLetter, error) {
 	stream, err := c.js.Stream(ctx, DLQStream)
 	if errors.Is(err, jetstream.ErrStreamNotFound) {
-		return ErrDeadLetterNotFound
+		return DeadLetter{}, ErrDeadLetterNotFound
 	}
 	if err != nil {
-		return fmt.Errorf("dlq stream: %w", err)
+		return DeadLetter{}, fmt.Errorf("dlq stream: %w", err)
 	}
 	raw, err := stream.GetMsg(ctx, seq)
 	if errors.Is(err, jetstream.ErrMsgNotFound) {
-		return ErrDeadLetterNotFound
+		return DeadLetter{}, ErrDeadLetterNotFound
 	}
 	if err != nil {
-		return fmt.Errorf("dlq read %d: %w", seq, err)
+		return DeadLetter{}, fmt.Errorf("dlq read %d: %w", seq, err)
 	}
 	m, err := replayMessage(raw)
 	if err != nil {
-		return err
+		return DeadLetter{}, err
 	}
 	if _, err := c.js.PublishMsg(ctx, m); err != nil {
-		return fmt.Errorf("replay %d: %w", seq, err)
+		return DeadLetter{}, fmt.Errorf("replay %d: %w", seq, err)
 	}
+	entry := deadLetterFrom(raw)
 	if err := stream.DeleteMsg(ctx, seq); err != nil && !errors.Is(err, jetstream.ErrMsgNotFound) {
-		return fmt.Errorf("replayed %d but could not remove it from the DLQ: %w", seq, err)
+		return entry, fmt.Errorf("replayed %d but could not remove it from the DLQ: %w", seq, err)
 	}
-	return nil
+	return entry, nil
 }
 
 func replayMessage(raw *jetstream.RawStreamMsg) (*natsgo.Msg, error) {

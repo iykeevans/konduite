@@ -75,3 +75,65 @@ func (q *Queries) ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([
 	}
 	return items, nil
 }
+
+const listPlatformAuditLogs = `-- name: ListPlatformAuditLogs :many
+SELECT id, workspace_id, actor_type, actor_id, action, resource_type, resource_id, metadata, created_at
+FROM audit_logs
+WHERE workspace_id IS NULL
+  AND ($1::text IS NULL OR action = $1::text)
+  AND ($2::uuid IS NULL OR actor_id = $2::uuid)
+  AND ($3::text IS NULL OR resource_type = $3::text)
+  AND ($4::uuid IS NULL OR resource_id = $4::uuid)
+  AND ($5::timestamptz IS NULL
+       OR (created_at, id) < ($5::timestamptz, $6::uuid))
+ORDER BY created_at DESC, id DESC
+LIMIT $7
+`
+
+type ListPlatformAuditLogsParams struct {
+	Action         *string
+	ActorID        *uuid.UUID
+	ResourceType   *string
+	ResourceID     *uuid.UUID
+	AfterCreatedAt *time.Time
+	AfterID        *uuid.UUID
+	RowLimit       int32
+}
+
+func (q *Queries) ListPlatformAuditLogs(ctx context.Context, arg ListPlatformAuditLogsParams) ([]AuditLog, error) {
+	rows, err := q.db.Query(ctx, listPlatformAuditLogs,
+		arg.Action,
+		arg.ActorID,
+		arg.ResourceType,
+		arg.ResourceID,
+		arg.AfterCreatedAt,
+		arg.AfterID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AuditLog{}
+	for rows.Next() {
+		var i AuditLog
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.ActorType,
+			&i.ActorID,
+			&i.Action,
+			&i.ResourceType,
+			&i.ResourceID,
+			&i.Metadata,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

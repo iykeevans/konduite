@@ -29,6 +29,7 @@ var (
 	ErrBadActor          = errors.New("audit: invalid actor")
 	ErrBadResource       = errors.New("audit: invalid resource")
 	ErrBadWorkspace      = errors.New("audit: missing workspace")
+	ErrNotPlatform       = errors.New("audit: platform entry must not carry a workspace")
 	ErrSensitiveMetadata = errors.New("audit: metadata key may hold a secret or content")
 )
 
@@ -70,6 +71,23 @@ var deniedFragments = []string{"token", "secret", "password", "credential", "con
 // Write validates e and inserts it through q, which must be bound to the
 // caller's transaction.
 func Write(ctx context.Context, q Inserter, e Entry) error {
+	if e.WorkspaceID == uuid.Nil {
+		return ErrBadWorkspace
+	}
+	return insert(ctx, q, e)
+}
+
+// WritePlatform inserts a platform-scope row, one outside any workspace (an
+// operator action such as a dead-letter replay). It is the only path that
+// stores a NULL workspace_id; e.WorkspaceID must be unset.
+func WritePlatform(ctx context.Context, q Inserter, e Entry) error {
+	if e.WorkspaceID != uuid.Nil {
+		return ErrNotPlatform
+	}
+	return insert(ctx, q, e)
+}
+
+func insert(ctx context.Context, q Inserter, e Entry) error {
 	if !Registered(e.Action) {
 		return fmt.Errorf("%w: %q", ErrUnknownAction, e.Action)
 	}
@@ -79,17 +97,17 @@ func Write(ctx context.Context, q Inserter, e Entry) error {
 	if e.Resource.Type == "" {
 		return ErrBadResource
 	}
-	if e.WorkspaceID == uuid.Nil {
-		return ErrBadWorkspace
-	}
 	meta, err := encodeMetadata(e.Metadata)
 	if err != nil {
 		return err
 	}
-	ws := e.WorkspaceID
 	params := store.InsertAuditLogParams{
-		WorkspaceID: &ws, ActorType: e.Actor.Type, Action: e.Action,
+		ActorType: e.Actor.Type, Action: e.Action,
 		ResourceType: e.Resource.Type, Metadata: meta,
+	}
+	if e.WorkspaceID != uuid.Nil {
+		ws := e.WorkspaceID
+		params.WorkspaceID = &ws
 	}
 	if e.Actor.ID != uuid.Nil {
 		id := e.Actor.ID

@@ -33,23 +33,42 @@ func (f *fakeStore) DeadLetters(_ context.Context, after uint64, limit int) ([]n
 	return out, nil
 }
 
-func (f *fakeStore) ReplayDeadLetter(_ context.Context, seq uint64) error {
+func (f *fakeStore) ReplayDeadLetter(_ context.Context, seq uint64) (nats.DeadLetter, error) {
 	if f.err != nil {
-		return f.err
+		return nats.DeadLetter{}, f.err
 	}
 	for _, e := range f.entries {
 		if e.Seq == seq {
 			f.replayed = append(f.replayed, seq)
-			return nil
+			return e, nil
 		}
 	}
-	return nats.ErrDeadLetterNotFound
+	return nats.DeadLetter{}, nats.ErrDeadLetterNotFound
 }
 
 var adminUser = auth.Principal{Kind: auth.KindUser, ID: uuid.New()}
 
+type fakeRecorder struct {
+	actors  []auth.Principal
+	entries []nats.DeadLetter
+	err     error
+}
+
+func (f *fakeRecorder) RecordReplay(_ context.Context, actor auth.Principal, dl nats.DeadLetter) error {
+	if f.err != nil {
+		return f.err
+	}
+	f.actors = append(f.actors, actor)
+	f.entries = append(f.entries, dl)
+	return nil
+}
+
 func newService(store *fakeStore) *deadletters.Service {
-	return deadletters.NewService(store, admin.NewAllowlist([]uuid.UUID{adminUser.ID}))
+	return newServiceWith(store, &fakeRecorder{})
+}
+
+func newServiceWith(store *fakeStore, rec deadletters.Recorder) *deadletters.Service {
+	return deadletters.NewService(store, admin.NewAllowlist([]uuid.UUID{adminUser.ID}), rec)
 }
 
 func entries(n int) []nats.DeadLetter {

@@ -29,6 +29,15 @@ type fakeReader struct {
 	rows   []audit.Log
 	filter audit.Filter
 	calls  int
+
+	platformCalls int
+}
+
+func (f *fakeReader) ListPlatform(_ context.Context, flt audit.Filter) ([]audit.Log, error) {
+	f.platformCalls++
+	f.filter = flt
+	n := min(flt.Limit, len(f.rows))
+	return f.rows[:n], nil
 }
 
 func (f *fakeReader) List(_ context.Context, flt audit.Filter) ([]audit.Log, error) {
