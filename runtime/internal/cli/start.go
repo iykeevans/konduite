@@ -94,7 +94,6 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 			handler := in.Handler(map[string]bool{"message.deliver": true},
 				func(ctx context.Context, f contracts.Frame) error { return sup.Send(ctx, f) },
 				disp.Dispatch)
-			detectors := []discovery.Detector{echoAdapter}
 			hello := contracts.RuntimeHello{
 				RuntimeVersion: ver.Version,
 				Agents: discovery.Run(cmd.Context(), log, discovery.DefaultTimeout,
