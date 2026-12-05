@@ -47,6 +47,11 @@ var projectAllowed = map[Action][]ProjectRole{
 	ActionContribute:           {ProjectRoleMaintainer, ProjectRoleContributor},
 }
 
+// AgentGrantable lists the project actions an agent may hold. canProjectByGrant
+// refuses every other action even when a grant row names it, so the cap does
+// not depend on the agent_project_access CHECK constraint alone.
+var AgentGrantable = []Action{ActionViewProject, ActionContribute}
+
 // Workspace owners and admins maintain every project in their workspace
 // without a project_members row.
 var implicitMaintainers = []Role{RoleOwner, RoleAdmin}
@@ -161,7 +166,7 @@ func (a *Authorizer) canProjectByGrant(ctx context.Context, p auth.Principal, ac
 	if r.WorkspaceID != uuid.Nil && r.WorkspaceID != grant.WorkspaceID {
 		return projectNotFound()
 	}
-	if slices.Contains(grant.Actions, action) {
+	if slices.Contains(AgentGrantable, action) && slices.Contains(grant.Actions, action) {
 		return nil
 	}
 	return forbidden()
