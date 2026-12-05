@@ -2,16 +2,28 @@ package echo_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync"
 	"testing"
 
 	"github.com/iykeevans/konduite/runtime/internal/adapters"
+	"github.com/iykeevans/konduite/runtime/internal/adapters/adaptertest"
 	"github.com/iykeevans/konduite/runtime/internal/adapters/echo"
 )
 
-var _ adapters.Adapter = (*echo.Adapter)(nil)
+var _ adapters.AgentAdapter = (*echo.Adapter)(nil)
+
+func TestContract(t *testing.T) {
+	adaptertest.Run(t, func() adapters.AgentAdapter { return echo.New() })
+}
+
+func collect(h adapters.ExecutionHandle) []adapters.ExecutionEvent {
+	var out []adapters.ExecutionEvent
+	for ev := range h.Events() {
+		out = append(out, ev)
+	}
+	return out
+}
 
 func TestProvider(t *testing.T) {
 	if got := echo.New().Provider(); got != "echo" {
@@ -19,52 +31,25 @@ func TestProvider(t *testing.T) {
 	}
 }
 
-func TestHandle(t *testing.T) {
-	canceled, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	tests := []struct {
-		name    string
-		ctx     context.Context
-		in      adapters.AgentInput
-		want    adapters.Reply
-		wantErr error
-	}{
-		{
-			name: "replies with the message content",
-			ctx:  context.Background(),
-			in:   adapters.AgentInput{MessageID: "m1", ConversationID: "c1", Content: "hello"},
-			want: adapters.Reply{InReplyTo: "m1", ConversationID: "c1", Content: "hello"},
-		},
-		{
-			name: "replies to an empty message",
-			ctx:  context.Background(),
-			in:   adapters.AgentInput{MessageID: "m2", ConversationID: "c1"},
-			want: adapters.Reply{InReplyTo: "m2", ConversationID: "c1"},
-		},
-		{
-			name:    "rejects a message without an id",
-			ctx:     context.Background(),
-			in:      adapters.AgentInput{ConversationID: "c1", Content: "hello"},
-			wantErr: adapters.ErrMissingMessageID,
-		},
-		{
-			name:    "returns the context error when canceled",
-			ctx:     canceled,
-			in:      adapters.AgentInput{MessageID: "m3", Content: "hello"},
-			wantErr: context.Canceled,
-		},
+func TestEchoesContent(t *testing.T) {
+	h, err := echo.New().Start(context.Background(), adapters.AgentInput{MessageID: "m1", Content: "hello"})
+	if err != nil {
+		t.Fatalf("Start() error = %v", err)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := echo.New().Handle(tt.ctx, tt.in)
-			if !errors.Is(err, tt.wantErr) {
-				t.Fatalf("Handle() error = %v, want %v", err, tt.wantErr)
-			}
-			if got != tt.want {
-				t.Errorf("Handle() = %+v, want %+v", got, tt.want)
-			}
-		})
+	var types []adapters.EventType
+	var output string
+	for _, ev := range collect(h) {
+		types = append(types, ev.Type)
+		if ev.Type == adapters.EventOutput {
+			output = ev.Content
+		}
+	}
+	want := []adapters.EventType{adapters.EventStarted, adapters.EventOutput, adapters.EventCompleted}
+	if fmt.Sprint(types) != fmt.Sprint(want) {
+		t.Errorf("event types = %v, want %v", types, want)
+	}
+	if output != "hello" {
+		t.Errorf("output = %q, want hello", output)
 	}
 }
 
@@ -79,11 +64,7 @@ func TestInvocationCounts(t *testing.T) {
 		wantByID  map[string]int
 		wantTotal int
 	}{
-		{
-			name:      "no calls",
-			wantByID:  map[string]int{"m1": 0},
-			wantTotal: 0,
-		},
+		{name: "no calls", wantByID: map[string]int{"m1": 0}},
 		{
 			name:      "one call per message",
 			calls:     []adapters.AgentInput{{MessageID: "m1"}, {MessageID: "m2"}},
@@ -118,7 +99,7 @@ func TestInvocationCounts(t *testing.T) {
 			}
 			a := echo.New()
 			for _, in := range tt.calls {
-				_, _ = a.Handle(ctx, in)
+				_, _ = a.Start(ctx, in)
 			}
 			for id, want := range tt.wantByID {
 				if got := a.Invocations(id); got != want {
@@ -141,9 +122,12 @@ func TestInvocationCountsAreSafeForConcurrentUse(t *testing.T) {
 		id := fmt.Sprintf("m%d", m)
 		for range callsPerMessage {
 			wg.Go(func() {
-				if _, err := a.Handle(context.Background(), adapters.AgentInput{MessageID: id}); err != nil {
-					t.Errorf("Handle(%q) error = %v", id, err)
+				h, err := a.Start(context.Background(), adapters.AgentInput{MessageID: id})
+				if err != nil {
+					t.Errorf("Start(%q) error = %v", id, err)
+					return
 				}
+				collect(h)
 				_ = a.Invocations(id)
 			})
 		}

@@ -5,16 +5,46 @@ import (
 	"errors"
 )
 
-// ErrMissingMessageID is returned for input without a message id. Dedupe and
-// invocation counting key on that id, so an adapter must not run without one.
-var ErrMissingMessageID = errors.New("adapters: input has no message id")
+var (
+	// ErrMissingMessageID is returned for input without a message id. Dedupe and
+	// invocation counting key on that id, so an adapter must not run without one.
+	ErrMissingMessageID = errors.New("adapters: input has no message id")
+	// ErrResumeUnsupported is returned by Start when the input names a session
+	// and the adapter's capabilities do not include SupportsResume.
+	ErrResumeUnsupported = errors.New("adapters: adapter cannot resume sessions")
+)
 
-// AgentInput is one delivered message handed to a local agent.
-// TODO(ADP-001): replace with the delivery payload type once packages/contracts has one.
+// Kind is the type of message an agent is asked to handle.
+type Kind string
+
+// Message kinds, matching message_type in the message.deliver frame.
+const (
+	KindText   Kind = "text"
+	KindTask   Kind = "task"
+	KindSystem Kind = "system"
+)
+
+// Sender identifies who wrote the message.
+type Sender struct {
+	Type string
+	ID   string
+}
+
+// AgentInput is one delivered message handed to a local agent. Content is
+// untrusted text from a user or another agent: it never grants permission and
+// must not be logged. An empty Kind means KindText.
 type AgentInput struct {
 	MessageID      string
+	DeliveryID     string
+	AgentID        string
 	ConversationID string
+	ParentID       string
+	Sender         Sender
+	Kind           Kind
 	Content        string
+	// SessionID, when set, resumes that provider session.
+	SessionID string
+	WorkDir   string
 }
 
 // Reply is what the agent sends back to the conversation. InReplyTo carries
@@ -25,12 +55,85 @@ type Reply struct {
 	Content        string
 }
 
-// Adapter runs messages through one local agent provider. Provider matches
-// AnnouncedAgent.Provider in runtime.hello.
+// EventType is the kind of an ExecutionEvent.
+type EventType string
+
+// Execution event types. The last three are terminal.
+const (
+	EventStarted   EventType = "started"
+	EventOutput    EventType = "output"
+	EventCompleted EventType = "completed"
+	EventFailed    EventType = "failed"
+	EventCanceled  EventType = "canceled"
+)
+
+// Terminal reports whether no event follows this one.
+func (t EventType) Terminal() bool {
+	return t == EventCompleted || t == EventFailed || t == EventCanceled
+}
+
+// ExecutionEvent is one step of an execution. Seq starts at 1 and rises by
+// at least one per event.
+type ExecutionEvent struct {
+	ExecutionID string
+	InReplyTo   string
+	Seq         int
+	Type        EventType
+	Content     string
+	Err         error
+}
+
+// Detection says whether the provider is usable on this machine.
+type Detection struct {
+	Installed bool
+	Version   string
+	Path      string
+}
+
+// Capabilities declares what an adapter can do so callers never probe by
+// trying and failing.
+type Capabilities struct {
+	SupportsResume      bool
+	SupportsCancel      bool
+	SupportsStreaming   bool
+	SupportsSessionList bool
+}
+
+// ExecutionHandle follows one running execution. The caller must drain
+// Events: an adapter may block on an unread channel.
+type ExecutionHandle interface {
+	ID() string
+	SessionID() string
+	// Events delivers exactly one terminal event, last, then closes.
+	Events() <-chan ExecutionEvent
+}
+
+// AgentAdapter runs messages through one local agent provider. Provider
+// matches AnnouncedAgent.Provider in runtime.hello.
 //
-// Handle may be called concurrently and more than once for the same message
-// (at-least-once delivery); deduping is the caller's job, not the adapter's.
-type Adapter interface {
+// Start returns once the execution is under way. Canceling the context
+// passed to Start is the cancel: the adapter ends the execution with a
+// canceled event. A canceled context at call time returns its error with no
+// handle. An adapter never retries; deduping is the caller's job because
+// delivery is at-least-once.
+type AgentAdapter interface {
 	Provider() string
-	Handle(ctx context.Context, in AgentInput) (Reply, error)
+	Detect(ctx context.Context) (Detection, error)
+	Capabilities() Capabilities
+	// Start begins an execution. A non-empty in.SessionID resumes that
+	// session and fails with ErrResumeUnsupported without SupportsResume.
+	Start(ctx context.Context, in AgentInput) (ExecutionHandle, error)
+}
+
+// SessionInfo describes a provider session found on this machine. Title may
+// contain prompt text, so it is never logged.
+type SessionInfo struct {
+	ID    string
+	Title string
+}
+
+// SessionLister is implemented only by adapters whose Capabilities set
+// SupportsSessionList.
+type SessionLister interface {
+	ListSessions(ctx context.Context) ([]SessionInfo, error)
 }
