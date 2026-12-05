@@ -40,4 +40,5 @@ Read this index at task startup, then load the notes relevant to the work. Proje
 - [Untrusted input](untrusted-input.md) — trust.Origin: only the platform is trusted, messages.untrusted column (fails closed), central limits, ingress tests for messages, Slack and runtime frames.
 - [Task execution dispatch](task-execution-dispatch.md) — runtime dispatcher: resolve agent, adapter by (provider, name), approval hold (default required), failures final, cancel by context; known gaps.
 - [Agent executions](agent-executions.md) — server side of a run: one per message and agent, state machine (awaiting_approval reserved), receipt apart from status, cancel rules, ids-only execution events with project_id.
+- [Execution approvals](execution-approvals.md) — SEC-006: stricter-of effective mode, execution_policies table, owner/admin approve/deny with audit, runtime half not built yet.
 - [Failure suite](failure-suite.md) — MSG-014 faults: router stop/start, commit-then-fail, aborted tx trigger, dropped DB connections, NATS outage via Toxiproxy (not a container restart), poison to DLQ, sweeper expiry.
