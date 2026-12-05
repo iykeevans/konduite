@@ -26,7 +26,7 @@ func TestPostMessageSendsBearerTokenAndJSONBody(t *testing.T) {
 	defer srv.Close()
 
 	c := NewSlackClient(SlackConfig{APIBase: srv.URL})
-	ts, err := c.PostMessage(t.Context(), "xoxb-token", "C1", "hi &lt;!here&gt;")
+	ts, err := c.PostMessage(t.Context(), "xoxb-token", "C1", "hi &lt;!here&gt;", "")
 	if err != nil {
 		t.Fatalf("PostMessage() = %v", err)
 	}
@@ -52,7 +52,7 @@ func TestPostMessageSlackRefusalIsTypedWithCodeOnly(t *testing.T) {
 				_, _ = w.Write([]byte(tc.body))
 			}))
 			defer srv.Close()
-			_, err := NewSlackClient(SlackConfig{APIBase: srv.URL}).PostMessage(t.Context(), "xoxb-token", "C1", "hi")
+			_, err := NewSlackClient(SlackConfig{APIBase: srv.URL}).PostMessage(t.Context(), "xoxb-token", "C1", "hi", "")
 			var apiErr *SlackAPIError
 			if !errors.As(err, &apiErr) || apiErr.Code != tc.wantCode {
 				t.Fatalf("err = %v, want SlackAPIError code %q", err, tc.wantCode)
@@ -88,7 +88,7 @@ func TestPostMessageRateLimitCarriesRetryAfter(t *testing.T) {
 				_, _ = w.Write([]byte(tc.body))
 			}))
 			defer srv.Close()
-			_, err := NewSlackClient(SlackConfig{APIBase: srv.URL}).PostMessage(t.Context(), "xoxb-token", "C1", "hi")
+			_, err := NewSlackClient(SlackConfig{APIBase: srv.URL}).PostMessage(t.Context(), "xoxb-token", "C1", "hi", "")
 			var rl *RateLimitedError
 			if !errors.As(err, &rl) || rl.RetryAfter != tc.want {
 				t.Fatalf("err = %v, want RateLimitedError after %v", err, tc.want)
@@ -102,7 +102,7 @@ func TestPostMessageOtherHTTPFailureIsPlainTransient(t *testing.T) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer srv.Close()
-	_, err := NewSlackClient(SlackConfig{APIBase: srv.URL}).PostMessage(t.Context(), "xoxb-token", "C1", "hi")
+	_, err := NewSlackClient(SlackConfig{APIBase: srv.URL}).PostMessage(t.Context(), "xoxb-token", "C1", "hi", "")
 	var apiErr *SlackAPIError
 	var rl *RateLimitedError
 	if err == nil || errors.As(err, &apiErr) || errors.As(err, &rl) {

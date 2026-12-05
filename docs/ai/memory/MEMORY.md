@@ -27,6 +27,7 @@ Read this index at task startup, then load the notes relevant to the work. Proje
 - [Slack rate limits](slack-rate-limits.md) — inside the slack-outbound consumer: per-workspace Retry-After window, nats.RetryAfter delayed nak without charging the row, revoked token marks the integration and is permanent.
 - [Slack outbound delivery](slack-outbound-delivery.md) — message.created to mapped Slack channels: one row per (integration, message), Slack-origin echo skip, escaped text, permanent vs transient codes, duplicate window and no-authz-in-worker gaps.
 - [Slack inbound processing](slack-inbound-processing.md) — stored Slack event to message: posts as the mapped member, skips are final, trigger mode is "/" or "<@", idempotency key slack:<inbound id>.
+- [Slack thread mapping](slack-thread-mapping.md) — Slack thread root ts to message id (slack_thread_mappings); replies use the existing messages.parent_id, unknown roots post top-level, outbound replies carry thread_ts.
 - [Slack loop prevention](slack-loop-prevention.md) — echo guards on inbound (bot_id, bot user id, konduite_origin marker), IsSlackOrigin for outbound mirrors (SLACK-005 must set the marker).
 - [Tracing](tracing.md) — trace context API → outbox row → NATS headers → consumer; stops at the WebSocket and runtime (frame.json forbids extra fields).
 - [Agent discovery](agent-discovery.md) — startup Detect under a 5 s budget, only installed valid providers in runtime.hello, name = provider, local paths never announced.

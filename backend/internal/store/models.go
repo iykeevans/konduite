@@ -363,6 +363,16 @@ type RuntimeCredential struct {
 	LastUsedAt *time.Time
 }
 
+type SlackThreadMapping struct {
+	ID            uuid.UUID
+	IntegrationID uuid.UUID
+	WorkspaceID   uuid.UUID
+	ChannelID     string
+	ThreadTs      string
+	MessageID     uuid.UUID
+	CreatedAt     time.Time
+}
+
 type Task struct {
 	ID             uuid.UUID
 	WorkspaceID    uuid.UUID

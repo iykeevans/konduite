@@ -12,6 +12,7 @@ Built in SLACK-005 (#85), 2026-12-05. Code: `backend/internal/integrations/outbo
 
 - **One row per (integration, message).** `integration_outbound_deliveries` with `UNIQUE (integration_id, message_id)`. `status` is `pending`, `sent` (with `external_ts`) or `failed` (with a Slack code in `last_error`). A `sent` or `failed` row is final: a redelivery never posts again.
 - **Echo guard.** Messages whose metadata says `source: slack` are never sent back. Only `text` messages are mirrored; system and task messages stay on the platform.
+- **Replies carry `thread_ts`.** A reply posts under its root's Slack ts from `slack_thread_mappings`; an unmapped root posts top-level. A top-level post records its ts as a root. See [[slack-thread-mapping]].
 - **Both channel modes forward.** Trigger mode limits what Slack may start inbound, not what appears outbound.
 - **Text is escaped** for `&`, `<`, `>` before posting, so platform text cannot ping `@channel` or inject a link.
 - **Permanent vs transient.** Slack refusals in `permanentSlackCodes` (channel gone, not in channel, archived, too long, dead token, missing scope) mark the row `failed` and return `nats.Permanent`. Revoked-token codes also mark the integration revoked and throttling is handled per workspace with a delayed retry; see [[slack-rate-limits]]. Anything else (5xx, transport, unknown codes) records an attempt and retries through the standard consumer retry, then the DLQ.

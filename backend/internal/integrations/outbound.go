@@ -56,6 +56,7 @@ var permanentSlackCodes = map[string]bool{
 type OutboundMessage struct {
 	ID             uuid.UUID
 	ConversationID uuid.UUID
+	ParentID       *uuid.UUID
 	Type           string
 	Content        string
 	Metadata       []byte
@@ -89,12 +90,18 @@ type OutboundStore interface {
 	MarkFailed(ctx context.Context, id uuid.UUID, code string) error
 	// RecordAttempt counts a transient failure on a pending row.
 	RecordAttempt(ctx context.Context, id uuid.UUID, code string) error
+	// ThreadTS returns the Slack ts of the thread root messageID was posted
+	// as for the integration, or ErrNotFound.
+	ThreadTS(ctx context.Context, integrationID, messageID uuid.UUID) (string, error)
+	// RecordThreadRoot maps the Slack ts of a top-level message posted to dest.
+	RecordThreadRoot(ctx context.Context, dest Destination, messageID uuid.UUID, ts string) error
 }
 
 // ChatPoster posts text to a Slack channel as the bot. SlackClient satisfies it.
 type ChatPoster interface {
-	// PostMessage returns Slack's ts for the message.
-	PostMessage(ctx context.Context, token, channel, text string) (string, error)
+	// PostMessage returns Slack's ts for the message. An empty threadTS posts
+	// top-level; otherwise the message is a reply in that thread.
+	PostMessage(ctx context.Context, token, channel, text, threadTS string) (string, error)
 }
 
 // integrationSource reads an integration with its sealed token and records
@@ -235,7 +242,11 @@ func (o *Outbound) send(ctx context.Context, dest Destination, msg OutboundMessa
 		return nats.Permanent(errors.New("integration token unreadable"))
 	}
 
-	ts, err := o.poster.PostMessage(ctx, string(token), dest.ChannelID, slackText(msg.Content))
+	threadTS, err := o.replyThread(ctx, dest, msg)
+	if err != nil {
+		return err
+	}
+	ts, err := o.poster.PostMessage(ctx, string(token), dest.ChannelID, slackText(msg.Content), threadTS)
 	if err != nil {
 		var rl *RateLimitedError
 		if errors.As(err, &rl) {
@@ -270,11 +281,55 @@ func (o *Outbound) send(ctx context.Context, dest Destination, msg OutboundMessa
 		}
 		return err
 	}
+	// A top-level post is the root of its thread, so its ts is recorded for
+	// later replies from Slack and from the platform.
+	if msg.ParentID == nil {
+		if err := o.store.RecordThreadRoot(ctx, dest, msg.ID, ts); err != nil {
+			return err
+		}
+	}
 	if err := o.store.MarkSent(ctx, row.ID, ts); err != nil {
 		return err
 	}
 	o.logger.InfoContext(ctx, "slack outbound sent", "message_id", msg.ID, "integration_id", dest.IntegrationID)
 	return nil
+}
+
+// maxThreadDepth bounds the walk from a reply to its root. Replies are created
+// after their parents, so the chain is finite; the bound is a guard against a
+// corrupt chain, not an expected depth.
+const maxThreadDepth = 32
+
+// replyThread returns the Slack thread_ts for msg: the ts of the root of its
+// parent's thread, or "" to post top-level. A parent that is unknown or whose
+// root was never mapped for this integration posts top-level and is logged,
+// so a reply is never dropped for a missing thread.
+func (o *Outbound) replyThread(ctx context.Context, dest Destination, msg OutboundMessage) (string, error) {
+	if msg.ParentID == nil {
+		return "", nil
+	}
+	root := *msg.ParentID
+	for range maxThreadDepth {
+		parent, err := o.store.Message(ctx, root)
+		if errors.Is(err, ErrNotFound) {
+			o.logger.InfoContext(ctx, "slack outbound thread root not found", "message_id", msg.ID, "integration_id", dest.IntegrationID)
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if parent.ParentID == nil {
+			ts, err := o.store.ThreadTS(ctx, dest.IntegrationID, parent.ID)
+			if errors.Is(err, ErrNotFound) {
+				o.logger.InfoContext(ctx, "slack outbound thread root unmapped", "message_id", msg.ID, "integration_id", dest.IntegrationID)
+				return "", nil
+			}
+			return ts, err
+		}
+		root = *parent.ParentID
+	}
+	o.logger.WarnContext(ctx, "slack outbound thread chain too deep", "message_id", msg.ID, "integration_id", dest.IntegrationID)
+	return "", nil
 }
 
 // outboundSkip returns why a message must not go to Slack, or "" when it may.
@@ -320,7 +375,7 @@ func (s postgresOutboundStore) Message(ctx context.Context, id uuid.UUID) (Outbo
 		return OutboundMessage{}, err
 	}
 	return OutboundMessage{
-		ID: row.ID, ConversationID: row.ConversationID, Type: row.MessageType,
+		ID: row.ID, ConversationID: row.ConversationID, ParentID: row.ParentID, Type: row.MessageType,
 		Content: row.Content, Metadata: row.Metadata,
 	}, nil
 }
@@ -366,5 +421,20 @@ func (s postgresOutboundStore) MarkFailed(ctx context.Context, id uuid.UUID, cod
 
 func (s postgresOutboundStore) RecordAttempt(ctx context.Context, id uuid.UUID, code string) error {
 	_, err := store.New(s.pool).RecordIntegrationOutboundAttempt(ctx, store.RecordIntegrationOutboundAttemptParams{ID: id, LastError: &code})
+	return err
+}
+
+func (s postgresOutboundStore) ThreadTS(ctx context.Context, integrationID, messageID uuid.UUID) (string, error) {
+	ts, err := store.New(s.pool).GetSlackThreadTS(ctx, store.GetSlackThreadTSParams{IntegrationID: integrationID, MessageID: messageID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return ts, err
+}
+
+func (s postgresOutboundStore) RecordThreadRoot(ctx context.Context, dest Destination, messageID uuid.UUID, ts string) error {
+	_, err := store.New(s.pool).InsertSlackThreadRoot(ctx, store.InsertSlackThreadRootParams{
+		IntegrationID: dest.IntegrationID, WorkspaceID: dest.WorkspaceID, ChannelID: dest.ChannelID, ThreadTs: ts, MessageID: messageID,
+	})
 	return err
 }
