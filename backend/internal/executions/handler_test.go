@@ -98,7 +98,7 @@ func TestEventsPagingAndParamValidation(t *testing.T) {
 	f := newFixture(t, "contribute")
 	e := f.start(t)
 	for _, to := range []Status{StatusRunning, StatusSucceeded} {
-		if _, _, err := f.repo.Transition(t.Context(), e.ID, to); err != nil {
+		if _, _, _, err := f.repo.Transition(t.Context(), e.ID, to); err != nil {
 			t.Fatal(err)
 		}
 	}
