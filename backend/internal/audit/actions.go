@@ -36,6 +36,7 @@ const (
 
 	IntegrationConnected      = "integration.connected"
 	IntegrationDisconnected   = "integration.disconnected"
+	IntegrationRevoked        = "integration.revoked"
 	IntegrationMappingCreated = "integration.mapping_created"
 	IntegrationMappingUpdated = "integration.mapping_updated"
 	IntegrationMappingDeleted = "integration.mapping_deleted"
@@ -89,7 +90,7 @@ func All() []string {
 		ProjectMemberAdded, ProjectMemberRoleChanged, ProjectMemberRemoved,
 		TaskCreated, TaskUpdated, BlockerRaised, BlockerResolved, DecisionCreated, DecisionResolved,
 		AgentCreated, AgentUpdated, AgentDeleted, RuntimeRegistered, RuntimeRevoked,
-		IntegrationConnected, IntegrationDisconnected, IntegrationMappingCreated,
+		IntegrationConnected, IntegrationDisconnected, IntegrationRevoked, IntegrationMappingCreated,
 		IntegrationMappingUpdated, IntegrationMappingDeleted,
 		ProjectAgentGranted, ProjectAgentPermissionsChanged, ProjectAgentRevoked, ApprovalRequested, ApprovalGranted, ApprovalDenied,
 		ExecutionStarted, ExecutionCompleted, ExecutionCancelled,

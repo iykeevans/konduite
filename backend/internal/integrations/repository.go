@@ -61,6 +61,9 @@ func (r postgresRepository) Save(ctx context.Context, n NewIntegration) (Integra
 			return err
 		}
 		out = fromRow(row)
+		if err := updateHealth(ctx, q, row.ID, func(h *Health) { *h = Health{} }); err != nil {
+			return err
+		}
 		return audit(ctx, q, row.WorkspaceID, n.InstalledBy, actionConnected, row.ID,
 			map[string]string{"provider": row.Provider, "external_id": row.ExternalID, "external_name": row.ExternalName})
 	})
@@ -103,7 +106,7 @@ func audit(ctx context.Context, q *store.Queries, workspaceID, actorID uuid.UUID
 func fromRow(row store.Integration) Integration {
 	return Integration{
 		ID: row.ID, WorkspaceID: row.WorkspaceID, Provider: row.Provider, ExternalID: row.ExternalID,
-		ExternalName: row.ExternalName, BotUserID: row.BotUserID, Scopes: row.Scopes,
+		ExternalName: row.ExternalName, BotUserID: row.BotUserID, Scopes: row.Scopes, Health: row.Health,
 		InstalledBy: row.InstalledBy, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
 }

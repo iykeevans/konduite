@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -30,6 +31,7 @@ func NewHandler(svc *Service, webBase string) *Handler {
 // Routes mounts the routes that need a signed-in user. They sit behind the
 // Supabase auth middleware (api.Deps.Routes).
 func (h *Handler) Routes(r chi.Router) {
+	r.Get("/integrations", h.list)
 	r.Post("/integrations/slack/connect", h.connect)
 	r.Delete("/integrations/{integrationID}", h.disconnect)
 	h.mappingRoutes(r)
@@ -40,6 +42,53 @@ func (h *Handler) Routes(r chi.Router) {
 // one-time state in the query is what authenticates the request.
 func (h *Handler) CallbackRoutes(r chi.Router) {
 	r.Get("/integrations/slack/callback", h.callback)
+}
+
+// integrationJSON is one installed integration with its health. Times that
+// have not happened are null. The token and the provider's team id are not
+// included.
+type integrationJSON struct {
+	ID            uuid.UUID  `json:"id"`
+	Provider      string     `json:"provider"`
+	ExternalName  string     `json:"external_name"`
+	Status        Status     `json:"status"`
+	CreatedAt     time.Time  `json:"created_at"`
+	RevokedAt     *time.Time `json:"revoked_at"`
+	LastEventAt   *time.Time `json:"last_event_at"`
+	LastErrorAt   *time.Time `json:"last_error_at"`
+	LastErrorCode *string    `json:"last_error_code"`
+}
+
+func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
+	p, ok := auth.PrincipalFrom(r.Context())
+	if !ok {
+		httpx.Error(w, r, errs.Unauthenticated("missing or invalid access token"))
+		return
+	}
+	workspaceID, err := uuid.Parse(r.URL.Query().Get("workspace_id"))
+	if err != nil {
+		httpx.Error(w, r, errs.Invalid("invalid workspace", map[string]string{"workspace_id": "must be a workspace id"}))
+		return
+	}
+	items, err := h.svc.ListHealth(r.Context(), p, workspaceID)
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	out := make([]integrationJSON, 0, len(items))
+	for _, it := range items {
+		j := integrationJSON{
+			ID: it.ID, Provider: it.Provider, ExternalName: it.ExternalName, Status: it.Health.Status(),
+			CreatedAt: it.CreatedAt, RevokedAt: it.Health.RevokedAt, LastEventAt: it.Health.LastEventAt,
+			LastErrorAt: it.Health.LastErrorAt,
+		}
+		if it.Health.LastErrorCode != "" {
+			code := it.Health.LastErrorCode
+			j.LastErrorCode = &code
+		}
+		out = append(out, j)
+	}
+	httpx.JSONPage(w, out, "")
 }
 
 type connectRequest struct {

@@ -213,6 +213,11 @@ type Integration struct {
 	InstalledBy     uuid.UUID
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
+	Health          string
+	RevokedAt       *time.Time
+	LastEventAt     *time.Time
+	LastErrorAt     *time.Time
+	LastErrorCode   *string
 }
 
 type IntegrationMapping struct {
@@ -236,6 +241,20 @@ type IntegrationOauthState struct {
 	Provider    string
 	ExpiresAt   time.Time
 	CreatedAt   time.Time
+}
+
+type IntegrationOutboundDelivery struct {
+	ID            uuid.UUID
+	IntegrationID uuid.UUID
+	WorkspaceID   uuid.UUID
+	MessageID     uuid.UUID
+	Status        string
+	ExternalTs    *string
+	Attempts      int32
+	LastError     *string
+	SentAt        *time.Time
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 type Invitation struct {

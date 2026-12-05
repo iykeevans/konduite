@@ -60,6 +60,16 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 			c := client(cmd)
 
 			echoAdapter := echo.New()
+			custom, err := customAdapters(cfg.Adapters)
+			if err != nil {
+				return err
+			}
+			adapterMap := map[execution.Key]adapters.AgentAdapter{{Provider: echo.Provider}: echoAdapter}
+			detectors := []discovery.Detector{echoAdapter}
+			for _, a := range custom {
+				adapterMap[execution.Key{Provider: a.Provider()}] = a
+				detectors = append(detectors, a)
+			}
 			runCtx, stopRuns := context.WithCancel(cmd.Context())
 			disp := execution.New(execution.Options{
 				Resolver: agentmap.New(func(ctx context.Context) ([]agentmap.Agent, error) {
@@ -73,7 +83,7 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 					}
 					return out, nil
 				}),
-				Adapters: map[execution.Key]adapters.AgentAdapter{{Provider: echo.Provider}: echoAdapter},
+				Adapters: adapterMap,
 				Mode:     execution.Mode(cfg.ApprovalMode),
 				Run:      runCtx,
 				Logger:   log,
@@ -87,7 +97,8 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 			detectors := []discovery.Detector{echoAdapter}
 			hello := contracts.RuntimeHello{
 				RuntimeVersion: ver.Version,
-				Agents:         discovery.Run(cmd.Context(), log, discovery.DefaultTimeout, detectors),
+				Agents: discovery.Run(cmd.Context(), log, discovery.DefaultTimeout,
+					detectors),
 			}
 			listers := sessionreport.Listers(detectors)
 			sup = supervisor.New(supervisor.Options{

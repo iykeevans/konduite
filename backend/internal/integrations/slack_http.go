@@ -1,6 +1,7 @@
 package integrations
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -114,22 +115,36 @@ func (c *SlackClient) Revoke(ctx context.Context, token string) error {
 }
 
 func (c *SlackClient) do(req *http.Request, dst any) error {
+	status, _, body, err := c.send(req)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("slack responded %d", status)
+	}
+	if err := json.Unmarshal(body, dst); err != nil {
+		return errors.New("slack returned an unreadable response")
+	}
+	return nil
+}
+
+// send performs req and reads at most maxSlackResponseBytes of the body. The
+// transport error keeps only the URL error's cause, which never has the token.
+func (c *SlackClient) send(req *http.Request) (int, http.Header, []byte, error) {
 	res, err := c.cfg.HTTPClient.Do(req) //nolint:gosec // URL built from server config in the callers above
 	if err != nil {
 		var ue *url.Error
 		if errors.As(err, &ue) {
-			return fmt.Errorf("slack request failed: %w", ue.Err)
+			return 0, nil, nil, fmt.Errorf("slack request failed: %w", ue.Err)
 		}
-		return errors.New("slack request failed")
+		return 0, nil, nil, errors.New("slack request failed")
 	}
 	defer func() { _ = res.Body.Close() }()
-	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("slack responded %d", res.StatusCode)
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxSlackResponseBytes))
+	if err != nil {
+		return 0, nil, nil, errors.New("slack returned an unreadable response")
 	}
-	if err := json.NewDecoder(io.LimitReader(res.Body, maxSlackResponseBytes)).Decode(dst); err != nil {
-		return errors.New("slack returned an unreadable response")
-	}
-	return nil
+	return res.StatusCode, res.Header, body, nil
 }
 
 // sanitize keeps a Slack error code (snake_case words) and drops anything else.
@@ -138,4 +153,63 @@ func sanitize(code string) string {
 		return "unknown_error"
 	}
 	return code
+}
+
+// SlackAPIError is a refusal Slack returned with HTTP 200 and ok false. Code
+// is Slack's error code only, never the response body.
+type SlackAPIError struct {
+	Code string
+}
+
+func (e *SlackAPIError) Error() string { return "slack chat.postMessage: " + e.Code }
+
+type postMessageBody struct {
+	Channel string `json:"channel"`
+	Text    string `json:"text"`
+}
+
+type postMessageResponse struct {
+	OK    bool   `json:"ok"`
+	Error string `json:"error"`
+	TS    string `json:"ts"`
+}
+
+// PostMessage posts text to channel as the bot whose token is given, and
+// returns Slack's ts for the message. The token travels in the Authorization
+// header and the text in a JSON body, never in the URL.
+func (c *SlackClient) PostMessage(ctx context.Context, token, channel, text string) (string, error) {
+	raw, err := json.Marshal(postMessageBody{Channel: channel, Text: text})
+	if err != nil {
+		return "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.APIBase+"/chat.postMessage", bytes.NewReader(raw)) //nolint:gosec // APIBase is server config, not request input
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json; charset=utf-8")
+	status, header, body, err := c.send(req)
+	if err != nil {
+		return "", err
+	}
+	if status == http.StatusTooManyRequests {
+		return "", &RateLimitedError{RetryAfter: ParseRetryAfter(header.Get("Retry-After"))}
+	}
+	if status != http.StatusOK {
+		return "", fmt.Errorf("slack responded %d", status)
+	}
+	var resp postMessageResponse
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return "", errors.New("slack returned an unreadable response")
+	}
+	if !resp.OK && resp.Error == "ratelimited" {
+		return "", &RateLimitedError{RetryAfter: ParseRetryAfter(header.Get("Retry-After"))}
+	}
+	if !resp.OK {
+		return "", &SlackAPIError{Code: sanitize(resp.Error)}
+	}
+	if resp.TS == "" {
+		return "", errors.New("slack chat.postMessage returned no ts")
+	}
+	return resp.TS, nil
 }

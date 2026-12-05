@@ -123,6 +123,19 @@ func TestStartRejectsDuplicateCorrelationID(t *testing.T) {
 	}
 }
 
+func TestAgentProviderReadsTheAgentsProvider(t *testing.T) {
+	pool := dbtest.New(t)
+	repo := executions.NewPostgresRepository(pool)
+	f := seed(t, pool)
+	got, err := repo.AgentProvider(t.Context(), f.agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "echo" {
+		t.Fatalf("AgentProvider = %q, want echo", got)
+	}
+}
+
 func TestTransitionWritesHistoryAndOutboxTogether(t *testing.T) {
 	pool := dbtest.New(t)
 	repo := executions.NewPostgresRepository(pool)
@@ -132,20 +145,20 @@ func TestTransitionWritesHistoryAndOutboxTogether(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	running, changed, err := repo.Transition(t.Context(), e.ID, executions.StatusRunning)
+	running, _, changed, err := repo.Transition(t.Context(), e.ID, executions.StatusRunning)
 	if err != nil || !changed {
 		t.Fatalf("Transition running = changed %v, err %v", changed, err)
 	}
 	if running.StartedAt == nil || running.FinishedAt != nil {
 		t.Fatalf("running timestamps = started %v finished %v", running.StartedAt, running.FinishedAt)
 	}
-	if _, changed, err := repo.Transition(t.Context(), e.ID, executions.StatusRunning); err != nil || changed {
+	if _, _, changed, err := repo.Transition(t.Context(), e.ID, executions.StatusRunning); err != nil || changed {
 		t.Fatalf("same-status Transition = changed %v, err %v; want no-op", changed, err)
 	}
-	if _, _, err := repo.Transition(t.Context(), e.ID, executions.StatusQueued); err == nil {
+	if _, _, _, err := repo.Transition(t.Context(), e.ID, executions.StatusQueued); err == nil {
 		t.Fatal("running -> queued succeeded, want the machine to refuse")
 	}
-	done, _, err := repo.Transition(t.Context(), e.ID, executions.StatusCancelled)
+	done, _, _, err := repo.Transition(t.Context(), e.ID, executions.StatusCancelled)
 	if err != nil {
 		t.Fatal(err)
 	}
