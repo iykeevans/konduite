@@ -36,6 +36,32 @@ func (s StoreDirectory) Role(ctx context.Context, workspaceID, userID uuid.UUID)
 	return Role(role), nil
 }
 
+// StoreGrants returns the Grants backed by agent_project_access. Pass it to
+// WithGrants(auth.KindAgent, ...).
+func StoreGrants(q *store.Queries) Grants {
+	return storeGrants{q: q}
+}
+
+type storeGrants struct {
+	q *store.Queries
+}
+
+// ProjectGrant implements Grants.
+func (s storeGrants) ProjectGrant(ctx context.Context, agentID, projectID uuid.UUID) (ProjectGrant, error) {
+	row, err := s.q.GetAgentGrant(ctx, store.GetAgentGrantParams{AgentID: agentID, ProjectID: projectID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ProjectGrant{}, ErrNoGrant
+	}
+	if err != nil {
+		return ProjectGrant{}, err
+	}
+	actions := make([]Action, len(row.Permissions))
+	for i, p := range row.Permissions {
+		actions[i] = Action(p)
+	}
+	return ProjectGrant{WorkspaceID: row.WorkspaceID, Actions: actions}, nil
+}
+
 // ProjectMembership implements ProjectMemberships.
 func (s StoreDirectory) ProjectMembership(ctx context.Context, projectID, userID uuid.UUID) (ProjectMembership, error) {
 	row, err := s.q.GetProjectMembership(ctx, store.GetProjectMembershipParams{

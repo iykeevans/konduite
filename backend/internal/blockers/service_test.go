@@ -138,14 +138,17 @@ func (f *fakeRepo) ProjectMembership(_ context.Context, projectID, userID uuid.U
 	return authz.ProjectMembership{WorkspaceID: ws, WorkspaceRole: role, ProjectRole: f.pMembers[projectID][userID]}, nil
 }
 
-type agentGrants map[[2]uuid.UUID][]authz.Action
+type agentGrants struct {
+	ws uuid.UUID
+	m  map[[2]uuid.UUID][]authz.Action
+}
 
-func (g agentGrants) ProjectActions(_ context.Context, agentID, projectID uuid.UUID) ([]authz.Action, error) {
-	a, ok := g[[2]uuid.UUID{agentID, projectID}]
+func (g agentGrants) ProjectGrant(_ context.Context, agentID, projectID uuid.UUID) (authz.ProjectGrant, error) {
+	a, ok := g.m[[2]uuid.UUID{agentID, projectID}]
 	if !ok {
-		return nil, authz.ErrNoGrant
+		return authz.ProjectGrant{}, authz.ErrNoGrant
 	}
-	return a, nil
+	return authz.ProjectGrant{WorkspaceID: g.ws, Actions: a}, nil
 }
 
 type fixture struct {
@@ -160,11 +163,12 @@ type fixture struct {
 func newFixture(t *testing.T) fixture {
 	t.Helper()
 	repo := newFakeRepo()
-	grants := agentGrants{}
+	ws := uuid.New()
+	grants := agentGrants{ws: ws, m: map[[2]uuid.UUID][]authz.Action{}}
 	f := fixture{
-		svc:     blockers.NewService(repo, authz.New(repo, authz.WithGrants(blockers.KindAgent, grants))),
+		svc:     blockers.NewService(repo, authz.New(repo, authz.WithGrants(auth.KindAgent, grants))),
 		repo:    repo,
-		ws:      uuid.New(),
+		ws:      ws,
 		project: uuid.New(),
 		owner:   newUser(),
 		grants:  grants,
@@ -249,20 +253,20 @@ func TestRaiseHidesTheProject(t *testing.T) {
 
 func TestAgentRaisesWithGrant(t *testing.T) {
 	f := newFixture(t)
-	agent := auth.Principal{Kind: blockers.KindAgent, ID: uuid.New()}
-	f.grants[[2]uuid.UUID{agent.ID, f.project}] = []authz.Action{authz.ActionContribute}
+	agent := auth.Principal{Kind: auth.KindAgent, ID: uuid.New()}
+	f.grants.m[[2]uuid.UUID{agent.ID, f.project}] = []authz.Action{authz.ActionContribute}
 
 	b := f.raise(t, agent)
 	if b.RaisedBy != (blockers.Actor{Kind: blockers.ActorAgent, ID: agent.ID}) {
 		t.Errorf("RaisedBy = %+v, want the agent", b.RaisedBy)
 	}
 
-	ungranted := auth.Principal{Kind: blockers.KindAgent, ID: uuid.New()}
+	ungranted := auth.Principal{Kind: auth.KindAgent, ID: uuid.New()}
 	_, err := f.svc.Raise(t.Context(), ungranted, f.project, blockers.RaiseInput{Title: "x"})
 	wantKind(t, err, errs.KindNotFound)
 
-	viewOnly := auth.Principal{Kind: blockers.KindAgent, ID: uuid.New()}
-	f.grants[[2]uuid.UUID{viewOnly.ID, f.project}] = []authz.Action{authz.ActionViewProject}
+	viewOnly := auth.Principal{Kind: auth.KindAgent, ID: uuid.New()}
+	f.grants.m[[2]uuid.UUID{viewOnly.ID, f.project}] = []authz.Action{authz.ActionViewProject}
 	_, err = f.svc.Raise(t.Context(), viewOnly, f.project, blockers.RaiseInput{Title: "x"})
 	wantKind(t, err, errs.KindForbidden)
 }

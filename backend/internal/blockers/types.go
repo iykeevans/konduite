@@ -14,10 +14,6 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/authz"
 )
 
-// KindAgent is the principal kind of an agent. authz.WithGrants registers the
-// grants for it (SEC-003), which is what lets an agent raise a blocker.
-const KindAgent auth.Kind = "agent"
-
 // Status of a blocker, as stored in blockers.status.
 const (
 	StatusOpen     = "open"

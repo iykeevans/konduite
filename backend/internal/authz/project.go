@@ -92,10 +92,17 @@ var ErrNoProjectLookup = errors.New("authz: memberships cannot look up projects"
 // in the project, including when the project does not exist.
 var ErrNoGrant = errors.New("authz: no project grant")
 
-// Grants looks up the project actions a non-user principal (an agent) was
-// explicitly granted. It is the hook for agent_project_access.
+// ProjectGrant is what a non-user principal was explicitly granted in one
+// project. WorkspaceID is the project's workspace.
+type ProjectGrant struct {
+	WorkspaceID uuid.UUID
+	Actions     []Action
+}
+
+// Grants looks up the grant a non-user principal (an agent) holds in a
+// project. It is the hook for agent_project_access.
 type Grants interface {
-	ProjectActions(ctx context.Context, principalID, projectID uuid.UUID) ([]Action, error)
+	ProjectGrant(ctx context.Context, principalID, projectID uuid.UUID) (ProjectGrant, error)
 }
 
 // Option configures an Authorizer.
@@ -144,14 +151,17 @@ func (a *Authorizer) canProjectByGrant(ctx context.Context, p auth.Principal, ac
 	if !ok {
 		return projectNotFound()
 	}
-	actions, err := g.ProjectActions(ctx, p.ID, r.ProjectID)
+	grant, err := g.ProjectGrant(ctx, p.ID, r.ProjectID)
 	if errors.Is(err, ErrNoGrant) {
 		return projectNotFound()
 	}
 	if err != nil {
 		return fmt.Errorf("authz: look up project grant: %w", err)
 	}
-	if slices.Contains(actions, action) {
+	if r.WorkspaceID != uuid.Nil && r.WorkspaceID != grant.WorkspaceID {
+		return projectNotFound()
+	}
+	if slices.Contains(grant.Actions, action) {
 		return nil
 	}
 	return forbidden()
