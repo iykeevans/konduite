@@ -33,3 +33,22 @@ SELECT a.runtime_id, a.provider, a.name, a.display_name, r.owner_id AS runtime_o
 FROM agents a
 JOIN agent_runtime_instances r ON r.id = a.runtime_id
 WHERE a.id = @id AND a.workspace_id = @workspace_id;
+
+-- name: IsAgentConversationParticipant :one
+SELECT EXISTS (
+    SELECT 1
+    FROM conversation_participants cp
+    JOIN conversations c ON c.id = cp.conversation_id
+    JOIN agents a ON a.id = cp.participant_id
+    WHERE cp.conversation_id = @conversation_id
+      AND cp.participant_type = 'agent'
+      AND cp.participant_id = @agent_id
+      AND c.workspace_id = @workspace_id
+      AND a.workspace_id = @workspace_id
+) AS is_participant;
+
+-- name: AgentBelongsToRuntime :one
+SELECT EXISTS (
+    SELECT 1 FROM agents
+    WHERE id = @agent_id AND runtime_id = @runtime_id AND workspace_id = @workspace_id
+) AS belongs;

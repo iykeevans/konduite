@@ -60,7 +60,7 @@ func TestTwoRuntimesExchangeAMessageAndItsEcho(t *testing.T) {
 		if d.Sender.ID != s.alice.ID.String() {
 			return
 		}
-		echo, code := s.post("bob", conv, "echo-"+d.MessageID, "echo: "+d.Content)
+		echo, code := s.postAsAgent(b, b.agent, conv, "echo-"+d.MessageID, "echo: "+d.Content)
 		if code != http.StatusCreated {
 			t.Errorf("posting the echo = %d, want 201", code)
 		}
@@ -73,16 +73,29 @@ func TestTwoRuntimesExchangeAMessageAndItsEcho(t *testing.T) {
 	}
 	echo := await(t, replied, "runtime B's echo")
 
-	// Each runtime gets the ping and the echo: two frames each.
-	for _, c := range []*runtimeClient{b.client, a.client} {
-		c.nextFrame()
-		c.nextFrame()
+	// The echo must come from runtime B's agent, not from a user.
+	var senderKind string
+	var senderID uuid.UUID
+	if err := s.pool.QueryRow(t.Context(), `SELECT sender_type, sender_id FROM messages WHERE id = $1`, echo).Scan(&senderKind, &senderID); err != nil {
+		t.Fatal(err)
 	}
-	acks := s.collectAcks(4)
+	if senderKind != "agent" || senderID != b.agent {
+		t.Errorf("echo sender = %s %s, want agent %s", senderKind, senderID, b.agent)
+	}
+
+	// The ping reaches both runtimes. The echo's sender is B's agent, so only A
+	// is a recipient: B gets one frame, A gets two.
+	b.client.nextFrame()
+	a.client.nextFrame()
+	a.client.nextFrame()
+	if rows := s.deliveryRows(echo, b.RuntimeID); len(rows) != 0 {
+		t.Errorf("echo deliveries to the sending runtime = %d, want 0", len(rows))
+	}
+	acks := s.collectAcks(3)
 	for _, tc := range []struct {
 		msg uuid.UUID
 		rt  *registered
-	}{{ping.ID, a}, {ping.ID, b}, {echo, a}, {echo, b}} {
+	}{{ping.ID, a}, {ping.ID, b}, {echo, a}} {
 		if !ackedFor(acks, tc.msg, tc.rt.RuntimeID) {
 			t.Errorf("no message.acknowledged for message %s on runtime %s", tc.msg, tc.rt.RuntimeID)
 		}
@@ -95,8 +108,8 @@ func TestTwoRuntimesExchangeAMessageAndItsEcho(t *testing.T) {
 			t.Errorf("runtime %s ran message %s %d times, want 1", tc.rt.RuntimeID, tc.msg, n)
 		}
 	}
-	if n := s.countRows(`SELECT count(*) FROM outbox_events WHERE event_type = 'message.acknowledged'`); n != 4 {
-		t.Errorf("message.acknowledged outbox rows = %d, want 4", n)
+	if n := s.countRows(`SELECT count(*) FROM outbox_events WHERE event_type = 'message.acknowledged'`); n != 3 {
+		t.Errorf("message.acknowledged outbox rows = %d, want 3", n)
 	}
 }
 
