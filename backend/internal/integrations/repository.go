@@ -2,7 +2,6 @@ package integrations
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"time"
 
@@ -10,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	auditlog "github.com/iykeevans/konduite/backend/internal/audit"
 	"github.com/iykeevans/konduite/backend/internal/platform/db"
 	"github.com/iykeevans/konduite/backend/internal/store"
 )
@@ -93,15 +93,10 @@ func (r postgresRepository) Delete(ctx context.Context, id, actorID uuid.UUID) e
 	})
 }
 
-// audit never records the token: metadata holds only the provider's public ids.
 func audit(ctx context.Context, q *store.Queries, workspaceID, actorID uuid.UUID, action string, integrationID uuid.UUID, metadata any) error {
-	meta, err := json.Marshal(metadata)
-	if err != nil {
-		return err
-	}
-	return q.InsertAuditLog(ctx, store.InsertAuditLogParams{
-		WorkspaceID: &workspaceID, ActorType: "user", ActorID: &actorID, Action: action,
-		ResourceType: "integration", ResourceID: &integrationID, Metadata: meta,
+	return auditlog.Write(ctx, q, auditlog.Entry{
+		WorkspaceID: workspaceID, Actor: auditlog.Actor{Type: auditlog.ActorUser, ID: actorID},
+		Action: action, Resource: auditlog.Resource{Type: "integration", ID: integrationID}, Metadata: metadata,
 	})
 }
 

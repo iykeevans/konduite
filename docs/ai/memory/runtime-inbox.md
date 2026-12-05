@@ -3,7 +3,7 @@ name: runtime-inbox
 description: "How the runtime records, acks and dedupes pushed events (RT-007): the received/dispatching/done states, why a failed dispatch is not retried, and the same-frame-id rule for resends"
 metadata:
   type: project
-  modified: 2026-12-05
+  modified: 2026-12-04
 ---
 
 # Runtime inbox
@@ -19,4 +19,4 @@ metadata:
 - **`agenthub start` (RT-006) wires it:** the inbox lives at `$XDG_STATE_HOME/agenthub/inbox.db` (else `~/.local/state/agenthub/inbox.db`), `in.Handler` sends acks through `supervisor.Send` (the current session, `ErrClosed` between sessions) and dispatch only logs type and frame id until adapters exist. A handler error closes the session with 1011 and the supervisor reconnects; the server resends the unacked frames. See [[runtime-reconnection]].
 - **`done` means handed off, not finished** (ADP-001). Dispatch calls `AgentAdapter.Start` with the executor's long-lived ctx and returns once it returns, so a `done` record can still have a running execution. RT-009 reconciles those. See [[adapter-interface]].
 
-Related: [[message-routing]], [[adapter-interface]]
+Related: [[message-routing]]
