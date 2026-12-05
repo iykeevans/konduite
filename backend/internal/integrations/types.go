@@ -21,6 +21,13 @@ type Authorizer interface {
 	Can(ctx context.Context, p auth.Principal, action authz.Action, r authz.Resource) error
 }
 
+// Health values. A revoked integration is not called again until it is
+// reinstalled.
+const (
+	HealthHealthy = "healthy"
+	HealthRevoked = "revoked"
+)
+
 // Integration is an installed app. It never carries the token.
 type Integration struct {
 	ID           uuid.UUID
@@ -30,6 +37,7 @@ type Integration struct {
 	ExternalName string
 	BotUserID    string
 	Scopes       string
+	Health       string
 	InstalledBy  uuid.UUID
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
@@ -142,6 +150,7 @@ var (
 	ErrNotFound     = errors.New("integrations: not found")
 	ErrInvalidState = errors.New("integrations: unknown, used or expired state")
 	ErrTeamTaken    = errors.New("integrations: external account installed in another workspace")
+	ErrTokenRevoked = errors.New("integrations: slack rejected the bot token")
 
 	ErrMappingExists              = errors.New("integrations: entity already mapped")
 	ErrConversationNotInWorkspace = errors.New("integrations: conversation not in the integration's workspace")
@@ -168,6 +177,10 @@ type Repository interface {
 	// Delete removes integration id and records the audit entry by actorID,
 	// or returns ErrNotFound.
 	Delete(ctx context.Context, id, actorID uuid.UUID) error
+	// MarkRevoked sets integration id's health to revoked and audits the
+	// change in the same transaction. An integration already revoked, or
+	// one that no longer exists, is a no-op.
+	MarkRevoked(ctx context.Context, id uuid.UUID) error
 	// CreateMapping stores n and its audit entry. It returns
 	// ErrMappingExists when the external entity or the platform entity is
 	// already mapped by the integration, ErrConversationNotInWorkspace or

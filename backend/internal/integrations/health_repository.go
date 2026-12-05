@@ -3,6 +3,7 @@ package integrations
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -11,6 +12,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
+	auditlog "github.com/iykeevans/konduite/backend/internal/audit"
 	"github.com/iykeevans/konduite/backend/internal/events"
 	"github.com/iykeevans/konduite/backend/internal/platform/db"
 	"github.com/iykeevans/konduite/backend/internal/store"
@@ -20,14 +22,13 @@ var healthTransitions, _ = otel.Meter("github.com/iykeevans/konduite/backend/int
 	"integration_health_transitions_total", metric.WithDescription("Integration status changes, by the status they moved to"))
 
 // updateHealth applies change to the health of integration id inside q's
-// transaction. The row is locked for the whole change. When the derived
+// transaction. The row is locked for the whole change and its health column
+// is kept equal to the derived status. Moving into revoked also writes the
+// integration.revoked audit row, whichever signal caused it. When the derived
 // status moves, integration.health_changed goes into the same transaction's
 // outbox. An integration that no longer exists has nothing to record and
 // is not an error.
 func updateHealth(ctx context.Context, q *store.Queries, integrationID uuid.UUID, change func(*Health)) error {
-	if err := q.EnsureIntegrationHealth(ctx, integrationID); err != nil {
-		return err
-	}
 	row, err := q.LockIntegrationHealth(ctx, integrationID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
@@ -44,7 +45,7 @@ func updateHealth(ctx context.Context, q *store.Queries, integrationID uuid.UUID
 	after := h.Status()
 
 	if err := q.SaveIntegrationHealth(ctx, store.SaveIntegrationHealthParams{
-		IntegrationID: integrationID, RevokedAt: h.RevokedAt, LastEventAt: h.LastEventAt,
+		IntegrationID: integrationID, Health: string(after), RevokedAt: h.RevokedAt, LastEventAt: h.LastEventAt,
 		LastErrorAt: h.LastErrorAt, LastErrorCode: optionalString(h.LastErrorCode),
 	}); err != nil {
 		return err
@@ -53,8 +54,23 @@ func updateHealth(ctx context.Context, q *store.Queries, integrationID uuid.UUID
 		return nil
 	}
 	healthTransitions.Add(ctx, 1, metric.WithAttributes(attribute.String("status", string(after))))
+	if after == StatusRevoked {
+		if err := auditlog.Write(ctx, q, auditlog.Entry{
+			WorkspaceID: row.WorkspaceID, Actor: auditlog.Actor{Type: auditlog.ActorIntegration, ID: integrationID},
+			Action: auditlog.IntegrationRevoked, Resource: auditlog.Resource{Type: "integration", ID: integrationID},
+			Metadata: map[string]string{"provider": row.Provider, "external_id": row.ExternalID},
+		}); err != nil {
+			return err
+		}
+	}
 	_, err = events.Enqueue(ctx, q, HealthChangedEvent(row.WorkspaceID, integrationID, after))
 	return err
+}
+
+// MarkRevoked revokes integration id from the outbound path. An integration
+// that is already revoked, or gone, is left alone.
+func (r postgresRepository) MarkRevoked(ctx context.Context, id uuid.UUID) error {
+	return recordHealth(ctx, r.pool, id, func(h *Health) { h.Revoke(time.Now().UTC()) })
 }
 
 func optionalString(s string) *string {

@@ -106,7 +106,7 @@ func audit(ctx context.Context, q *store.Queries, workspaceID, actorID uuid.UUID
 func fromRow(row store.Integration) Integration {
 	return Integration{
 		ID: row.ID, WorkspaceID: row.WorkspaceID, Provider: row.Provider, ExternalID: row.ExternalID,
-		ExternalName: row.ExternalName, BotUserID: row.BotUserID, Scopes: row.Scopes,
+		ExternalName: row.ExternalName, BotUserID: row.BotUserID, Scopes: row.Scopes, Health: row.Health,
 		InstalledBy: row.InstalledBy, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
 }

@@ -12,24 +12,12 @@ import (
 	"github.com/google/uuid"
 )
 
-const ensureIntegrationHealth = `-- name: EnsureIntegrationHealth :exec
-INSERT INTO integration_health (integration_id)
-SELECT id FROM integrations WHERE id = $1
-ON CONFLICT (integration_id) DO NOTHING
-`
-
-func (q *Queries) EnsureIntegrationHealth(ctx context.Context, integrationID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, ensureIntegrationHealth, integrationID)
-	return err
-}
-
 const listIntegrationsWithHealth = `-- name: ListIntegrationsWithHealth :many
-SELECT i.id, i.provider, i.external_id, i.external_name, i.created_at,
-       h.revoked_at, h.last_event_at, h.last_error_at, h.last_error_code
-FROM integrations i
-LEFT JOIN integration_health h ON h.integration_id = i.id
-WHERE i.workspace_id = $1
-ORDER BY i.created_at, i.id
+SELECT id, provider, external_id, external_name, created_at,
+       revoked_at, last_event_at, last_error_at, last_error_code
+FROM integrations
+WHERE workspace_id = $1
+ORDER BY created_at, id
 `
 
 type ListIntegrationsWithHealthRow struct {
@@ -101,16 +89,18 @@ func (q *Queries) ListWorkspaceManagers(ctx context.Context, workspaceID uuid.UU
 }
 
 const lockIntegrationHealth = `-- name: LockIntegrationHealth :one
-SELECT h.integration_id, i.workspace_id, h.revoked_at, h.last_event_at, h.last_error_at, h.last_error_code
-FROM integration_health h
-JOIN integrations i ON i.id = h.integration_id
-WHERE h.integration_id = $1
-FOR UPDATE OF h
+SELECT id, workspace_id, provider, external_id, health, revoked_at, last_event_at, last_error_at, last_error_code
+FROM integrations
+WHERE id = $1
+FOR UPDATE
 `
 
 type LockIntegrationHealthRow struct {
-	IntegrationID uuid.UUID
+	ID            uuid.UUID
 	WorkspaceID   uuid.UUID
+	Provider      string
+	ExternalID    string
+	Health        string
 	RevokedAt     *time.Time
 	LastEventAt   *time.Time
 	LastErrorAt   *time.Time
@@ -121,8 +111,11 @@ func (q *Queries) LockIntegrationHealth(ctx context.Context, integrationID uuid.
 	row := q.db.QueryRow(ctx, lockIntegrationHealth, integrationID)
 	var i LockIntegrationHealthRow
 	err := row.Scan(
-		&i.IntegrationID,
+		&i.ID,
 		&i.WorkspaceID,
+		&i.Provider,
+		&i.ExternalID,
+		&i.Health,
 		&i.RevokedAt,
 		&i.LastEventAt,
 		&i.LastErrorAt,
@@ -132,16 +125,18 @@ func (q *Queries) LockIntegrationHealth(ctx context.Context, integrationID uuid.
 }
 
 const saveIntegrationHealth = `-- name: SaveIntegrationHealth :exec
-UPDATE integration_health
-SET revoked_at = $1,
-    last_event_at = $2,
-    last_error_at = $3,
-    last_error_code = $4,
+UPDATE integrations
+SET health = $1,
+    revoked_at = $2,
+    last_event_at = $3,
+    last_error_at = $4,
+    last_error_code = $5,
     updated_at = now()
-WHERE integration_id = $5
+WHERE id = $6
 `
 
 type SaveIntegrationHealthParams struct {
+	Health        string
 	RevokedAt     *time.Time
 	LastEventAt   *time.Time
 	LastErrorAt   *time.Time
@@ -151,6 +146,7 @@ type SaveIntegrationHealthParams struct {
 
 func (q *Queries) SaveIntegrationHealth(ctx context.Context, arg SaveIntegrationHealthParams) error {
 	_, err := q.db.Exec(ctx, saveIntegrationHealth,
+		arg.Health,
 		arg.RevokedAt,
 		arg.LastEventAt,
 		arg.LastErrorAt,

@@ -122,6 +122,19 @@ func (f *fakeRepo) Delete(_ context.Context, id, _ uuid.UUID) error {
 	return nil
 }
 
+func (f *fakeRepo) MarkRevoked(_ context.Context, id uuid.UUID) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s, ok := f.stored[id]
+	if !ok || s.Health == integrations.HealthRevoked {
+		return nil
+	}
+	s.Health = integrations.HealthRevoked
+	f.stored[id] = s
+	f.audits = append(f.audits, "integration.revoked")
+	return nil
+}
+
 type fakeSlack struct {
 	mu          sync.Mutex
 	install     integrations.Install

@@ -52,7 +52,15 @@ func (h *Health) RecordEvent(t time.Time, eventType string) {
 	if h.LastEventAt == nil || t.After(*h.LastEventAt) {
 		h.LastEventAt = &t
 	}
-	if (eventType == "tokens_revoked" || eventType == "app_uninstalled") && h.RevokedAt == nil {
+	if eventType == "tokens_revoked" || eventType == "app_uninstalled" {
+		h.Revoke(t)
+	}
+}
+
+// Revoke marks the token dead at t. An integration already revoked keeps its
+// first revocation time.
+func (h *Health) Revoke(t time.Time) {
+	if h.RevokedAt == nil {
 		h.RevokedAt = &t
 	}
 }

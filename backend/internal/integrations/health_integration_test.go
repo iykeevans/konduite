@@ -103,6 +103,23 @@ func TestHealthTransitionsWriteOneOutboxEventEach(t *testing.T) {
 	if n := count("revoked"); n != 1 {
 		t.Fatalf("revoked events = %d, want 1", n)
 	}
+	stored, err := repo.Get(ctx, inst.ID)
+	if err != nil || stored.Health != integrations.HealthRevoked {
+		t.Fatalf("integrations.health after tokens_revoked = %q, %v; want revoked", stored.Health, err)
+	}
+	var audits int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE action = 'integration.revoked' AND resource_id = $1`, inst.ID).Scan(&audits); err != nil || audits != 1 {
+		t.Fatalf("revoked audit rows = %d (%v), want 1", audits, err)
+	}
+
+	// The outbound path revokes through the same row: already revoked, so no
+	// second event and no second audit row.
+	if err := repo.MarkRevoked(ctx, inst.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n := count("revoked"); n != 1 {
+		t.Fatalf("revoked events after MarkRevoked = %d, want 1", n)
+	}
 
 	// Reinstalling into the same workspace resets the health.
 	if _, err := repo.Save(ctx, integrations.NewIntegration{
@@ -113,5 +130,37 @@ func TestHealthTransitionsWriteOneOutboxEventEach(t *testing.T) {
 	}
 	if got := statusOf(); got != integrations.StatusHealthy {
 		t.Fatalf("status after reinstall = %q, want healthy", got)
+	}
+	if stored, err := repo.Get(ctx, inst.ID); err != nil || stored.Health != integrations.HealthHealthy {
+		t.Fatalf("integrations.health after reinstall = %q, %v; want healthy", stored.Health, err)
+	}
+}
+
+func TestMarkRevokedFromOutboundShowsInHealthAndEmitsOneEvent(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := t.Context()
+	owner := uuid.New()
+	var ws uuid.UUID
+	if err := pool.QueryRow(ctx, `INSERT INTO workspaces (name, slug, created_by) VALUES ('Acme', 'acme-out', $1) RETURNING id`, owner).Scan(&ws); err != nil {
+		t.Fatal(err)
+	}
+	repo := integrations.NewPostgresRepository(pool)
+	inst, err := repo.Save(ctx, integrations.NewIntegration{
+		WorkspaceID: ws, Provider: integrations.ProviderSlack, ExternalID: "T888", ExternalName: "Acme",
+		TokenCiphertext: []byte("cipher"), InstalledBy: owner,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.MarkRevoked(ctx, inst.ID); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := repo.ListWithHealth(ctx, ws)
+	if err != nil || len(rows) != 1 || rows[0].Health.Status() != integrations.StatusRevoked || rows[0].Health.RevokedAt == nil {
+		t.Fatalf("ListWithHealth after MarkRevoked = %+v, %v; want revoked with revoked_at", rows, err)
+	}
+	var events int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM outbox_events WHERE event_type = 'integration.health_changed' AND aggregate_id = $1`, inst.ID).Scan(&events); err != nil || events != 1 {
+		t.Fatalf("health_changed events = %d (%v), want 1", events, err)
 	}
 }

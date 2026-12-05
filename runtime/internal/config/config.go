@@ -35,6 +35,27 @@ type Config struct {
 	// ApprovalMode is "required" or "auto". Empty means required: nothing runs
 	// on this machine without its owner's approval unless the owner opts in.
 	ApprovalMode string `yaml:"approval_mode,omitempty"`
+	// Adapters registers third-party agents that run as child processes.
+	Adapters []CustomAdapter `yaml:"adapters,omitempty"`
+}
+
+// CustomAdapter declares an agent the runtime runs as a child process. Args
+// and env_allow hold names and paths only; credentials reach the child through
+// the environment variables that env_allow names.
+type CustomAdapter struct {
+	Provider     string             `yaml:"provider"`
+	Command      string             `yaml:"command"`
+	Args         []string           `yaml:"args,omitempty"`
+	EnvAllow     []string           `yaml:"env_allow,omitempty"`
+	Capabilities CustomCapabilities `yaml:"capabilities,omitempty"`
+}
+
+// CustomCapabilities mirrors adapters.Capabilities for a custom adapter.
+type CustomCapabilities struct {
+	SupportsResume    bool   `yaml:"supports_resume,omitempty"`
+	SupportsCancel    bool   `yaml:"supports_cancel,omitempty"`
+	SupportsStreaming bool   `yaml:"supports_streaming,omitempty"`
+	SessionScope      string `yaml:"session_scope,omitempty"`
 }
 
 // Keys lists the settings Set accepts.
@@ -259,10 +280,20 @@ func findSecretKey(n *yaml.Node) (string, bool) {
 	}
 	if n.Kind == yaml.MappingNode {
 		for i := 0; i+1 < len(n.Content); i += 2 {
-			if k := n.Content[i].Value; isSecretKey(k) {
+			k := n.Content[i].Value
+			// Strict decoding rejects unknown keys under adapters, so the
+			// subtree is skipped. session_scope is a capability, not a credential.
+			if k == "adapters" {
+				continue
+			}
+			if isSecretKey(k) {
 				return k, true
 			}
+			if found, ok := findSecretKey(n.Content[i+1]); ok {
+				return found, true
+			}
 		}
+		return "", false
 	}
 	for _, c := range n.Content {
 		if k, ok := findSecretKey(c); ok {
