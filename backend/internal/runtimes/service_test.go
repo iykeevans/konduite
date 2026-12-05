@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -29,6 +30,7 @@ type fakeRepo struct {
 	touched     []uuid.UUID
 	revocations []runtimes.Revocation
 	clock       time.Time
+	getErr      error
 }
 
 func newFakeRepo() *fakeRepo {
@@ -53,6 +55,9 @@ func (f *fakeRepo) Role(_ context.Context, workspaceID, userID uuid.UUID) (authz
 func (f *fakeRepo) Get(_ context.Context, id uuid.UUID) (runtimes.Runtime, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.getErr != nil {
+		return runtimes.Runtime{}, f.getErr
+	}
 	rt, ok := f.runtimes[id]
 	if !ok {
 		return runtimes.Runtime{}, runtimes.ErrNotFound
@@ -675,5 +680,86 @@ func TestCredentialActive(t *testing.T) {
 	}
 	if active, err = f.svc.Active(t.Context(), uuid.New()); err != nil || active {
 		t.Errorf("Active for an unknown runtime = %v, %v, want false", active, err)
+	}
+}
+
+func TestVerifyActive(t *testing.T) {
+	boom := errors.New("db down")
+	tests := []struct {
+		name     string
+		revoke   bool
+		dbErr    error
+		forged   bool
+		wantKind errs.Kind
+		wantErr  error
+	}{
+		{name: "active runtime passes"},
+		{name: "revoked runtime is unauthenticated", revoke: true, wantKind: errs.KindUnauthenticated},
+		{name: "forged token is unauthenticated", forged: true, wantKind: errs.KindUnauthenticated},
+		{name: "database error is not a rejection", dbErr: boom, wantErr: boom},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			reg, err := f.svc.Register(t.Context(), f.user, runtimes.RegisterInput{WorkspaceID: f.workspace, Name: "laptop"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			tok, err := f.svc.Exchange(t.Context(), reg.RefreshCredential)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.revoke {
+				if err := f.svc.RevokeRuntime(t.Context(), f.user, reg.RuntimeID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.repo.getErr = tt.dbErr
+			token := tok.Token
+			if tt.forged {
+				token = "not.a.token"
+			}
+			c, err := f.svc.VerifyActive(t.Context(), token)
+			switch {
+			case tt.wantErr != nil:
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("err = %v, want %v", err, tt.wantErr)
+				}
+				if _, ok := errs.As(err); ok {
+					t.Fatalf("err = %v, want a plain error so it maps to 500", err)
+				}
+			case tt.wantKind != "":
+				wantKind(t, err, tt.wantKind)
+			default:
+				if err != nil || c.RuntimeID != reg.RuntimeID || c.WorkspaceID != f.workspace {
+					t.Fatalf("claims = %+v, err = %v, want the runtime's own claims", c, err)
+				}
+			}
+		})
+	}
+}
+
+func TestVerifyActiveLeavesOtherRuntimesAloneAndRepeatRevokeStillWorks(t *testing.T) {
+	f := newFixture(t)
+	var regs [2]runtimes.Registration
+	var toks [2]runtimes.AccessToken
+	for i := range regs {
+		var err error
+		if regs[i], err = f.svc.Register(t.Context(), f.user, runtimes.RegisterInput{WorkspaceID: f.workspace, Name: "rt"}); err != nil {
+			t.Fatal(err)
+		}
+		if toks[i], err = f.svc.Exchange(t.Context(), regs[i].RefreshCredential); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if err := f.svc.RevokeRuntime(t.Context(), f.user, regs[0].RuntimeID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := f.svc.VerifyActive(t.Context(), toks[0].Token)
+	wantKind(t, err, errs.KindUnauthenticated)
+	if _, err := f.svc.VerifyActive(t.Context(), toks[1].Token); err != nil {
+		t.Fatalf("second runtime: %v", err)
 	}
 }
