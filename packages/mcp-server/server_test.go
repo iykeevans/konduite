@@ -302,7 +302,7 @@ func TestProposeDecisionAddsEachProposal(t *testing.T) {
 // decision so the agent can finish or resolve it instead of opening a twin.
 func TestProposeDecisionReportsADecisionLeftWithoutItsProposals(t *testing.T) {
 	var calls int
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls++
 		if calls == 1 {
 			w.WriteHeader(http.StatusCreated)
@@ -460,7 +460,8 @@ func TestStdioProtocol(t *testing.T) {
 		cancel()
 		_ = inW.Close()
 		select {
-		case <-done:
+		case err := <-done:
+			_ = err // Run returns the cancellation after the context ends
 		case <-time.After(5 * time.Second):
 			t.Error("server did not stop")
 		}
