@@ -167,12 +167,15 @@ func TestRetriedPostReturnsTheOriginalWithoutASecondEvent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, created, err := w.svc.Post(t.Context(), alice, c, messages.PostInput{IdempotencyKey: "k", Content: "two"})
+	again, created, err := w.svc.Post(t.Context(), alice, c, messages.PostInput{IdempotencyKey: "k", Content: "one"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if created || again.ID != first.ID || again.Content != "one" {
 		t.Errorf("retry = %+v (created %v), want the original", again, created)
+	}
+	if _, _, err := w.svc.Post(t.Context(), alice, c, messages.PostInput{IdempotencyKey: "k", Content: "two"}); errKind(err) != errs.KindIdempotencyKeyReused {
+		t.Errorf("retry with another body = %v, want idempotency_key_reused", err)
 	}
 	if n := len(w.events(t)); n != 1 || lastSeq(t, w.pool, c) != 1 {
 		t.Errorf("after a retry: %d events, last_seq %d; want 1 and 1", n, lastSeq(t, w.pool, c))

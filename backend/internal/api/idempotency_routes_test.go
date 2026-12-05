@@ -88,8 +88,8 @@ func TestOnlyCreateRoutesWithoutSecretsHonorIdempotencyKeys(t *testing.T) {
 
 	id := uuid.NewString()
 	tests := []struct {
-		path   string
-		opt_in bool
+		path  string
+		optIn bool
 	}{
 		{"/workspaces", true},
 		{"/workspaces/" + id + "/projects", true},
@@ -113,8 +113,8 @@ func TestOnlyCreateRoutesWithoutSecretsHonorIdempotencyKeys(t *testing.T) {
 			}
 			send()
 			replayed := send().Header().Get(idempotency.ReplayedHeader) == "true"
-			if replayed != tt.opt_in {
-				t.Errorf("replayed = %v, want %v", replayed, tt.opt_in)
+			if replayed != tt.optIn {
+				t.Errorf("replayed = %v, want %v", replayed, tt.optIn)
 			}
 		})
 	}
