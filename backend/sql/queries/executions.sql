@@ -11,6 +11,26 @@ WHERE message_id = @message_id AND agent_id = @agent_id;
 -- name: GetAgentExecution :one
 SELECT * FROM agent_executions WHERE id = @id;
 
+-- Project runs are visible to the viewer only where authz allows project.view:
+-- workspace owner/admin, or any project_members row. Keep this in step with
+-- ListConversations and authz.projectAllowed.
+-- name: ListAgentExecutions :many
+SELECT x.* FROM agent_executions x
+WHERE x.workspace_id = @workspace_id
+  AND (sqlc.narg(project_id)::uuid IS NULL OR x.project_id = sqlc.narg(project_id)::uuid)
+  AND (sqlc.narg(agent_id)::uuid IS NULL OR x.agent_id = sqlc.narg(agent_id)::uuid)
+  AND (sqlc.narg(status)::text IS NULL OR x.status = sqlc.narg(status)::text)
+  AND (x.project_id IS NULL
+       OR EXISTS (SELECT 1 FROM workspace_members wm
+                  WHERE wm.workspace_id = x.workspace_id AND wm.user_id = @viewer_id
+                    AND wm.role IN ('owner', 'admin'))
+       OR EXISTS (SELECT 1 FROM project_members pm
+                  WHERE pm.project_id = x.project_id AND pm.user_id = @viewer_id))
+  AND (sqlc.narg(after_created_at)::timestamptz IS NULL
+       OR (x.created_at, x.id) < (sqlc.narg(after_created_at)::timestamptz, sqlc.narg(after_id)::uuid))
+ORDER BY x.created_at DESC, x.id DESC
+LIMIT @row_limit;
+
 -- name: GetAgentExecutionForUpdate :one
 SELECT * FROM agent_executions WHERE id = @id FOR UPDATE;
 

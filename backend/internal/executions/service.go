@@ -190,6 +190,33 @@ func (s *Service) Get(ctx context.Context, p auth.Principal, id uuid.UUID) (Exec
 	return e, receipt, nil
 }
 
+// List returns a page of the workspace's executions, newest first. A caller
+// who is not a workspace member gets 404, and project runs the caller may not
+// view are left out by the query.
+func (s *Service) List(ctx context.Context, p auth.Principal, in ListInput) (Page, error) {
+	if err := s.az.Can(ctx, p, authz.ActionViewConversations, authz.Workspace(in.WorkspaceID)); err != nil {
+		return Page{}, err
+	}
+	if in.ProjectID != nil {
+		if err := s.az.Can(ctx, p, authz.ActionViewProject, authz.Resource{WorkspaceID: in.WorkspaceID, ProjectID: *in.ProjectID}); err != nil {
+			return Page{}, err
+		}
+	}
+	items, err := s.repo.List(ctx, ListFilter{
+		WorkspaceID: in.WorkspaceID, ProjectID: in.ProjectID, AgentID: in.AgentID, Status: in.Status,
+		ViewerID: p.ID, After: in.After, Limit: in.Limit + 1,
+	})
+	if err != nil {
+		return Page{}, err
+	}
+	if len(items) <= in.Limit {
+		return Page{Items: items}, nil
+	}
+	items = items[:in.Limit]
+	last := items[len(items)-1]
+	return Page{Items: items, Next: &Position{CreatedAt: last.CreatedAt, ID: last.ID}}, nil
+}
+
 // Events returns a page of the execution's status history if p may read its
 // conversation.
 func (s *Service) Events(ctx context.Context, p auth.Principal, id uuid.UUID, afterSeq int32, limit int) ([]Event, error) {
@@ -201,8 +228,7 @@ func (s *Service) Events(ctx context.Context, p auth.Principal, id uuid.UUID, af
 
 // Cancel ends an execution that has not finished. Cancelling one that is
 // already cancelled returns it unchanged; one that succeeded or failed gets
-// 409. The runtime is not told yet: stopping a running adapter is the
-// runtime's half of ADP-006.
+// 409.
 func (s *Service) Cancel(ctx context.Context, p auth.Principal, id uuid.UUID) (Execution, error) {
 	e, err := s.repo.Get(ctx, id)
 	if err != nil {

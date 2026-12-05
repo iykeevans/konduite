@@ -85,6 +85,26 @@ func TestApplyStatusDrivesTheRunAcksAndCountsOnce(t *testing.T) {
 	}
 }
 
+func TestApplyStatusCountsAFailedReportOnce(t *testing.T) {
+	r := sdkmetric.NewManualReader()
+	f := newFixtureWith(t, "contribute", WithMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(r))))
+	f.repo.runtime = uuid.New()
+	f.repo.mode, f.repo.runtimeMode = ModeAuto, ModeAuto
+	run := f.start(t)
+	failed := statusFrame(t, f.messageID, f.agentID, contracts.ExecutionStatusStatusFailed)
+	for i := range 2 {
+		if _, err := f.svc.ApplyStatus(context.Background(), f.repo.runtime, failed); err != nil {
+			t.Fatalf("report %d: %v", i, err)
+		}
+	}
+	if got := f.repo.rows[run.ID].Status; got != StatusFailed {
+		t.Fatalf("status = %s, want failed", got)
+	}
+	if got := seriesCount(t, r, "konduite.execution.completed", map[string]string{"provider": "claude", "state": "failed"}); got != 1 {
+		t.Fatalf("completed(failed) = %d, want 1 despite the resent report", got)
+	}
+}
+
 func TestApplyStatusAcksAReportForNoRunAndRejectsABadPayload(t *testing.T) {
 	f := newFixtureWith(t, "contribute")
 	f.repo.runtime = uuid.New()

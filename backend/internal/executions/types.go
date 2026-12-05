@@ -90,6 +90,40 @@ type StatusReport struct {
 	Changed   bool
 }
 
+// Position is a keyset cursor into the newest-first execution list.
+type Position struct {
+	CreatedAt time.Time `json:"created_at"`
+	ID        uuid.UUID `json:"id"`
+}
+
+// ListFilter selects executions a viewer may see. Limit is the row count to
+// fetch, one more than the page size.
+type ListFilter struct {
+	WorkspaceID uuid.UUID
+	ProjectID   *uuid.UUID
+	AgentID     *uuid.UUID
+	Status      *Status
+	ViewerID    uuid.UUID
+	After       *Position
+	Limit       int
+}
+
+// ListInput is a workspace execution list request.
+type ListInput struct {
+	WorkspaceID uuid.UUID
+	ProjectID   *uuid.UUID
+	AgentID     *uuid.UUID
+	Status      *Status
+	After       *Position
+	Limit       int
+}
+
+// Page is one page of executions. Next is nil on the last page.
+type Page struct {
+	Items []Execution
+	Next  *Position
+}
+
 // Repository stores executions. Every write that changes status also writes
 // its history row and its outbox event in the same transaction.
 type Repository interface {
@@ -97,6 +131,10 @@ type Repository interface {
 	// and agent with created false. A new execution gets its creation event.
 	Start(ctx context.Context, n NewExecution) (e Execution, created bool, err error)
 	Get(ctx context.Context, id uuid.UUID) (Execution, error)
+	// List returns up to f.Limit executions of the workspace, newest first,
+	// leaving out project runs the viewer is not a member of (owners and
+	// admins see every project).
+	List(ctx context.Context, f ListFilter) ([]Execution, error)
 	// Transition moves the execution to to. from is the status it had before
 	// the call. changed is false, and nothing is written, when it already has
 	// that status.
