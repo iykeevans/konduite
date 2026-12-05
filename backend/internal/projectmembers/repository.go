@@ -2,7 +2,6 @@ package projectmembers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"slices"
 	"time"
@@ -12,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	auditlog "github.com/iykeevans/konduite/backend/internal/audit"
 	"github.com/iykeevans/konduite/backend/internal/authz"
 	"github.com/iykeevans/konduite/backend/internal/platform/db"
 	"github.com/iykeevans/konduite/backend/internal/store"
@@ -174,18 +174,9 @@ func (r postgresRepository) Remove(ctx context.Context, c Change) error {
 }
 
 func audit(ctx context.Context, q *store.Queries, workspaceID uuid.UUID, c Change, action string, metadata any) error {
-	meta, err := json.Marshal(metadata)
-	if err != nil {
-		return err
-	}
-	return q.InsertAuditLog(ctx, store.InsertAuditLogParams{
-		WorkspaceID:  &workspaceID,
-		ActorType:    "user",
-		ActorID:      &c.ActorID,
-		Action:       action,
-		ResourceType: "project",
-		ResourceID:   &c.ProjectID,
-		Metadata:     meta,
+	return auditlog.Write(ctx, q, auditlog.Entry{
+		WorkspaceID: workspaceID, Actor: auditlog.Actor{Type: auditlog.ActorUser, ID: c.ActorID},
+		Action: action, Resource: auditlog.Resource{Type: "project", ID: c.ProjectID}, Metadata: metadata,
 	})
 }
 

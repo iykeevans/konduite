@@ -513,6 +513,43 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/workspaces/{workspaceId}/audit-logs:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceId"
+    get:
+      summary: List a workspace's audit log, newest first.
+      description: |
+        Owners and admins only. Rows are append-only and kept indefinitely.
+        Metadata holds ids and changed field names, never message, task or
+        decision text. Sign-in and failed authorization checks are not logged.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - { name: action, in: query, schema: { type: string }, description: "Exact action, for example task.created." }
+        - { name: actor_id, in: query, schema: { type: string, format: uuid } }
+        - { name: resource_type, in: query, schema: { type: string } }
+        - { name: resource_id, in: query, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: One page of audit log entries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/AuditLog" }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/WorkspaceNotFound"
+        "422":
+          $ref: "#/components/responses/Invalid"
   /api/v1/workspaces/{workspaceId}/members:
     parameters:
       - $ref: "#/components/parameters/WorkspaceId"
@@ -1280,6 +1317,125 @@ paths:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
         "409":
           description: The removal would leave the project without a maintainer.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /api/v1/projects/{projectId}/agents:
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      summary: List the agents that have access to a project, ordered by grant time.
+      description: |
+        Anyone who can view the project may list its agents.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of agent grants.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/ProjectAgent" }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/ProjectNotFound"
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /api/v1/projects/{projectId}/agents/{agentId}:
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: agentId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    put:
+      summary: Give an agent exactly the listed permissions in the project.
+      description: |
+        Project maintainers and workspace owners/admins may grant. The agent
+        must belong to the project's workspace (422 otherwise). An agent can
+        hold only `project.view` and `project.contribute`. The owner of the
+        agent's runtime cannot grant unless they also maintain the project.
+        201 when the grant is new, 200 when it replaces an existing one.
+        Writes a `project.agent_granted` or
+        `project.agent_permissions_changed` audit log entry and enqueues an
+        `agent.access.granted` event in the same transaction; replacing a
+        grant with the permissions it already has writes neither.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [permissions]
+              properties:
+                permissions:
+                  type: array
+                  minItems: 1
+                  items: { $ref: "#/components/schemas/AgentPermission" }
+      responses:
+        "200":
+          description: The replaced grant.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/ProjectAgent" }
+        "201":
+          description: The new grant.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/ProjectAgent" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The caller can view the project but cannot manage its agents.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "404":
+          $ref: "#/components/responses/ProjectNotFound"
+        "422":
+          $ref: "#/components/responses/Invalid"
+    delete:
+      summary: Remove an agent's access to the project.
+      description: |
+        Project maintainers and workspace owners/admins may revoke, and so
+        may the owner of the agent's runtime while they are a member of the
+        workspace. Revoking access the agent does not have is a 204. A real
+        revoke writes a `project.agent_revoked` audit log entry and enqueues
+        an `agent.access.revoked` event in the same transaction.
+      responses:
+        "204":
+          description: The agent has no access to the project.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The caller can view the project but cannot manage its agents.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "404":
+          description: The project is not visible to the caller, or the agent is not in its workspace.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
@@ -2985,6 +3141,18 @@ components:
     Role:
       type: string
       enum: [owner, admin, developer, project_manager]
+    AuditLog:
+      type: object
+      required: [id, actor_type, actor_id, action, resource_type, resource_id, metadata, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        actor_type: { type: string, enum: [user, agent, runtime, integration, system] }
+        actor_id: { type: [string, "null"], format: uuid }
+        action: { type: string }
+        resource_type: { type: string }
+        resource_id: { type: [string, "null"], format: uuid }
+        metadata: { type: object, additionalProperties: true }
+        created_at: { type: string, format: date-time }
     Member:
       type: object
       required: [user_id, role, email, joined_at]
@@ -3009,6 +3177,25 @@ components:
           description: The email the user joined the workspace with; null for memberships created before it was recorded.
         workspace_role: { $ref: "#/components/schemas/Role" }
         joined_at: { type: string, format: date-time, description: When the user joined the project. }
+    AgentPermission:
+      type: string
+      enum: [project.view, project.contribute]
+    ProjectAgent:
+      type: object
+      required: [agent_id, project_id, runtime_id, provider, name, display_name, permissions, granted_by, granted_at, updated_at]
+      properties:
+        agent_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        runtime_id: { type: string, format: uuid }
+        provider: { type: string }
+        name: { type: string }
+        display_name: { type: [string, "null"] }
+        permissions:
+          type: array
+          items: { $ref: "#/components/schemas/AgentPermission" }
+        granted_by: { type: string, format: uuid }
+        granted_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     ActivityItem:
       type: object
       required: [id, kind, occurred_at, actor, resource, details]

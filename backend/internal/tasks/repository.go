@@ -2,7 +2,6 @@ package tasks
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"time"
 
@@ -10,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	auditlog "github.com/iykeevans/konduite/backend/internal/audit"
 	"github.com/iykeevans/konduite/backend/internal/authz"
 	"github.com/iykeevans/konduite/backend/internal/events"
 	"github.com/iykeevans/konduite/backend/internal/platform/db"
@@ -54,7 +54,7 @@ func (r postgresRepository) Create(ctx context.Context, n NewTask) (Task, error)
 			return err
 		}
 		task = fromRow(row)
-		if err := audit(ctx, q, task, n.CreatorID, actionCreated, map[string]string{"title": task.Title}); err != nil {
+		if err := audit(ctx, q, task, n.CreatorID, actionCreated, map[string]any{"project_id": task.ProjectID}); err != nil {
 			return err
 		}
 		if _, err := events.Enqueue(ctx, q, CreatedEvent(task)); err != nil {
@@ -157,7 +157,7 @@ func (r postgresRepository) Update(ctx context.Context, id, actorID uuid.UUID, i
 			return err
 		}
 		task = fromRow(row)
-		if err := audit(ctx, q, task, actorID, actionUpdated, map[string]any{"changes": changes}); err != nil {
+		if err := audit(ctx, q, task, actorID, actionUpdated, map[string]any{"fields": changed}); err != nil {
 			return err
 		}
 		if _, err := events.Enqueue(ctx, q, UpdatedEvent(task, changed)); err != nil {
@@ -244,18 +244,9 @@ func assigneeString(a *Assignee) string {
 }
 
 func audit(ctx context.Context, q *store.Queries, t Task, actorID uuid.UUID, action string, metadata any) error {
-	meta, err := json.Marshal(metadata)
-	if err != nil {
-		return err
-	}
-	return q.InsertAuditLog(ctx, store.InsertAuditLogParams{
-		WorkspaceID:  &t.WorkspaceID,
-		ActorType:    "user",
-		ActorID:      &actorID,
-		Action:       action,
-		ResourceType: "task",
-		ResourceID:   &t.ID,
-		Metadata:     meta,
+	return auditlog.Write(ctx, q, auditlog.Entry{
+		WorkspaceID: t.WorkspaceID, Actor: auditlog.Actor{Type: auditlog.ActorUser, ID: actorID},
+		Action: action, Resource: auditlog.Resource{Type: "task", ID: t.ID}, Metadata: metadata,
 	})
 }
 

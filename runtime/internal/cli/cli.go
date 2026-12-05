@@ -70,6 +70,7 @@ func New(opts Options) *cobra.Command {
 		newStatusCmd(configPath, client),
 		newAgentsCmd(configPath, client),
 		newSessionsCmd(configPath, client),
+		newStartCmd(configPath, client, opts.Getenv, opts.Version),
 	)
 	return root
 }

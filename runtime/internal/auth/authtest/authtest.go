@@ -183,6 +183,7 @@ type Server struct {
 	RuntimeID   string
 	Credential  string
 
+	mux      *http.ServeMux
 	mu       sync.Mutex
 	names    []string
 	revoked  []string
@@ -252,6 +253,7 @@ func NewServer(t *testing.T, userToken string) *Server {
 		Credential:  "krt_" + random() + random(),
 	}
 	mux := http.NewServeMux()
+	s.mux = mux
 	mux.HandleFunc("POST /api/v1/runtimes/register", s.register)
 	mux.HandleFunc("POST /v1/runtime/revoke", s.revoke)
 	mux.HandleFunc("POST /v1/runtime/token", s.token)
@@ -268,6 +270,10 @@ func NewServer(t *testing.T, userToken string) *Server {
 	t.Cleanup(s.Close)
 	return s
 }
+
+// HandleFunc adds a route to the fake, for endpoints a test supplies itself
+// such as the runtime WebSocket. Call it before the first request.
+func (s *Server) HandleFunc(pattern string, h http.HandlerFunc) { s.mux.HandleFunc(pattern, h) }
 
 // Registered returns the names of the runtimes registered so far.
 func (s *Server) Registered() []string {

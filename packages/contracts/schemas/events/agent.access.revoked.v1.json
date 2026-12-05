@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/iykeevans/konduite/packages/contracts/schemas/events/agent.access.revoked.v1.json",
+  "title": "AgentAccessRevoked",
+  "description": "An agent's access to a project was removed. Carries ids only.",
+  "type": "object",
+  "required": ["agent_id", "project_id", "revoked_by"],
+  "additionalProperties": false,
+  "properties": {
+    "agent_id": { "type": "string", "format": "uuid" },
+    "project_id": { "type": "string", "format": "uuid" },
+    "revoked_by": { "type": "string", "format": "uuid" }
+  }
+}

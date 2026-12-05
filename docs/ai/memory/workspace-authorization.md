@@ -3,7 +3,7 @@ name: workspace-authorization
 description: "How authz.Can decides for workspaces and projects, how workspace and project roles combine, the agent grants hook, and why non-members get 404: read before writing any handler or worker that touches workspace or project data"
 metadata:
   type: project
-  modified: 2026-11-20
+  modified: 2026-12-05
 ---
 
 # Workspace and project authorization
@@ -47,5 +47,10 @@ Decided in SEC-001 (#24) and SEC-002 (#25), 2026-11-19. Code: `backend/internal/
 - Get of a hidden one returns the same `conversation not found` 404 as a missing one, including when authz said 403.
 - The list filters in SQL (`ListConversations`: owner/admin or any `project_members` row), not by calling `Can` per row. That duplicates the `project.view` rule, so `TestPostgresRepositoryListsProjectConversationsOnlyToWhoeverAuthzLetsViewTheProject` cross-checks the SQL against `authz.Can` for every role combination; update both together.
 - **Participants** (`POST /conversations/{id}/participants`, `DELETE .../{type}/{participant_id}`) need the right to contribute to the conversation: any member for a workspace-wide one (`workspace.conversations.create`), `project.contribute` for a project one. A user participant must pass `Can` for reading the conversation; agents and runtimes must be in its workspace. Both calls are idempotent (re-add is 200, removing a non-participant is 204).
+
+## Agent grants hook (AGENT-005, 2026-12-05)
+
+- `auth.KindAgent` is the one constant for the agent principal kind. `newAuthorizer` registers `WithGrants(auth.KindAgent, authz.StoreGrants(q))`, backed by `agent_project_access`; `cmd/api/main_test.go` fails if the hook is dropped.
+- `Grants.ProjectGrant` returns `ProjectGrant{WorkspaceID, Actions}`. `canProjectByGrant` applies the same workspace check as the user path: a `Resource` whose `WorkspaceID` differs from the grant's is 404 (it used to be ignored). Agents still get 404 for Workspace resources and 403 for any action outside their grant.
 
 Related: [[api-envelope-and-error-mapping]], [[user-ids-have-no-auth-fk]]
