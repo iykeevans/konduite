@@ -16,7 +16,7 @@ const lateType = "test.late"
 // callbacks run was handed, so a test decides when the work finishes.
 type lateRig struct {
 	*rig
-	mu      sync.Mutex
+	smu     sync.Mutex
 	started []func()
 	passed  []string
 }
@@ -40,8 +40,8 @@ func (r *rig) late(t *testing.T) (*lateRig, connection.Handler) {
 	lr := &lateRig{rig: r}
 	h := r.in.AckAfter(map[string]bool{lateType: true}, r.sendAck,
 		func(_ context.Context, _ contracts.Frame, done func()) error {
-			lr.mu.Lock()
-			defer lr.mu.Unlock()
+			lr.smu.Lock()
+			defer lr.smu.Unlock()
 			lr.started = append(lr.started, done)
 			return nil
 		},
@@ -52,17 +52,17 @@ func (r *rig) late(t *testing.T) (*lateRig, connection.Handler) {
 	return lr, h
 }
 
-func (lr *lateRig) finish(i int) {
-	lr.mu.Lock()
-	done := lr.started[i]
-	lr.mu.Unlock()
+func (lr *lateRig) finish() {
+	lr.smu.Lock()
+	done := lr.started[0]
+	lr.smu.Unlock()
 	done()
 }
 
 func (lr *lateRig) ackCount() int {
-	lr.rig.mu.Lock()
-	defer lr.rig.mu.Unlock()
-	return len(lr.rig.acks)
+	lr.mu.Lock()
+	defer lr.mu.Unlock()
+	return len(lr.acks)
 }
 
 func TestAckAfterAcksOnlyOnceTheWorkIsDone(t *testing.T) {
@@ -79,7 +79,7 @@ func TestAckAfterAcksOnlyOnceTheWorkIsDone(t *testing.T) {
 		t.Fatalf("pending=%v, want the unfinished frame", pending)
 	}
 
-	lr.finish(0)
+	lr.finish()
 	if lr.ackCount() != 1 || r.acks[0] != "c1" {
 		t.Fatalf("acks=%v, want c1 acked after done", r.acks)
 	}
@@ -107,7 +107,7 @@ func TestAckAfterCrashBeforeDoneRunsAgainOnResend(t *testing.T) {
 	if len(lr2.started) != 1 {
 		t.Fatalf("resend started %d times, want the work applied again", len(lr2.started))
 	}
-	lr2.finish(0)
+	lr2.finish()
 	if lr2.ackCount() != 1 {
 		t.Fatalf("acks=%v, want one ack after the resent work finished", r.acks)
 	}
@@ -119,7 +119,7 @@ func TestAckAfterResendOfFinishedFrameIsReackedNotRerun(t *testing.T) {
 	if err := h(context.Background(), frame("c1", lateType)); err != nil {
 		t.Fatal(err)
 	}
-	lr.finish(0)
+	lr.finish()
 	if err := h(context.Background(), frame("c1", lateType)); err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestAckAfterFailedAckSendStillMarksDone(t *testing.T) {
 	r.mu.Lock()
 	r.sendErr = context.Canceled
 	r.mu.Unlock()
-	lr.finish(0)
+	lr.finish()
 	r.mu.Lock()
 	r.sendErr = nil
 	r.mu.Unlock()
