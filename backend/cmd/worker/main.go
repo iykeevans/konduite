@@ -17,6 +17,7 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/outbox"
 	"github.com/iykeevans/konduite/backend/internal/platform/config"
 	"github.com/iykeevans/konduite/backend/internal/platform/db"
+	"github.com/iykeevans/konduite/backend/internal/platform/idempotency"
 	"github.com/iykeevans/konduite/backend/internal/platform/log"
 	"github.com/iykeevans/konduite/backend/internal/platform/metrics"
 	"github.com/iykeevans/konduite/backend/internal/platform/nats"
@@ -102,6 +103,13 @@ func run() error {
 
 	deliverySweeper := deliveries.NewSweeper(pool, deliveries.SweepConfig(cfg.DeliverySweep), slog.Default())
 	if err := reg.Add("delivery-sweeper", deliverySweeper.RunEvery); err != nil {
+		return err
+	}
+
+	idemStore := idempotency.NewPostgresStore(pool)
+	if err := reg.Add("idempotency-pruner", func(ctx context.Context) error {
+		return idempotency.RunPruner(ctx, idemStore, idempotency.PruneInterval, slog.Default())
+	}); err != nil {
 		return err
 	}
 

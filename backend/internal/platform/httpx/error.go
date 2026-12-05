@@ -13,6 +13,8 @@ var statusByKind = map[errs.Kind]int{
 	errs.KindUnauthenticated: http.StatusUnauthorized,
 	errs.KindForbidden:       http.StatusForbidden,
 	errs.KindConflict:        http.StatusConflict,
+
+	errs.KindIdempotencyKeyReused: http.StatusUnprocessableEntity,
 }
 
 // Error writes err as an error envelope. Domain errors (package errs) keep

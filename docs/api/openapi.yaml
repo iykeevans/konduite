@@ -343,6 +343,44 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "404":
           $ref: "#/components/responses/AgentNotFound"
+  /api/v1/agents/{agentID}/sessions:
+    parameters:
+      - { name: agentID, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      summary: List an agent's session records, most recent activity first.
+      description: |
+        Sessions are reported by the agent's runtime (`runtime.session.discovered`
+        and `runtime.session.updated`). Any member of the agent's workspace may
+        read them. `title` and `provider_session_id` come from local provider
+        files and may contain prompt text: treat them as untrusted display text.
+        `project_id` and `conversation_id` are set only by the server and are
+        null until sessions are mapped to projects.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of sessions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/AgentSession" }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/AgentNotFound"
+        "422":
+          description: A bad limit or cursor (details.fields).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /api/v1/workspaces:
     post:
       summary: Create a workspace. The caller becomes its owner.
@@ -350,6 +388,17 @@ paths:
         Any signed-in user may create a workspace. The workspace, the
         caller's owner membership and a `workspace.created` audit log entry
         are written in one transaction.
+
+        Send an `Idempotency-Key` header to make the request safe to retry: a
+        repeat with the same key and the same request from the same caller
+        returns the stored response with `Idempotent-Replayed: true` and creates
+        nothing. The same key with a different method, path, query or body is
+        422 `idempotency_key_reused`. A duplicate that arrives while the first is
+        still running is 409 `idempotency_in_progress` with `Retry-After`. 5xx
+        responses are not stored, so a retry runs again. Keys are remembered for
+        24 hours.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -475,6 +524,43 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/workspaces/{workspaceId}/audit-logs:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceId"
+    get:
+      summary: List a workspace's audit log, newest first.
+      description: |
+        Owners and admins only. Rows are append-only and kept indefinitely.
+        Metadata holds ids and changed field names, never message, task or
+        decision text. Sign-in and failed authorization checks are not logged.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - { name: action, in: query, schema: { type: string }, description: "Exact action, for example task.created." }
+        - { name: actor_id, in: query, schema: { type: string, format: uuid } }
+        - { name: resource_type, in: query, schema: { type: string } }
+        - { name: resource_id, in: query, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: One page of audit log entries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/AuditLog" }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/WorkspaceNotFound"
+        "422":
+          $ref: "#/components/responses/Invalid"
   /api/v1/workspaces/{workspaceId}/members:
     parameters:
       - $ref: "#/components/parameters/WorkspaceId"
@@ -741,6 +827,17 @@ paths:
         developers get 403. The project, the caller's `maintainer`
         project membership and a `project.created` audit log entry are
         written in one transaction.
+
+        Send an `Idempotency-Key` header to make the request safe to retry: a
+        repeat with the same key and the same request from the same caller
+        returns the stored response with `Idempotent-Replayed: true` and creates
+        nothing. The same key with a different method, path, query or body is
+        422 `idempotency_key_reused`. A duplicate that arrives while the first is
+        still running is 409 `idempotency_in_progress` with `Retry-After`. 5xx
+        responses are not stored, so a retry runs again. Keys are remembered for
+        24 hours.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -904,6 +1001,17 @@ paths:
         project, else 422 on `assignee`. An assignee adds a `task.assigned`
         outbox event in the same transaction, and a user assignee other than
         the caller gets a `task_assigned` notification.
+
+        Send an `Idempotency-Key` header to make the request safe to retry: a
+        repeat with the same key and the same request from the same caller
+        returns the stored response with `Idempotent-Replayed: true` and creates
+        nothing. The same key with a different method, path, query or body is
+        422 `idempotency_key_reused`. A duplicate that arrives while the first is
+        still running is 409 `idempotency_in_progress` with `Retry-After`. 5xx
+        responses are not stored, so a retry runs again. Keys are remembered for
+        24 hours.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -1245,6 +1353,125 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /api/v1/projects/{projectId}/agents:
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      summary: List the agents that have access to a project, ordered by grant time.
+      description: |
+        Anyone who can view the project may list its agents.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of agent grants.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/ProjectAgent" }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/ProjectNotFound"
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /api/v1/projects/{projectId}/agents/{agentId}:
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: agentId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    put:
+      summary: Give an agent exactly the listed permissions in the project.
+      description: |
+        Project maintainers and workspace owners/admins may grant. The agent
+        must belong to the project's workspace (422 otherwise). An agent can
+        hold only `project.view` and `project.contribute`. The owner of the
+        agent's runtime cannot grant unless they also maintain the project.
+        201 when the grant is new, 200 when it replaces an existing one.
+        Writes a `project.agent_granted` or
+        `project.agent_permissions_changed` audit log entry and enqueues an
+        `agent.access.granted` event in the same transaction; replacing a
+        grant with the permissions it already has writes neither.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [permissions]
+              properties:
+                permissions:
+                  type: array
+                  minItems: 1
+                  items: { $ref: "#/components/schemas/AgentPermission" }
+      responses:
+        "200":
+          description: The replaced grant.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/ProjectAgent" }
+        "201":
+          description: The new grant.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/ProjectAgent" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The caller can view the project but cannot manage its agents.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "404":
+          $ref: "#/components/responses/ProjectNotFound"
+        "422":
+          $ref: "#/components/responses/Invalid"
+    delete:
+      summary: Remove an agent's access to the project.
+      description: |
+        Project maintainers and workspace owners/admins may revoke, and so
+        may the owner of the agent's runtime while they are a member of the
+        workspace. Revoking access the agent does not have is a 204. A real
+        revoke writes a `project.agent_revoked` audit log entry and enqueues
+        an `agent.access.revoked` event in the same transaction.
+      responses:
+        "204":
+          description: The agent has no access to the project.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The caller can view the project but cannot manage its agents.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "404":
+          description: The project is not visible to the caller, or the agent is not in its workspace.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
   /api/v1/notifications:
     get:
       summary: List the caller's notifications in a workspace, newest first.
@@ -1362,6 +1589,17 @@ paths:
         owner/admin, or project maintainer/contributor). The caller becomes
         `created_by` and the first participant (type `user`). Non-members get
         404 as if the workspace did not exist.
+
+        Send an `Idempotency-Key` header to make the request safe to retry: a
+        repeat with the same key and the same request from the same caller
+        returns the stored response with `Idempotent-Replayed: true` and creates
+        nothing. The same key with a different method, path, query or body is
+        422 `idempotency_key_reused`. A duplicate that arrives while the first is
+        still running is 409 `idempotency_in_progress` with `Retry-After`. 5xx
+        responses are not stored, so a retry runs again. Keys are remembered for
+        24 hours.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -1578,8 +1816,9 @@ paths:
 
         Send an `Idempotency-Key` header to make the request safe to retry: a
         repeat with the same key from the same caller in the same conversation
-        returns 200 with the original message, unchanged even if the body
-        differs, and uses no sequence number. Without the header the server
+        returns 200 with the original message and uses no sequence number. The
+        same key with a different content, message_type, parent_id or metadata
+        is 422 `idempotency_key_reused`. Without the header the server
         generates a key, so a retried request creates a second message.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
@@ -1959,6 +2198,40 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/runtime/sessions:
+    get:
+      summary: List the sessions on the token's own runtime, most recent activity first.
+      description: Used by `agenthub sessions list`. Sees only this runtime's agents' sessions.
+      security:
+        - runtimeAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of sessions, each with its agent's provider and name.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/RuntimeAgentSession" }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+        "401":
+          description: Missing, malformed, expired, revoked or foreign access token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: A bad limit or cursor (details.fields).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /api/v1/projects/{projectId}/blockers:
     parameters:
       - name: projectId
@@ -1974,6 +2247,17 @@ paths:
         caller; the body cannot name another actor. A blocker, its
         `blocker.raised` audit entry and a `blocker.created` outbox event are
         written in one transaction. The event carries ids only, not the text.
+
+        Send an `Idempotency-Key` header to make the request safe to retry: a
+        repeat with the same key and the same request from the same caller
+        returns the stored response with `Idempotent-Replayed: true` and creates
+        nothing. The same key with a different method, path, query or body is
+        422 `idempotency_key_reused`. A duplicate that arrives while the first is
+        still running is 409 `idempotency_in_progress` with `Retry-After`. 5xx
+        responses are not stored, so a retry runs again. Keys are remembered for
+        24 hours.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -2113,6 +2397,17 @@ paths:
         `created` history entry and a `decision.created` outbox event are
         written in one transaction. Callers who cannot view the project get
         404; viewers get 403.
+
+        Send an `Idempotency-Key` header to make the request safe to retry: a
+        repeat with the same key and the same request from the same caller
+        returns the stored response with `Idempotent-Replayed: true` and creates
+        nothing. The same key with a different method, path, query or body is
+        422 `idempotency_key_reused`. A duplicate that arrives while the first is
+        still running is 409 `idempotency_in_progress` with `Retry-After`. 5xx
+        responses are not stored, so a retry runs again. Keys are remembered for
+        24 hours.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -2211,6 +2506,17 @@ paths:
         Needs `project.contribute` on the decision's project. Proposing to a
         resolved decision is 409. A `proposal_added` history entry is written
         in the same transaction.
+
+        Send an `Idempotency-Key` header to make the request safe to retry: a
+        repeat with the same key and the same request from the same caller
+        returns the stored response with `Idempotent-Replayed: true` and creates
+        nothing. The same key with a different method, path, query or body is
+        422 `idempotency_key_reused`. A duplicate that arrives while the first is
+        still running is 409 `idempotency_in_progress` with `Retry-After`. 5xx
+        responses are not stored, so a retry runs again. Keys are remembered for
+        24 hours.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -2645,6 +2951,11 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
   parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      description: Client-chosen key (a UUID is a good choice), scoped to the caller, remembered for 24 hours.
+      schema: { type: string, minLength: 1, maxLength: 255 }
     WorkspaceId:
       name: workspaceId
       in: path
@@ -2824,6 +3135,29 @@ components:
         last_active_at: { type: [string, "null"], format: date-time, description: When the agent last sent a message; null if it never has. }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    AgentSession:
+      type: object
+      required: [id, agent_id, runtime_id, provider_session_id, status, title, project_id, conversation_id, started_at, last_activity_at, ended_at]
+      properties:
+        id: { type: string, format: uuid }
+        agent_id: { type: string, format: uuid }
+        runtime_id: { type: string, format: uuid }
+        provider_session_id: { type: string, maxLength: 256, description: "The provider's own id. May contain prompt text." }
+        status: { type: string, enum: [active, idle, ended], description: "ended is final." }
+        title: { type: [string, "null"], maxLength: 200, description: May contain prompt text. }
+        project_id: { type: [string, "null"], format: uuid, description: Set only by the server. }
+        conversation_id: { type: [string, "null"], format: uuid, description: Set only by the server. }
+        started_at: { type: string, format: date-time }
+        last_activity_at: { type: string, format: date-time }
+        ended_at: { type: [string, "null"], format: date-time }
+    RuntimeAgentSession:
+      allOf:
+        - $ref: "#/components/schemas/AgentSession"
+        - type: object
+          required: [agent_provider, agent_name]
+          properties:
+            agent_provider: { type: string }
+            agent_name: { type: string }
     AgentEnvelope:
       type: object
       required: [data]
@@ -2890,6 +3224,18 @@ components:
     Role:
       type: string
       enum: [owner, admin, developer, project_manager]
+    AuditLog:
+      type: object
+      required: [id, actor_type, actor_id, action, resource_type, resource_id, metadata, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        actor_type: { type: string, enum: [user, agent, runtime, integration, system] }
+        actor_id: { type: [string, "null"], format: uuid }
+        action: { type: string }
+        resource_type: { type: string }
+        resource_id: { type: [string, "null"], format: uuid }
+        metadata: { type: object, additionalProperties: true }
+        created_at: { type: string, format: date-time }
     Member:
       type: object
       required: [user_id, role, email, joined_at]
@@ -2914,6 +3260,25 @@ components:
           description: The email the user joined the workspace with; null for memberships created before it was recorded.
         workspace_role: { $ref: "#/components/schemas/Role" }
         joined_at: { type: string, format: date-time, description: When the user joined the project. }
+    AgentPermission:
+      type: string
+      enum: [project.view, project.contribute]
+    ProjectAgent:
+      type: object
+      required: [agent_id, project_id, runtime_id, provider, name, display_name, permissions, granted_by, granted_at, updated_at]
+      properties:
+        agent_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        runtime_id: { type: string, format: uuid }
+        provider: { type: string }
+        name: { type: string }
+        display_name: { type: [string, "null"] }
+        permissions:
+          type: array
+          items: { $ref: "#/components/schemas/AgentPermission" }
+        granted_by: { type: string, format: uuid }
+        granted_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     ActivityItem:
       type: object
       required: [id, kind, occurred_at, actor, resource, details]
@@ -2971,10 +3336,11 @@ components:
           properties:
             code:
               type: string
-              enum: [not_found, invalid, unauthenticated, forbidden, conflict, unavailable, internal]
+              enum: [not_found, invalid, unauthenticated, forbidden, conflict, idempotency_key_reused, idempotency_in_progress, unavailable, internal]
               description: |
                 not_found 404, invalid 422, unauthenticated 401, forbidden 403,
-                conflict 409, unavailable 503, internal 500 (message is always generic).
+                conflict 409, idempotency_key_reused 422, idempotency_in_progress 409
+                (with Retry-After), unavailable 503, internal 500 (message is always generic).
             message: { type: string, description: Safe to show to API callers. }
             details:
               type: object

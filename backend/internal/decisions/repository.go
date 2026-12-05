@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	auditlog "github.com/iykeevans/konduite/backend/internal/audit"
 	"github.com/iykeevans/konduite/backend/internal/events"
 	"github.com/iykeevans/konduite/backend/internal/platform/db"
 	"github.com/iykeevans/konduite/backend/internal/store"
@@ -38,6 +39,9 @@ func (r postgresRepository) Create(ctx context.Context, n NewDecision) (Decision
 		}
 		d = fromRow(row)
 		if err := record(ctx, q, d.ID, ActionCreated, n.Actor, nil); err != nil {
+			return err
+		}
+		if err := auditDecision(ctx, q, d, n.Actor, auditlog.DecisionCreated); err != nil {
 			return err
 		}
 		_, err = events.Enqueue(ctx, q, createdEvent(d))
@@ -164,10 +168,21 @@ func (r postgresRepository) Resolve(ctx context.Context, res Resolution) (Decisi
 		if err := record(ctx, q, d.ID, string(res.Status), res.Actor, details); err != nil {
 			return err
 		}
+		if err := auditDecision(ctx, q, d, res.Actor, auditlog.DecisionResolved); err != nil {
+			return err
+		}
 		_, err = events.Enqueue(ctx, q, resolvedEvent(d))
 		return err
 	})
 	return d, translate(err)
+}
+
+func auditDecision(ctx context.Context, q *store.Queries, d Decision, a Actor, action string) error {
+	return auditlog.Write(ctx, q, auditlog.Entry{
+		WorkspaceID: d.WorkspaceID, Actor: auditlog.Actor{Type: a.Type, ID: a.ID},
+		Action: action, Resource: auditlog.Resource{Type: "decision", ID: d.ID},
+		Metadata: map[string]any{"project_id": d.ProjectID, "status": d.Status},
+	})
 }
 
 func record(ctx context.Context, q *store.Queries, decisionID uuid.UUID, action string, a Actor, details map[string]string) error {

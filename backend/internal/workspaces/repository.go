@@ -2,7 +2,6 @@ package workspaces
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 
 	"github.com/google/uuid"
@@ -10,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	auditlog "github.com/iykeevans/konduite/backend/internal/audit"
 	"github.com/iykeevans/konduite/backend/internal/authz"
 	"github.com/iykeevans/konduite/backend/internal/platform/db"
 	"github.com/iykeevans/konduite/backend/internal/store"
@@ -110,18 +110,9 @@ func (r postgresRepository) Update(ctx context.Context, id, actorID uuid.UUID, i
 }
 
 func audit(ctx context.Context, q *store.Queries, workspaceID, actorID uuid.UUID, action string, metadata any) error {
-	meta, err := json.Marshal(metadata)
-	if err != nil {
-		return err
-	}
-	return q.InsertAuditLog(ctx, store.InsertAuditLogParams{
-		WorkspaceID:  &workspaceID,
-		ActorType:    "user",
-		ActorID:      &actorID,
-		Action:       action,
-		ResourceType: "workspace",
-		ResourceID:   &workspaceID,
-		Metadata:     meta,
+	return auditlog.Write(ctx, q, auditlog.Entry{
+		WorkspaceID: workspaceID, Actor: auditlog.Actor{Type: auditlog.ActorUser, ID: actorID},
+		Action: action, Resource: auditlog.Resource{Type: "workspace", ID: workspaceID}, Metadata: metadata,
 	})
 }
 

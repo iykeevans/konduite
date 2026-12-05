@@ -14,6 +14,9 @@ const (
 	KindUnauthenticated Kind = "unauthenticated"
 	KindForbidden       Kind = "forbidden"
 	KindConflict        Kind = "conflict"
+	// KindIdempotencyKeyReused marks an Idempotency-Key that was already used
+	// with a different request.
+	KindIdempotencyKeyReused Kind = "idempotency_key_reused"
 )
 
 // Error is a domain error whose message is safe to show to API callers.
@@ -49,3 +52,8 @@ func Forbidden(msg string) error { return &Error{Kind: KindForbidden, Message: m
 
 // Conflict reports a clash with existing state.
 func Conflict(msg string) error { return &Error{Kind: KindConflict, Message: msg} }
+
+// IdempotencyKeyReused reports an Idempotency-Key reused for a different request.
+func IdempotencyKeyReused(msg string) error {
+	return &Error{Kind: KindIdempotencyKeyReused, Message: msg}
+}
