@@ -35,6 +35,7 @@ type Execution struct {
 	UpdatedAt      time.Time
 	StartedAt      *time.Time
 	FinishedAt     *time.Time
+	FailureReason  *FailureReason
 }
 
 // Event is one status change in an execution's history. From is nil for the
@@ -44,6 +45,7 @@ type Event struct {
 	From       *Status
 	To         Status
 	OccurredAt time.Time
+	Reason     *FailureReason
 }
 
 // Receipt is the delivery state of the message for the agent, the receipt

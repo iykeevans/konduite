@@ -67,13 +67,15 @@ type executionResponse struct {
 	StartedAt      *time.Time       `json:"started_at"`
 	FinishedAt     *time.Time       `json:"finished_at"`
 	Receipt        *receiptResponse `json:"receipt"`
+	FailureReason  *FailureReason   `json:"failure_reason"`
 }
 
 type eventResponse struct {
-	Seq        int32     `json:"seq"`
-	FromStatus *Status   `json:"from_status"`
-	ToStatus   Status    `json:"to_status"`
-	OccurredAt time.Time `json:"occurred_at"`
+	Seq        int32          `json:"seq"`
+	FromStatus *Status        `json:"from_status"`
+	ToStatus   Status         `json:"to_status"`
+	OccurredAt time.Time      `json:"occurred_at"`
+	Reason     *FailureReason `json:"reason"`
 }
 
 type eventsResponse struct {
@@ -87,6 +89,9 @@ func toResponse(e Execution, receipt *Receipt) executionResponse {
 		MessageID: e.MessageID, AgentID: e.AgentID, CorrelationID: e.CorrelationID,
 		Status: e.Status, RequestedBy: e.RequestedBy, CreatedAt: e.CreatedAt, UpdatedAt: e.UpdatedAt,
 		StartedAt: e.StartedAt, FinishedAt: e.FinishedAt,
+	}
+	if e.Status == StatusFailed {
+		out.FailureReason = e.FailureReason
 	}
 	if receipt != nil {
 		out.Receipt = &receiptResponse{Status: receipt.Status, AcknowledgedAt: receipt.AcknowledgedAt}
@@ -237,7 +242,7 @@ func (h *Handler) events(w http.ResponseWriter, r *http.Request) {
 		resp.NextAfterSeq = &next
 	}
 	for _, row := range rows {
-		resp.Items = append(resp.Items, eventResponse{Seq: row.Seq, FromStatus: row.From, ToStatus: row.To, OccurredAt: row.OccurredAt})
+		resp.Items = append(resp.Items, eventResponse{Seq: row.Seq, FromStatus: row.From, ToStatus: row.To, OccurredAt: row.OccurredAt, Reason: row.Reason})
 	}
 	httpx.JSON(w, http.StatusOK, resp)
 }

@@ -178,3 +178,69 @@ func TestEventsPagingAndParamValidation(t *testing.T) {
 		}
 	}
 }
+
+func getJSON(t *testing.T, f *fixture, path string) map[string]any {
+	t.Helper()
+	rec := serve(routerFor(f), withUser(f, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET %s = %d, want 200", path, rec.Code)
+	}
+	var envelope struct {
+		Data map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	return envelope.Data
+}
+
+func TestGetExposesFailureReasonOnlyOnFailedRuns(t *testing.T) {
+	lost := ReasonRuntimeLost
+	tests := []struct {
+		name   string
+		status Status
+		reason *FailureReason
+		want   any
+	}{
+		{"failed with a reason", StatusFailed, &lost, "runtime_lost"},
+		{"failed without a reason", StatusFailed, nil, nil},
+		{"running", StatusRunning, nil, nil},
+		{"succeeded ignores a stray reason", StatusSucceeded, &lost, nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, "contribute")
+			e := f.start(t)
+			e.Status, e.FailureReason = tc.status, tc.reason
+			f.repo.rows[e.ID] = e
+			got := getJSON(t, f, "/executions/"+e.ID.String())
+			v, ok := got["failure_reason"]
+			if !ok {
+				t.Fatal("response has no failure_reason key")
+			}
+			if v != tc.want {
+				t.Errorf("failure_reason = %v, want %v", v, tc.want)
+			}
+		})
+	}
+}
+
+func TestEventsExposeReason(t *testing.T) {
+	f := newFixture(t, "contribute")
+	e := f.start(t)
+	lost := ReasonRuntimeLost
+	from := StatusAwaitingApproval
+	f.repo.history[e.ID] = append(f.repo.history[e.ID], Event{Seq: 2, From: &from, To: StatusFailed, OccurredAt: e.CreatedAt, Reason: &lost})
+	got := getJSON(t, f, "/executions/"+e.ID.String()+"/events")
+	items := got["items"].([]any)
+	if len(items) != 2 {
+		t.Fatalf("items = %d, want 2", len(items))
+	}
+	first, second := items[0].(map[string]any), items[1].(map[string]any)
+	if v, ok := first["reason"]; !ok || v != nil {
+		t.Errorf("creation reason = %v (present %v), want null", v, ok)
+	}
+	if second["reason"] != "runtime_lost" {
+		t.Errorf("failed reason = %v, want runtime_lost", second["reason"])
+	}
+}
