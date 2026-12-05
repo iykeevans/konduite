@@ -3,6 +3,8 @@
 export type * from "./envelope";
 export type * from "./events.agent.access.granted.v1";
 export type * from "./events.agent.access.revoked.v1";
+export type * from "./events.agent_execution.created.v1";
+export type * from "./events.agent_execution.updated.v1";
 export type * from "./events.agent_session.created.v1";
 export type * from "./events.agent_session.updated.v1";
 export type * from "./events.blocker.created.v1";

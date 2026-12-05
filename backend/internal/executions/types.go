@@ -1,0 +1,91 @@
+package executions
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/iykeevans/konduite/backend/internal/auth"
+	"github.com/iykeevans/konduite/backend/internal/conversations"
+	"github.com/iykeevans/konduite/backend/internal/messages"
+)
+
+// ErrNotFound is returned by Repository for an unknown execution.
+var ErrNotFound = errors.New("executions: not found")
+
+// Execution is one agent's run on one task message.
+type Execution struct {
+	ID             uuid.UUID
+	WorkspaceID    uuid.UUID
+	ProjectID      *uuid.UUID
+	ConversationID uuid.UUID
+	MessageID      uuid.UUID
+	AgentID        uuid.UUID
+	CorrelationID  uuid.UUID
+	Status         Status
+	RequestedBy    uuid.UUID
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	StartedAt      *time.Time
+	FinishedAt     *time.Time
+}
+
+// Event is one status change in an execution's history. From is nil for the
+// creation row.
+type Event struct {
+	Seq        int32
+	From       *Status
+	To         Status
+	OccurredAt time.Time
+}
+
+// Receipt is the delivery state of the message for the agent, the receipt
+// ack. It moves separately from the execution status.
+type Receipt struct {
+	Status         string
+	AcknowledgedAt *time.Time
+}
+
+// NewExecution is a run to store, queued.
+type NewExecution struct {
+	WorkspaceID    uuid.UUID
+	ProjectID      *uuid.UUID
+	ConversationID uuid.UUID
+	MessageID      uuid.UUID
+	AgentID        uuid.UUID
+	CorrelationID  uuid.UUID
+	RequestedBy    uuid.UUID
+}
+
+// Repository stores executions. Every write that changes status also writes
+// its history row and its outbox event in the same transaction.
+type Repository interface {
+	// Start stores n, or returns the execution already stored for its message
+	// and agent with created false. A new execution gets its creation event.
+	Start(ctx context.Context, n NewExecution) (e Execution, created bool, err error)
+	Get(ctx context.Context, id uuid.UUID) (Execution, error)
+	// Transition moves the execution to to. changed is false, and nothing is
+	// written, when it already has that status.
+	Transition(ctx context.Context, id uuid.UUID, to Status) (e Execution, changed bool, err error)
+	// Events returns up to limit history rows after seq afterSeq.
+	Events(ctx context.Context, id uuid.UUID, afterSeq int32, limit int) ([]Event, error)
+	// Receipt returns the delivery state for the agent, nil when the agent
+	// was never a recipient of the message.
+	Receipt(ctx context.Context, messageID, agentID uuid.UUID) (*Receipt, error)
+}
+
+// Conversations resolves conversations for the caller. *conversations.Service
+// satisfies it.
+type Conversations interface {
+	// Get returns the conversation with its participants if p may read it.
+	Get(ctx context.Context, p auth.Principal, id uuid.UUID) (conversations.Conversation, error)
+	// Changeable returns the conversation if p may contribute to it.
+	Changeable(ctx context.Context, p auth.Principal, id uuid.UUID) (conversations.Conversation, error)
+}
+
+// Messages loads a message by id. messages.Repository satisfies it.
+type Messages interface {
+	Get(ctx context.Context, id uuid.UUID) (messages.Message, error)
+}
