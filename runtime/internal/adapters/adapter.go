@@ -3,6 +3,10 @@ package adapters
 import (
 	"context"
 	"errors"
+	"fmt"
+	"unicode/utf8"
+
+	"github.com/iykeevans/konduite/packages/contracts"
 )
 
 var (
@@ -95,12 +99,47 @@ type Detection struct {
 }
 
 // Capabilities declares what an adapter can do so callers never probe by
-// trying and failing.
+// trying and failing. Callers branch on these flags, never on the provider
+// name. The flags are announced to the server in runtime.hello, except
+// SupportsSessionList, which only the local runtime uses.
 type Capabilities struct {
 	SupportsResume      bool
 	SupportsCancel      bool
 	SupportsStreaming   bool
 	SupportsSessionList bool
+	// SessionScope labels how provider sessions are grouped, e.g. "project".
+	// Empty means the adapter declares no scope. It goes on the wire as
+	// session_scope, so it is limited to maxSessionScopeRunes.
+	SessionScope string
+}
+
+// ErrInvalidCapabilities is returned by Validate for values the wire contract
+// would reject.
+var ErrInvalidCapabilities = errors.New("adapters: invalid capabilities")
+
+const maxSessionScopeRunes = 64
+
+// Validate reports whether the capabilities can be announced unchanged.
+func (c Capabilities) Validate() error {
+	if utf8.RuneCountInString(c.SessionScope) > maxSessionScopeRunes {
+		return fmt.Errorf("%w: session scope is longer than %d characters", ErrInvalidCapabilities, maxSessionScopeRunes)
+	}
+	return nil
+}
+
+// Announced returns the runtime.hello form of the capabilities. Every flag is
+// sent, so an explicit false is distinct from a field the adapter never set.
+// SessionScope is omitted when empty.
+func (c Capabilities) Announced() *contracts.AgentCapabilities {
+	out := &contracts.AgentCapabilities{
+		SupportsCancel:    &c.SupportsCancel,
+		SupportsResume:    &c.SupportsResume,
+		SupportsStreaming: &c.SupportsStreaming,
+	}
+	if c.SessionScope != "" {
+		out.SessionScope = &c.SessionScope
+	}
+	return out
 }
 
 // ExecutionHandle follows one running execution. The caller must drain
