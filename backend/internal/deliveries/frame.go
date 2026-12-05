@@ -19,6 +19,9 @@ const (
 	FrameDeliver = "message.deliver"
 	// FrameEventAck is the runtime's receipt for a pushed frame.
 	FrameEventAck = "runtime.event_ack"
+	// FrameReconcile is the runtime's report, once per connection, of the
+	// frames it holds for approval or is running.
+	FrameReconcile = "runtime.reconcile"
 )
 
 // frameNamespace seeds FrameID. Changing it changes every frame id, so a

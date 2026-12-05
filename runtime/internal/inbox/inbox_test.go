@@ -211,6 +211,8 @@ func TestOpenPrunesOldDoneRecordsButKeepsUnfinishedOnes(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A resend can arrive up to the server's pending TTL (7 days by default)
+	// after the last push, so a done record must survive past a week.
 	clock = clock.Add(8 * 24 * time.Hour)
 	r.open(t)
 	r.dispatched = nil
@@ -221,7 +223,24 @@ func TestOpenPrunesOldDoneRecordsButKeepsUnfinishedOnes(t *testing.T) {
 	if err := h(context.Background(), frame("stuck", testType)); err != nil {
 		t.Fatal(err)
 	}
+	if len(r.dispatched) != 0 {
+		t.Fatalf("dispatched=%v after 8 days, want the done record kept so a resend is not run twice", r.dispatched)
+	}
+
+	if err := r.in.Close(); err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(7 * 24 * time.Hour)
+	r.open(t)
+	r.dispatched = nil
+	h = r.handler(nil)
+	if err := h(context.Background(), frame("done", testType)); err != nil {
+		t.Fatal(err)
+	}
+	if err := h(context.Background(), frame("stuck", testType)); err != nil {
+		t.Fatal(err)
+	}
 	if len(r.dispatched) != 1 || r.dispatched[0] != "done" {
-		t.Fatalf("dispatched=%v, want only the pruned record to run again", r.dispatched)
+		t.Fatalf("dispatched=%v after 15 days, want only the pruned record to run again", r.dispatched)
 	}
 }

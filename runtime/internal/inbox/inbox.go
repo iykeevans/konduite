@@ -27,10 +27,13 @@ import (
 	"github.com/iykeevans/konduite/runtime/internal/connection"
 )
 
-const (
-	ackType   = "runtime.event_ack"
-	retention = 7 * 24 * time.Hour
-)
+const ackType = "runtime.event_ack"
+
+// retention keeps done records past the server's default pending TTL (7 days).
+// A resend of a delivery that was never acked can arrive up to that long after
+// its last push, and a pruned record would run it again. Operators who raise
+// DELIVERY_PENDING_TTL above this, this constant must grow with it.
+const retention = 14 * 24 * time.Hour
 
 var (
 	bucket      = []byte("events")
