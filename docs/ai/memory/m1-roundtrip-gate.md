@@ -12,7 +12,7 @@ Built in MSG-013 (#63). Code: `backend/e2e/{harness,roundtrip}_test.go` (build t
 
 - **Real:** Postgres and NATS containers, the API router (`api.NewRouter`) with the conversation and message handlers and the runtime token routes, the gateway with the production pusher, `gateway.Mux`, acknowledger and presence, `runtimes.Service`, the outbox relay (`Run`, LISTEN driven), the router consumer on `bus.Consume`, the delivery sweeper (`SweepOnce`). Wiring mirrors `cmd/api` and `cmd/worker`: change one, check the harness.
 - **Runtime is real (since the MSG-013 follow-up):** `runtimeClient` wraps `runtime/runtimetest`, which is the same wiring as `agenthub start` (`runtime/internal/cli/start.go`): `connection.Dial`, the bbolt inbox `Handler`, `execution.Dispatcher` and the echo adapter, in auto approval mode. The harness supplies only the token (refresh credential exchange), the agent list (a DB lookup standing in for `GET /v1/runtime/agents`) and the fault. Faults go in at the inbox's ack send: `DropAcks` makes the send fail, so the connection closes before the ack leaves; `MuteAcks` drops the ack silently.
-- **Still simulated:** user auth (a token map into `auth.Middleware`), and the echo reply. Agents cannot post yet (the message API takes user principals only), so runtime B's `OnDeliver` replies as user bob through the API. That is the open part of MSG-013.
+- **Still simulated:** user auth (a token map into `auth.Middleware`). The echo is posted by runtime B's own agent through `POST /v1/runtime/conversations/{id}/messages` with the runtime's access token and the `X-Agent-ID` header (see [[agent-posting]]), so the gate checks an agent sender. B's agent is the echo's sender, so B gets no frame for it: the gate expects B one frame, A two, and three acks.
 - **Ack before dispatch:** the inbox acks a frame, then runs it. A test that has seen an ack must call `rtm.Quiesce` (the `invocations` helper does) before it counts adapter runs, or it reads 0.
 - **Crash is a clean close:** `Disconnect` cancels the connection context, so the server sees a normal close, not a cut network.
 - **No polling:** every wait is a channel receive under `waitFor` (`await`): the gateway `Connected` hook, `message.acknowledged` off the bus, the pusher's frames (via `Observe`), the runtime's wake-up subject. Ordering assertions use a sentinel message posted after the action under test.
@@ -22,7 +22,8 @@ Built in MSG-013 (#63). Code: `backend/e2e/{harness,roundtrip}_test.go` (build t
 
 - Removing only the inbox's done-state dedupe (`prior == stateDone`) does NOT fail the gate. `execution.Dispatcher` keeps its own `seen` map by delivery id, so a re-dispatched frame is not run twice. The two dedupes are a defence in depth; the gate can only see them together.
 - Removing both the inbox done-state dedupe and the dispatcher `seen` check fails the gate (dropped-connection and sweeper cases run the adapter 2 times).
-- Skipping the ack send entirely fails six of six cases (timeouts on `message.acknowledged`, or on the drop).
+- Skipping the ack send entirely fails five of seven gate cases (timeouts on `message.acknowledged`, or on the drop); the replayed-event and revoked-runtime cases need no ack and still pass. Eight failure-suite cases fail too, as the same package.
 - Ignoring ack-send errors fails the dropped-connection case.
+- Re-checked after the agent-posting change (2026-12-05): the inbox-only dedupe mutation still passes, and removing both dedupes fails the dropped-connection and sweeper cases.
 
 Related: [[message-routing]], [[delivery-push-and-ack]], [[delivery-sweeper]], [[runtime-inbox]], [[runtime-reconnection]], [[task-execution-dispatch]]

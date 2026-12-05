@@ -143,7 +143,8 @@ func newFixture(t *testing.T) fixture {
 		f.scoped: {ID: f.scoped, WorkspaceID: f.workspace, ProjectID: &f.project},
 	}}
 	f.repo = &fakeMessageRepo{seq: map[uuid.UUID]int64{}}
-	f.svc = messages.NewService(f.repo, conversations.NewService(convs, authz.NewWithProjects(dir)))
+	f.svc = messages.NewService(f.repo, conversations.NewService(convs, authz.NewWithProjects(dir,
+		authz.WithConversationParticipants(agentParticipants{}))))
 	return f
 }
 
