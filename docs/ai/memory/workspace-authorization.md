@@ -51,6 +51,7 @@ Decided in SEC-001 (#24) and SEC-002 (#25), 2026-11-19. Code: `backend/internal/
 ## Agent grants hook (AGENT-005, 2026-12-05)
 
 - `auth.KindAgent` is the one constant for the agent principal kind. `newAuthorizer` registers `WithGrants(auth.KindAgent, authz.StoreGrants(q))`, backed by `agent_project_access`; `cmd/api/main_test.go` fails if the hook is dropped.
+- **Agent cap (SEC-003, #26, 2026-12-05):** an agent's action is allowed only if it is in `authz.AgentGrantable` (`project.view`, `project.contribute`) and in the stored grant. A grant row naming anything else is 403, so the cap doesn't rest on the `agent_project_access` CHECK alone. `projectagents.Grantable` is the same slice. Message content never reaches `Can`, so it can't grant anything.
 - `Grants.ProjectGrant` returns `ProjectGrant{WorkspaceID, Actions}`. `canProjectByGrant` applies the same workspace check as the user path: a `Resource` whose `WorkspaceID` differs from the grant's is 404 (it used to be ignored). Agents still get 404 for Workspace resources and 403 for any action outside their grant.
 
 Related: [[api-envelope-and-error-mapping]], [[user-ids-have-no-auth-fk]]
