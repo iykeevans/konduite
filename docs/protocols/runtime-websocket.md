@@ -57,11 +57,17 @@ The runtime records each event it must act on in a local bbolt file (`runtime/in
 | --- | --- | --- |
 | 1000 | Runtime shutting down normally | n/a |
 | 1001 | Server shutting down | reconnect |
-| 1008 | Invalid or unexpected frame, or binary message | fix the bug, then reconnect |
+| 1008 | Invalid or unexpected frame, or binary message | reconnect with backoff, logged at error (a bug, not an auth problem) |
 | 1011 | Server error | reconnect |
 | 4001 | No `runtime.hello` within 5 seconds | reconnect |
-| 4002 | Replaced by a newer connection for the same runtime | not reconnect |
-| 4003 | The token's runtime no longer exists | re-login |
-| 4004 | The runtime's credential was revoked | not reconnect, re-login |
+| 4002 | Replaced by a newer connection for the same runtime | stop; `agenthub start` exits non-zero |
+| 4003 | The token's runtime no longer exists | stop, run `agenthub login` |
+| 4004 | The runtime's credential was revoked | stop, run `agenthub login` |
 
-Reconnect backoff is RT-006. A revoked runtime's access token is rejected at connect (401), at `GET /v1/runtime/self` and on `/v1/runtime/agents` (401), and a live connection closes with 4004 when the API instance holding it sees the `runtime.revoked` event.
+## Reconnection
+
+`agenthub start` (RT-006, `runtime/internal/supervisor`) keeps the connection up. Before every dial it exchanges the stored credential for a fresh access token, so an expired token is never presented. After a drop it waits a random time between zero and `min(30s, 500ms * 2^n)` (full jitter) and dials again. The count resets only after a connection stayed up for 30 seconds, so a server that accepts and then drops cannot cause a reconnect storm. Everything except the stop cases above, including a handler error and any dial error, is retried. A 401 at connect with a fresh token, a missing credential and a rejected credential stop with "run agenthub login".
+
+The runtime announces an empty agent list in `runtime.hello` until adapters are wired (RT-008). The server resends unacknowledged frames on each connect under the same ids, so the supervisor keeps no delivery state.
+
+A revoked runtime's access token is rejected at connect (401), at `GET /v1/runtime/self` and on `/v1/runtime/agents` (401), and a live connection closes with 4004 when the API instance holding it sees the `runtime.revoked` event.

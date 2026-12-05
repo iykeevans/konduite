@@ -4,9 +4,9 @@
 // ping/pong until the context ends or the connection drops. Every frame in
 // either direction is checked against the contracts.
 //
-// One Dial is one connection. Reconnecting with backoff and re-authenticating
-// before the token expires is RT-006, built on top of Dial and Run. Run sends
-// the runtime.heartbeat frames that keep the runtime online.
+// One Dial is one connection. Reconnecting with backoff and a fresh token per
+// dial is internal/supervisor, built on top of Dial and Run. Run sends the
+// runtime.heartbeat frames that keep the runtime online.
 package connection
 
 import (
@@ -36,6 +36,7 @@ const (
 	StatusHelloTimeout    websocket.StatusCode = 4001
 	StatusReplaced        websocket.StatusCode = 4002
 	StatusRuntimeNotFound websocket.StatusCode = 4003
+	StatusRevoked         websocket.StatusCode = 4004
 )
 
 const (
