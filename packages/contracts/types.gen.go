@@ -338,6 +338,23 @@ type Envelope struct {
 	WorkspaceID string `json:"workspace_id"`
 }
 
+// A user's cancel of a run the runtime may be running or holding, pushed by the
+// server. The frame id is the cancel row's id: it is stable across resends, so the
+// runtime dedupes by it and acks it with runtime.event_ack. The runtime matches
+// the run by message_id and agent_id, stops it if it is running or drops it if it
+// is held, and then reports cancelled with execution.status. Ids only: a cancel
+// never carries message content and never grants permission.
+type ExecutionCancel struct {
+	// AgentID corresponds to the JSON schema field "agent_id".
+	AgentID string `json:"agent_id"`
+
+	// ExecutionID corresponds to the JSON schema field "execution_id".
+	ExecutionID string `json:"execution_id"`
+
+	// MessageID corresponds to the JSON schema field "message_id".
+	MessageID string `json:"message_id"`
+}
+
 // An owner's decision on a run the runtime holds for approval, pushed by the
 // server. The frame id is the decision's id: it is stable across resends, so the
 // runtime dedupes by it and acks it with runtime.event_ack. The runtime matches
@@ -625,6 +642,27 @@ type MessageSender struct {
 
 	// Type corresponds to the JSON schema field "type".
 	Type MessageCreatedSenderType `json:"type"`
+}
+
+// A user cancelled a run a runtime may be running. Published on
+// agenthub.rt.<runtime_id>.deliver to wake that runtime's connection, which then
+// pushes the cancel as execution.cancel. Carries ids only; the connection loads
+// the cancel row.
+type RuntimeCancel struct {
+	// AgentID corresponds to the JSON schema field "agent_id".
+	AgentID string `json:"agent_id"`
+
+	// CancelID corresponds to the JSON schema field "cancel_id".
+	CancelID string `json:"cancel_id"`
+
+	// ExecutionID corresponds to the JSON schema field "execution_id".
+	ExecutionID string `json:"execution_id"`
+
+	// MessageID corresponds to the JSON schema field "message_id".
+	MessageID string `json:"message_id"`
+
+	// RuntimeID corresponds to the JSON schema field "runtime_id".
+	RuntimeID string `json:"runtime_id"`
 }
 
 // A runtime completed its hello and is online.

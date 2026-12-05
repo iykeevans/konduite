@@ -77,7 +77,11 @@ type Options struct {
 	Approval Mode
 	// Observe, when set, sees every frame before the inbox handles it.
 	Observe func(contracts.Frame)
-	Logger  *slog.Logger
+	// Blocking serves the echo provider with a Blocking adapter, whose runs
+	// stay open until canceled, instead of the echo adapter that finishes at
+	// once. The echo counts are then not used for those agents.
+	Blocking bool
+	Logger   *slog.Logger
 }
 
 // Runtime is one runtime process. Connect dials; Close stops everything.
@@ -86,6 +90,7 @@ type Runtime struct {
 	inbox   *inbox.Inbox
 	disp    *execution.Dispatcher
 	echo    *echo.Adapter
+	block   *Blocking       // set when Options.Blocking is
 	life    context.Context // lives until Close; each connection is a child of it
 	stop    context.CancelFunc
 	handler connection.Handler
@@ -115,7 +120,12 @@ func New(opts Options) (*Runtime, error) {
 	}
 	runCtx, stop := context.WithCancel(context.Background())
 	ad := echo.New()
+	var served adapters.AgentAdapter = ad
 	r := &Runtime{opts: opts, inbox: in, echo: ad, life: runCtx, stop: stop}
+	if opts.Blocking {
+		r.block = NewBlocking()
+		served = r.block
+	}
 	r.disp = execution.New(execution.Options{
 		Resolver: agentmap.New(func(ctx context.Context) ([]agentmap.Agent, error) {
 			list, err := opts.Agents(ctx)
@@ -125,7 +135,7 @@ func New(opts Options) (*Runtime, error) {
 			}
 			return out, err
 		}),
-		Adapters: map[execution.Key]adapters.AgentAdapter{{Provider: echo.Provider}: ad},
+		Adapters: map[execution.Key]adapters.AgentAdapter{{Provider: echo.Provider}: served},
 		Mode:     opts.Approval,
 		Run:      runCtx,
 		Logger:   opts.Logger,
@@ -133,7 +143,7 @@ func New(opts Options) (*Runtime, error) {
 		Reports:  in,
 		Report:   r.sendReport,
 	})
-	r.handler = in.Handler(map[string]bool{deliverFrame: true, decisionFrame: true}, r.sendAck, r.disp.Dispatch)
+	r.handler = in.Handler(map[string]bool{deliverFrame: true, decisionFrame: true, cancelFrame: true}, r.sendAck, r.disp.Dispatch)
 	return r, nil
 }
 
@@ -271,7 +281,11 @@ func (r *Runtime) handle(ctx context.Context, f contracts.Frame) error {
 const (
 	deliverFrame  = "message.deliver"
 	decisionFrame = "execution.decision"
+	cancelFrame   = "execution.cancel"
 )
+
+// Blocking returns the blocking adapter, or nil when Options.Blocking is unset.
+func (r *Runtime) Blocking() *Blocking { return r.block }
 
 // sendReport sends a status frame on the current connection. With none it
 // fails, and the report stays stored for the next connect.

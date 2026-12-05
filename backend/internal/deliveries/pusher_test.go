@@ -31,6 +31,32 @@ type fakeStore struct {
 	failMarkOnce bool
 	marked       chan []uuid.UUID
 	decisions    []store.ExecutionDecision
+	cancels      []store.ExecutionCancel
+}
+
+func (f *fakeStore) ListUnackedCancels(_ context.Context, _ uuid.UUID, includeSent bool, _ decisionPosition, _ int) ([]store.ExecutionCancel, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []store.ExecutionCancel
+	for _, c := range f.cancels {
+		if c.AckedAt != nil || (c.SentAt != nil && !includeSent) {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+func (f *fakeStore) MarkCancelSent(_ context.Context, _ uuid.UUID, id uuid.UUID) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := range f.cancels {
+		if f.cancels[i].ID == id && f.cancels[i].SentAt == nil {
+			now := time.Now()
+			f.cancels[i].SentAt = &now
+		}
+	}
+	return nil
 }
 
 func newFakeStore(rows ...store.ListUnackedDeliveriesRow) *fakeStore {

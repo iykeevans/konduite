@@ -61,3 +61,17 @@ func (p *Pusher) Notify(_ context.Context, c *gateway.Conn, _ nats.Msg) {
 		s.kick()
 	}
 }
+
+func (s pgPushStore) ListUnackedCancels(ctx context.Context, runtimeID uuid.UUID, includeSent bool, after decisionPosition, limit int) ([]store.ExecutionCancel, error) {
+	return s.q.ListUnackedExecutionCancels(ctx, store.ListUnackedExecutionCancelsParams{
+		RuntimeID:      runtimeID,
+		IncludeSent:    includeSent,
+		AfterCreatedAt: after.created,
+		AfterID:        after.id,
+		RowLimit:       int32(min(limit, batchSize)), //nolint:gosec // limit is capped at batchSize, far below MaxInt32
+	})
+}
+
+func (s pgPushStore) MarkCancelSent(ctx context.Context, runtimeID uuid.UUID, id uuid.UUID) error {
+	return s.q.MarkExecutionCancelsSent(ctx, store.MarkExecutionCancelsSentParams{RuntimeID: runtimeID, Ids: []uuid.UUID{id}})
+}

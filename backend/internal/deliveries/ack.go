@@ -43,10 +43,13 @@ func (a *Acknowledger) Acknowledge(ctx context.Context, runtimeID, frameID uuid.
 		if err != nil {
 			return fmt.Errorf("acknowledge deliveries: %w", err)
 		}
-		// Frame ids are unique, so a decision frame matches no delivery and the
-		// reverse, and at most one of the two writes changes anything.
+		// Frame ids are unique, so a decision or cancel frame matches no delivery
+		// and the reverse, and at most one of the writes changes anything.
 		if _, err := q.AcknowledgeExecutionDecision(ctx, store.AcknowledgeExecutionDecisionParams{ID: frameID, RuntimeID: runtimeID}); err != nil {
 			return fmt.Errorf("acknowledge decision: %w", err)
+		}
+		if _, err := q.AcknowledgeExecutionCancel(ctx, store.AcknowledgeExecutionCancelParams{ID: frameID, RuntimeID: runtimeID}); err != nil {
+			return fmt.Errorf("acknowledge cancel: %w", err)
 		}
 		for _, r := range rows {
 			if _, err := events.Enqueue(ctx, q, events.Event{

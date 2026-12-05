@@ -175,6 +175,18 @@ type DecisionProposal struct {
 	CreatedAt  time.Time
 }
 
+type ExecutionCancel struct {
+	ID          uuid.UUID
+	WorkspaceID uuid.UUID
+	RuntimeID   uuid.UUID
+	ExecutionID uuid.UUID
+	MessageID   uuid.UUID
+	AgentID     uuid.UUID
+	CreatedAt   time.Time
+	SentAt      *time.Time
+	AckedAt     *time.Time
+}
+
 type ExecutionDecision struct {
 	ID          uuid.UUID
 	WorkspaceID uuid.UUID

@@ -32,6 +32,8 @@ type pushStore interface {
 	MarkSent(ctx context.Context, runtimeID uuid.UUID, ids []uuid.UUID, frameID uuid.UUID) error
 	ListUnackedDecisions(ctx context.Context, runtimeID uuid.UUID, includeSent bool, after decisionPosition, limit int) ([]store.ExecutionDecision, error)
 	MarkDecisionSent(ctx context.Context, runtimeID uuid.UUID, id uuid.UUID) error
+	ListUnackedCancels(ctx context.Context, runtimeID uuid.UUID, includeSent bool, after decisionPosition, limit int) ([]store.ExecutionCancel, error)
+	MarkCancelSent(ctx context.Context, runtimeID uuid.UUID, id uuid.UUID) error
 }
 
 // position is a keyset cursor over (conversation, sequence, delivery id).
@@ -41,7 +43,8 @@ type position struct {
 	id           uuid.UUID
 }
 
-// decisionPosition is a keyset cursor over (created, decision id).
+// decisionPosition is a keyset cursor over (created, row id) for the execution
+// decision and cancel tables.
 type decisionPosition struct {
 	created time.Time
 	id      uuid.UUID
@@ -155,13 +158,49 @@ func (s *session) run(ctx context.Context) {
 }
 
 // drain pushes the runtime's unacknowledged deliveries, then its unacknowledged
-// execution decisions. Deliveries go first in each pass, so a decision never
-// reaches the runtime ahead of the run it answers.
+// execution decisions, then its cancels. Deliveries go first in each pass, so a
+// decision or cancel never reaches the runtime ahead of the run it concerns.
 func (s *session) drain(ctx context.Context, backlog bool) error {
 	if err := s.drainDeliveries(ctx, backlog); err != nil {
 		return err
 	}
-	return s.drainDecisions(ctx, backlog)
+	if err := s.drainDecisions(ctx, backlog); err != nil {
+		return err
+	}
+	return s.drainCancels(ctx, backlog)
+}
+
+// drainCancels pushes unacknowledged cancels, oldest first, with the same
+// semantics as drainDecisions.
+func (s *session) drainCancels(ctx context.Context, backlog bool) error {
+	after := decisionPosition{created: time.Unix(0, 0).UTC()}
+	for {
+		rows, err := s.p.store.ListUnackedCancels(ctx, s.runtime, backlog, after, batchSize)
+		if err != nil {
+			s.p.metrics.fail(ctx, stageList)
+			return err
+		}
+		for _, r := range rows {
+			frame, err := CancelFrame(r)
+			if err != nil {
+				s.p.metrics.fail(ctx, stageFrame)
+				return err
+			}
+			if err := s.p.store.MarkCancelSent(ctx, s.runtime, r.ID); err != nil {
+				s.p.metrics.fail(ctx, stageMarkSent)
+				return err
+			}
+			if err := s.conn.Send(ctx, frame); err != nil {
+				s.p.metrics.fail(ctx, stageSend)
+				return err
+			}
+		}
+		if len(rows) < batchSize {
+			return nil
+		}
+		last := rows[len(rows)-1]
+		after = decisionPosition{created: last.CreatedAt, id: last.ID}
+	}
 }
 
 // drainDecisions pushes unacknowledged decisions, oldest first. With backlog

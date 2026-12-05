@@ -2058,8 +2058,9 @@ paths:
       description: |
         Needs the right to contribute to the conversation. Cancelling a
         cancelled execution returns it unchanged. An execution that succeeded
-        or failed gets 409. Stopping a running adapter is the runtime's part
-        and is not yet wired, so the status changes here, not on the runtime.
+        or failed gets 409. A queued or running execution also gets an
+        execution.cancel frame to its runtime, which stops the adapter; the
+        frame is resent on every connect until the runtime acks it.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
