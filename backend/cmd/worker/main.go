@@ -100,6 +100,11 @@ func run() error {
 		return err
 	}
 
+	deliverySweeper := deliveries.NewSweeper(pool, deliveries.SweepConfig(cfg.DeliverySweep), slog.Default())
+	if err := reg.Add("delivery-sweeper", deliverySweeper.RunEvery); err != nil {
+		return err
+	}
+
 	notifier := notifications.NewConsumer(pool, slog.Default())
 	if err := reg.Add("notifications", func(ctx context.Context) error {
 		return bus.Consume(ctx, notifications.ConsumerSpec(slog.Default()), notifier.Handle)

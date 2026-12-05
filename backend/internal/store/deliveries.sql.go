@@ -14,9 +14,10 @@ import (
 
 const acknowledgeDeliveries = `-- name: AcknowledgeDeliveries :many
 UPDATE message_deliveries
-SET status = 'acknowledged', acknowledged_at = now()
-WHERE runtime_id = $1 AND frame_id = $2 AND status IN ('pending', 'sent')
-RETURNING id, workspace_id, message_id, conversation_id, sequence_number, recipient_type, recipient_id, runtime_id, status, created_at, sent_at, acknowledged_at, frame_id
+SET status = 'acknowledged', acknowledged_at = now(), failed_at = NULL, failure_reason = NULL
+WHERE runtime_id = $1 AND frame_id = $2
+  AND (status IN ('pending', 'sent') OR (status = 'failed' AND failure_reason = 'max_attempts'))
+RETURNING id, workspace_id, message_id, conversation_id, sequence_number, recipient_type, recipient_id, runtime_id, status, created_at, sent_at, acknowledged_at, frame_id, attempts, last_sent_at, failed_at, failure_reason
 `
 
 type AcknowledgeDeliveriesParams struct {
@@ -24,6 +25,8 @@ type AcknowledgeDeliveriesParams struct {
 	FrameID   *uuid.UUID
 }
 
+// A row the sweeper failed for max_attempts is revived by a late ack: the
+// runtime did get it. An expired row never reached a runtime, so it stays failed.
 func (q *Queries) AcknowledgeDeliveries(ctx context.Context, arg AcknowledgeDeliveriesParams) ([]MessageDelivery, error) {
 	rows, err := q.db.Query(ctx, acknowledgeDeliveries, arg.RuntimeID, arg.FrameID)
 	if err != nil {
@@ -47,6 +50,10 @@ func (q *Queries) AcknowledgeDeliveries(ctx context.Context, arg AcknowledgeDeli
 			&i.SentAt,
 			&i.AcknowledgedAt,
 			&i.FrameID,
+			&i.Attempts,
+			&i.LastSentAt,
+			&i.FailedAt,
+			&i.FailureReason,
 		); err != nil {
 			return nil, err
 		}
@@ -56,6 +63,91 @@ func (q *Queries) AcknowledgeDeliveries(ctx context.Context, arg AcknowledgeDeli
 		return nil, err
 	}
 	return items, nil
+}
+
+const claimStaleDeliveries = `-- name: ClaimStaleDeliveries :many
+SELECT d.id, d.workspace_id, d.message_id, d.conversation_id, d.sequence_number, d.recipient_type,
+       d.recipient_id, d.runtime_id, d.attempts,
+       (d.status = 'sent')::boolean AS ack_overdue, c.project_id
+FROM message_deliveries d
+JOIN conversations c ON c.id = d.conversation_id
+WHERE d.runtime_id IS NOT NULL
+  AND ((d.status = 'sent' AND d.last_sent_at < now() - make_interval(secs => $1::float8))
+    OR (d.status = 'pending' AND COALESCE(d.last_sent_at, d.created_at) < now() - make_interval(secs => $2::float8)))
+ORDER BY d.created_at, d.id
+LIMIT $3
+FOR UPDATE OF d SKIP LOCKED
+`
+
+type ClaimStaleDeliveriesParams struct {
+	AckTimeoutSecs float64
+	PendingTtlSecs float64
+	RowLimit       int32
+}
+
+type ClaimStaleDeliveriesRow struct {
+	ID             uuid.UUID
+	WorkspaceID    uuid.UUID
+	MessageID      uuid.UUID
+	ConversationID uuid.UUID
+	SequenceNumber int64
+	RecipientType  string
+	RecipientID    uuid.UUID
+	RuntimeID      *uuid.UUID
+	Attempts       int32
+	AckOverdue     bool
+	ProjectID      *uuid.UUID
+}
+
+// Locks one batch of runtime deliveries the sweeper must act on, on the
+// database clock: sent rows whose ack is overdue, and pending rows that have
+// waited past the TTL (counted from the last push, else from creation).
+func (q *Queries) ClaimStaleDeliveries(ctx context.Context, arg ClaimStaleDeliveriesParams) ([]ClaimStaleDeliveriesRow, error) {
+	rows, err := q.db.Query(ctx, claimStaleDeliveries, arg.AckTimeoutSecs, arg.PendingTtlSecs, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ClaimStaleDeliveriesRow{}
+	for rows.Next() {
+		var i ClaimStaleDeliveriesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.MessageID,
+			&i.ConversationID,
+			&i.SequenceNumber,
+			&i.RecipientType,
+			&i.RecipientID,
+			&i.RuntimeID,
+			&i.Attempts,
+			&i.AckOverdue,
+			&i.ProjectID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const failDelivery = `-- name: FailDelivery :exec
+UPDATE message_deliveries
+SET status = 'failed', failed_at = now(), failure_reason = $1
+WHERE id = $2 AND status IN ('pending', 'sent')
+`
+
+type FailDeliveryParams struct {
+	Reason *string
+	ID     uuid.UUID
+}
+
+func (q *Queries) FailDelivery(ctx context.Context, arg FailDeliveryParams) error {
+	_, err := q.db.Exec(ctx, failDelivery, arg.Reason, arg.ID)
+	return err
 }
 
 const getMessageForRouting = `-- name: GetMessageForRouting :one
@@ -91,6 +183,30 @@ func (q *Queries) GetMessageForRouting(ctx context.Context, id uuid.UUID) (GetMe
 	return i, err
 }
 
+const getMessageSenderUser = `-- name: GetMessageSenderUser :one
+SELECT s.user_id FROM (SELECT CASE m.sender_type
+    WHEN 'user' THEN m.sender_id
+    WHEN 'agent' THEN (SELECT r.owner_id FROM agents a
+                       JOIN agent_runtime_instances r ON r.id = a.runtime_id AND r.workspace_id = a.workspace_id
+                       WHERE a.id = m.sender_id AND a.workspace_id = c.workspace_id)
+    WHEN 'runtime' THEN (SELECT r.owner_id FROM agent_runtime_instances r
+                         WHERE r.id = m.sender_id AND r.workspace_id = c.workspace_id)
+END::uuid AS user_id
+FROM messages m
+JOIN conversations c ON c.id = m.conversation_id
+WHERE m.id = $1) s
+WHERE s.user_id IS NOT NULL
+`
+
+// The user a message's sender answers to: the user itself, or the owner of
+// the runtime an agent or runtime sender belongs to. No row when none is left.
+func (q *Queries) GetMessageSenderUser(ctx context.Context, messageID uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, getMessageSenderUser, messageID)
+	var user_id uuid.UUID
+	err := row.Scan(&user_id)
+	return user_id, err
+}
+
 const insertDelivery = `-- name: InsertDelivery :one
 INSERT INTO message_deliveries (
     workspace_id, message_id, conversation_id, sequence_number,
@@ -100,7 +216,7 @@ INSERT INTO message_deliveries (
     $5, $6, $7
 )
 ON CONFLICT (message_id, recipient_id) DO NOTHING
-RETURNING id, workspace_id, message_id, conversation_id, sequence_number, recipient_type, recipient_id, runtime_id, status, created_at, sent_at, acknowledged_at, frame_id
+RETURNING id, workspace_id, message_id, conversation_id, sequence_number, recipient_type, recipient_id, runtime_id, status, created_at, sent_at, acknowledged_at, frame_id, attempts, last_sent_at, failed_at, failure_reason
 `
 
 type InsertDeliveryParams struct {
@@ -138,12 +254,16 @@ func (q *Queries) InsertDelivery(ctx context.Context, arg InsertDeliveryParams) 
 		&i.SentAt,
 		&i.AcknowledgedAt,
 		&i.FrameID,
+		&i.Attempts,
+		&i.LastSentAt,
+		&i.FailedAt,
+		&i.FailureReason,
 	)
 	return i, err
 }
 
 const listMessageDeliveries = `-- name: ListMessageDeliveries :many
-SELECT id, workspace_id, message_id, conversation_id, sequence_number, recipient_type, recipient_id, runtime_id, status, created_at, sent_at, acknowledged_at, frame_id FROM message_deliveries
+SELECT id, workspace_id, message_id, conversation_id, sequence_number, recipient_type, recipient_id, runtime_id, status, created_at, sent_at, acknowledged_at, frame_id, attempts, last_sent_at, failed_at, failure_reason FROM message_deliveries
 WHERE message_id = $1
 ORDER BY created_at, id
 `
@@ -171,6 +291,10 @@ func (q *Queries) ListMessageDeliveries(ctx context.Context, messageID uuid.UUID
 			&i.SentAt,
 			&i.AcknowledgedAt,
 			&i.FrameID,
+			&i.Attempts,
+			&i.LastSentAt,
+			&i.FailedAt,
+			&i.FailureReason,
 		); err != nil {
 			return nil, err
 		}
@@ -315,7 +439,8 @@ func (q *Queries) ListUnackedDeliveries(ctx context.Context, arg ListUnackedDeli
 
 const markDeliveriesSent = `-- name: MarkDeliveriesSent :exec
 UPDATE message_deliveries
-SET status = 'sent', sent_at = COALESCE(sent_at, now()), frame_id = $1
+SET status = 'sent', sent_at = COALESCE(sent_at, now()), last_sent_at = now(),
+    attempts = attempts + 1, frame_id = $1
 WHERE id = ANY($2::uuid[]) AND runtime_id = $3 AND status IN ('pending', 'sent')
 `
 
@@ -327,5 +452,14 @@ type MarkDeliveriesSentParams struct {
 
 func (q *Queries) MarkDeliveriesSent(ctx context.Context, arg MarkDeliveriesSentParams) error {
 	_, err := q.db.Exec(ctx, markDeliveriesSent, arg.FrameID, arg.Ids, arg.RuntimeID)
+	return err
+}
+
+const requeueDelivery = `-- name: RequeueDelivery :exec
+UPDATE message_deliveries SET status = 'pending' WHERE id = $1 AND status = 'sent'
+`
+
+func (q *Queries) RequeueDelivery(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, requeueDelivery, id)
 	return err
 }
