@@ -237,6 +237,51 @@ func (q *Queries) GetMappingByExternalID(ctx context.Context, arg GetMappingByEx
 	return i, err
 }
 
+const getSlackThreadRootInConversation = `-- name: GetSlackThreadRootInConversation :one
+SELECT t.message_id FROM slack_thread_mappings t
+JOIN messages m ON m.id = t.message_id
+WHERE t.integration_id = $1 AND t.channel_id = $2
+  AND t.thread_ts = $3 AND m.conversation_id = $4
+`
+
+type GetSlackThreadRootInConversationParams struct {
+	IntegrationID  uuid.UUID
+	ChannelID      string
+	ThreadTs       string
+	ConversationID uuid.UUID
+}
+
+// The root only counts when it is in the conversation the channel feeds, so a
+// reply cannot attach to a message from another conversation.
+func (q *Queries) GetSlackThreadRootInConversation(ctx context.Context, arg GetSlackThreadRootInConversationParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, getSlackThreadRootInConversation,
+		arg.IntegrationID,
+		arg.ChannelID,
+		arg.ThreadTs,
+		arg.ConversationID,
+	)
+	var message_id uuid.UUID
+	err := row.Scan(&message_id)
+	return message_id, err
+}
+
+const getSlackThreadTS = `-- name: GetSlackThreadTS :one
+SELECT thread_ts FROM slack_thread_mappings
+WHERE integration_id = $1 AND message_id = $2
+`
+
+type GetSlackThreadTSParams struct {
+	IntegrationID uuid.UUID
+	MessageID     uuid.UUID
+}
+
+func (q *Queries) GetSlackThreadTS(ctx context.Context, arg GetSlackThreadTSParams) (string, error) {
+	row := q.db.QueryRow(ctx, getSlackThreadTS, arg.IntegrationID, arg.MessageID)
+	var thread_ts string
+	err := row.Scan(&thread_ts)
+	return thread_ts, err
+}
+
 const insertInboundEvent = `-- name: InsertInboundEvent :one
 INSERT INTO inbound_events (provider, external_event_id, workspace_id, integration_id, event_type, payload)
 VALUES ($1, $2, $3, $4, $5, $6)
@@ -357,6 +402,35 @@ func (q *Queries) InsertOAuthState(ctx context.Context, arg InsertOAuthStatePara
 		arg.ExpiresAt,
 	)
 	return err
+}
+
+const insertSlackThreadRoot = `-- name: InsertSlackThreadRoot :execrows
+INSERT INTO slack_thread_mappings (integration_id, workspace_id, channel_id, thread_ts, message_id)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT DO NOTHING
+`
+
+type InsertSlackThreadRootParams struct {
+	IntegrationID uuid.UUID
+	WorkspaceID   uuid.UUID
+	ChannelID     string
+	ThreadTs      string
+	MessageID     uuid.UUID
+}
+
+// A root already mapped (a retry, or a second writer) matches a unique key and inserts nothing.
+func (q *Queries) InsertSlackThreadRoot(ctx context.Context, arg InsertSlackThreadRootParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertSlackThreadRoot,
+		arg.IntegrationID,
+		arg.WorkspaceID,
+		arg.ChannelID,
+		arg.ThreadTs,
+		arg.MessageID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const listChannelMappingsForConversation = `-- name: ListChannelMappingsForConversation :many

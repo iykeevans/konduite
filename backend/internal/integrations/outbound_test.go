@@ -22,20 +22,58 @@ type fakeOutboundStore struct {
 	sentTS    map[string]string
 	failed    map[string]string // delivery id -> code
 	attempted map[string]string // delivery id -> code
+	// byID holds other messages, such as a reply's parent. A message that is
+	// neither msg nor in byID is not found.
+	byID map[uuid.UUID]OutboundMessage
+	// threads maps "integration|message" to the Slack ts of that thread root.
+	threads   map[string]string
+	threadErr error
+	recorded  map[string]string
+	recordErr error
 }
 
 func newFakeOutboundStore(msg OutboundMessage, dests ...Destination) *fakeOutboundStore {
 	return &fakeOutboundStore{
 		msg: msg, dests: dests, rows: map[string]OutboundRow{},
 		sentTS: map[string]string{}, failed: map[string]string{}, attempted: map[string]string{},
+		byID: map[uuid.UUID]OutboundMessage{}, threads: map[string]string{}, recorded: map[string]string{},
 	}
 }
 
-func (f *fakeOutboundStore) Message(_ context.Context, _ uuid.UUID) (OutboundMessage, error) {
+func threadKeyOf(integrationID, messageID uuid.UUID) string {
+	return integrationID.String() + "|" + messageID.String()
+}
+
+func (f *fakeOutboundStore) Message(_ context.Context, id uuid.UUID) (OutboundMessage, error) {
 	if f.msgErr != nil {
 		return OutboundMessage{}, f.msgErr
 	}
+	if m, ok := f.byID[id]; ok {
+		return m, nil
+	}
+	if id != f.msg.ID {
+		return OutboundMessage{}, ErrNotFound
+	}
 	return f.msg, nil
+}
+
+func (f *fakeOutboundStore) ThreadTS(_ context.Context, integrationID, messageID uuid.UUID) (string, error) {
+	if f.threadErr != nil {
+		return "", f.threadErr
+	}
+	ts, ok := f.threads[threadKeyOf(integrationID, messageID)]
+	if !ok {
+		return "", ErrNotFound
+	}
+	return ts, nil
+}
+
+func (f *fakeOutboundStore) RecordThreadRoot(_ context.Context, dest Destination, messageID uuid.UUID, ts string) error {
+	if f.recordErr != nil {
+		return f.recordErr
+	}
+	f.recorded[threadKeyOf(dest.IntegrationID, messageID)] = ts
+	return nil
 }
 
 func (f *fakeOutboundStore) Destinations(_ context.Context, _ uuid.UUID) ([]Destination, error) {
@@ -101,11 +139,11 @@ type chatRecorder struct {
 }
 
 type fakePost struct {
-	token, channel, text string
+	token, channel, text, threadTS string
 }
 
-func (f *chatRecorder) PostMessage(_ context.Context, token, channel, text string) (string, error) {
-	f.posts = append(f.posts, fakePost{token: token, channel: channel, text: text})
+func (f *chatRecorder) PostMessage(_ context.Context, token, channel, text, threadTS string) (string, error) {
+	f.posts = append(f.posts, fakePost{token: token, channel: channel, text: text, threadTS: threadTS})
 	var err error
 	if len(f.errs) > 0 {
 		err = f.errs[0]

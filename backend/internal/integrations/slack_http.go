@@ -164,8 +164,9 @@ type SlackAPIError struct {
 func (e *SlackAPIError) Error() string { return "slack chat.postMessage: " + e.Code }
 
 type postMessageBody struct {
-	Channel string `json:"channel"`
-	Text    string `json:"text"`
+	Channel  string `json:"channel"`
+	Text     string `json:"text"`
+	ThreadTS string `json:"thread_ts,omitempty"`
 }
 
 type postMessageResponse struct {
@@ -177,8 +178,8 @@ type postMessageResponse struct {
 // PostMessage posts text to channel as the bot whose token is given, and
 // returns Slack's ts for the message. The token travels in the Authorization
 // header and the text in a JSON body, never in the URL.
-func (c *SlackClient) PostMessage(ctx context.Context, token, channel, text string) (string, error) {
-	raw, err := json.Marshal(postMessageBody{Channel: channel, Text: text})
+func (c *SlackClient) PostMessage(ctx context.Context, token, channel, text, threadTS string) (string, error) {
+	raw, err := json.Marshal(postMessageBody{Channel: channel, Text: text, ThreadTS: threadTS})
 	if err != nil {
 		return "", err
 	}

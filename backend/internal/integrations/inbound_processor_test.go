@@ -25,6 +25,50 @@ type fakeProcessorStore struct {
 	lookupErr error
 	health    map[uuid.UUID]Health
 	healthErr error
+	// threads holds the thread roots by (integration, channel, thread ts).
+	// conversationID is the conversation the root message is in.
+	threads   map[threadKey]threadRoot
+	threadErr error
+	recorded  []recordedRoot
+	recordErr error
+}
+
+type threadKey struct {
+	integrationID uuid.UUID
+	channelID     string
+	threadTS      string
+}
+
+type threadRoot struct {
+	messageID      uuid.UUID
+	conversationID uuid.UUID
+}
+
+type recordedRoot struct {
+	integrationID uuid.UUID
+	workspaceID   uuid.UUID
+	channelID     string
+	ts            string
+	messageID     uuid.UUID
+}
+
+func (f *fakeProcessorStore) ThreadRoot(_ context.Context, integrationID, conversationID uuid.UUID, channelID, threadTS string) (uuid.UUID, error) {
+	if f.threadErr != nil {
+		return uuid.Nil, f.threadErr
+	}
+	r, ok := f.threads[threadKey{integrationID, channelID, threadTS}]
+	if !ok || r.conversationID != conversationID {
+		return uuid.Nil, ErrNotFound
+	}
+	return r.messageID, nil
+}
+
+func (f *fakeProcessorStore) RecordThreadRoot(_ context.Context, integrationID, workspaceID uuid.UUID, channelID, ts string, messageID uuid.UUID) error {
+	if f.recordErr != nil {
+		return f.recordErr
+	}
+	f.recorded = append(f.recorded, recordedRoot{integrationID, workspaceID, channelID, ts, messageID})
+	return nil
 }
 
 func (f *fakeProcessorStore) RecordHealth(_ context.Context, integrationID uuid.UUID, change func(*Health)) error {
@@ -86,19 +130,33 @@ type postCall struct {
 	principal      auth.Principal
 	conversationID uuid.UUID
 	in             messages.PostInput
+	// returned is the id of the message Post answered with.
+	returned uuid.UUID
 }
 
+// fakePoster answers a repeated idempotency key with the message it first
+// created, as the messages service does on a retry.
 type fakePoster struct {
 	calls []postCall
 	err   error
+	ids   map[string]uuid.UUID
 }
 
 func (f *fakePoster) Post(_ context.Context, p auth.Principal, convID uuid.UUID, in messages.PostInput) (messages.Message, bool, error) {
-	f.calls = append(f.calls, postCall{principal: p, conversationID: convID, in: in})
 	if f.err != nil {
+		f.calls = append(f.calls, postCall{principal: p, conversationID: convID, in: in})
 		return messages.Message{}, false, f.err
 	}
-	return messages.Message{}, true, nil
+	if f.ids == nil {
+		f.ids = map[string]uuid.UUID{}
+	}
+	id, seen := f.ids[in.IdempotencyKey]
+	if !seen {
+		id = uuid.New()
+		f.ids[in.IdempotencyKey] = id
+	}
+	f.calls = append(f.calls, postCall{principal: p, conversationID: convID, in: in, returned: id})
+	return messages.Message{ID: id, ParentID: in.ParentID}, !seen, nil
 }
 
 type inboundFixture struct {
@@ -117,6 +175,7 @@ func newInboundFixture(t *testing.T, mode Mode) inboundFixture {
 		users:     map[string]uuid.UUID{"U1": f.userID},
 		health:    map[uuid.UUID]Health{},
 		botUserID: "UBOT",
+		threads:   map[threadKey]threadRoot{},
 	}
 	f.poster = &fakePoster{}
 	f.processor = NewInboundProcessor(f.store, f.poster, nil)
