@@ -2,7 +2,6 @@ package projectagents
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"slices"
 
@@ -10,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	auditlog "github.com/iykeevans/konduite/backend/internal/audit"
 	"github.com/iykeevans/konduite/backend/internal/authz"
 	"github.com/iykeevans/konduite/backend/internal/events"
 	"github.com/iykeevans/konduite/backend/internal/platform/db"
@@ -17,9 +17,9 @@ import (
 )
 
 const (
-	actionGranted        = "project.agent_granted"
-	actionPermsChanged   = "project.agent_permissions_changed"
-	actionRevoked        = "project.agent_revoked"
+	actionGranted        = auditlog.ProjectAgentGranted
+	actionPermsChanged   = auditlog.ProjectAgentPermissionsChanged
+	actionRevoked        = auditlog.ProjectAgentRevoked
 	maxRows              = 1000
 	auditResourceProject = "project"
 )
@@ -174,18 +174,9 @@ func (r postgresRepository) RuntimeOwner(ctx context.Context, projectID, agentID
 }
 
 func audit(ctx context.Context, q *store.Queries, workspaceID uuid.UUID, c Change, action string, metadata any) error {
-	meta, err := json.Marshal(metadata)
-	if err != nil {
-		return err
-	}
-	return q.InsertAuditLog(ctx, store.InsertAuditLogParams{
-		WorkspaceID:  &workspaceID,
-		ActorType:    "user",
-		ActorID:      &c.ActorID,
-		Action:       action,
-		ResourceType: auditResourceProject,
-		ResourceID:   &c.ProjectID,
-		Metadata:     meta,
+	return auditlog.Write(ctx, q, auditlog.Entry{
+		WorkspaceID: workspaceID, Actor: auditlog.Actor{Type: auditlog.ActorUser, ID: c.ActorID},
+		Action: action, Resource: auditlog.Resource{Type: auditResourceProject, ID: c.ProjectID}, Metadata: metadata,
 	})
 }
 

@@ -2,13 +2,13 @@ package integrations
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	auditlog "github.com/iykeevans/konduite/backend/internal/audit"
 	"github.com/iykeevans/konduite/backend/internal/platform/db"
 	"github.com/iykeevans/konduite/backend/internal/store"
 )
@@ -105,13 +105,9 @@ func (r postgresRepository) DeleteMapping(ctx context.Context, integrationID, id
 }
 
 func auditMapping(ctx context.Context, q *store.Queries, m store.IntegrationMapping, actorID uuid.UUID, action string, metadata any) error {
-	meta, err := json.Marshal(metadata)
-	if err != nil {
-		return err
-	}
-	return q.InsertAuditLog(ctx, store.InsertAuditLogParams{
-		WorkspaceID: &m.WorkspaceID, ActorType: "user", ActorID: &actorID, Action: action,
-		ResourceType: "integration_mapping", ResourceID: &m.ID, Metadata: meta,
+	return auditlog.Write(ctx, q, auditlog.Entry{
+		WorkspaceID: m.WorkspaceID, Actor: auditlog.Actor{Type: auditlog.ActorUser, ID: actorID},
+		Action: action, Resource: auditlog.Resource{Type: "integration_mapping", ID: m.ID}, Metadata: metadata,
 	})
 }
 

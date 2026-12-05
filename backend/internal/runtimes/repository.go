@@ -2,13 +2,13 @@ package runtimes
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	auditlog "github.com/iykeevans/konduite/backend/internal/audit"
 	"github.com/iykeevans/konduite/backend/internal/events"
 	"github.com/iykeevans/konduite/backend/internal/platform/db"
 	"github.com/iykeevans/konduite/backend/internal/store"
@@ -36,8 +36,14 @@ func (r postgresRepository) Create(ctx context.Context, n NewRuntime) (Runtime, 
 			return err
 		}
 		cred, err := q.InsertRuntimeCredential(ctx, store.InsertRuntimeCredentialParams{RuntimeID: rt.ID, SecretHash: n.SecretHash})
+		if err != nil {
+			return err
+		}
 		credID = cred.ID
-		return err
+		return auditlog.Write(ctx, q, auditlog.Entry{
+			WorkspaceID: rt.WorkspaceID, Actor: auditlog.Actor{Type: auditlog.ActorUser, ID: n.OwnerID},
+			Action: auditlog.RuntimeRegistered, Resource: auditlog.Resource{Type: "runtime", ID: rt.ID},
+		})
 	})
 	if err != nil {
 		return Runtime{}, uuid.Nil, err
@@ -100,18 +106,10 @@ func (r postgresRepository) Revoke(ctx context.Context, rev Revocation) (bool, e
 			return err
 		}
 		revoked = true
-		meta, err := json.Marshal(map[string]string{"runtime_id": rev.RuntimeID.String()})
-		if err != nil {
-			return err
-		}
-		if err := q.InsertAuditLog(ctx, store.InsertAuditLogParams{
-			WorkspaceID:  &rev.WorkspaceID,
-			ActorType:    rev.ActorType,
-			ActorID:      &rev.ActorID,
-			Action:       "runtime.revoked",
-			ResourceType: "runtime",
-			ResourceID:   &rev.RuntimeID,
-			Metadata:     meta,
+		if err := auditlog.Write(ctx, q, auditlog.Entry{
+			WorkspaceID: rev.WorkspaceID, Actor: auditlog.Actor{Type: rev.ActorType, ID: rev.ActorID},
+			Action: auditlog.RuntimeRevoked, Resource: auditlog.Resource{Type: "runtime", ID: rev.RuntimeID},
+			Metadata: map[string]string{"runtime_id": rev.RuntimeID.String()},
 		}); err != nil {
 			return err
 		}

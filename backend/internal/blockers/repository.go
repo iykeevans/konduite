@@ -2,13 +2,13 @@ package blockers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	auditlog "github.com/iykeevans/konduite/backend/internal/audit"
 	"github.com/iykeevans/konduite/backend/internal/events"
 	"github.com/iykeevans/konduite/backend/internal/platform/db"
 	"github.com/iykeevans/konduite/backend/internal/store"
@@ -141,18 +141,9 @@ func (r postgresRepository) Resolve(ctx context.Context, id uuid.UUID, by Actor,
 }
 
 func audit(ctx context.Context, q *store.Queries, b Blocker, actor Actor, action string) error {
-	meta, err := json.Marshal(map[string]string{"project_id": b.ProjectID.String()})
-	if err != nil {
-		return err
-	}
-	return q.InsertAuditLog(ctx, store.InsertAuditLogParams{
-		WorkspaceID:  &b.WorkspaceID,
-		ActorType:    string(actor.Kind),
-		ActorID:      &actor.ID,
-		Action:       action,
-		ResourceType: "blocker",
-		ResourceID:   &b.ID,
-		Metadata:     meta,
+	return auditlog.Write(ctx, q, auditlog.Entry{
+		WorkspaceID: b.WorkspaceID, Actor: auditlog.Actor{Type: string(actor.Kind), ID: actor.ID},
+		Action: action, Resource: auditlog.Resource{Type: "blocker", ID: b.ID}, Metadata: map[string]string{"project_id": b.ProjectID.String()},
 	})
 }
 
