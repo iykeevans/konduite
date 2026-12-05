@@ -249,7 +249,6 @@ func TestReportKeepsGoingAfterAFrameIsRefused(t *testing.T) {
 type detector struct {
 	provider string
 	caps     adapters.Capabilities
-	lister   bool
 }
 
 func (d *detector) Provider() string                    { return d.provider }
