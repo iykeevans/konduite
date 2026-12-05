@@ -33,3 +33,4 @@ Read this index at task startup, then load the notes relevant to the work. Proje
 - [Runtime agent id mapping](runtime-agent-id-mapping.md) — deliver recipient agent uuid → (provider, name) via a runtime-side cache over GET /v1/runtime/agents, refresh on miss; frame schema unchanged.
 - [M1 round-trip gate](m1-roundtrip-gate.md) — MSG-013 e2e in backend/e2e: what is real vs a frame-level test client, no polling rules, cases covered.
 - [Task execution dispatch](task-execution-dispatch.md) — runtime dispatcher: resolve agent, adapter by (provider, name), approval hold (default required), failures final, cancel by context; known gaps.
+- [Failure suite](failure-suite.md) — MSG-014 faults: router stop/start, commit-then-fail, aborted tx trigger, dropped DB connections, NATS outage via Toxiproxy (not a container restart), poison to DLQ, sweeper expiry.
