@@ -92,14 +92,18 @@ func (p connectedPusher) Connected(ctx context.Context, c *gateway.Conn) {
 // pieces (outbox relay, message router consumer, delivery sweeper) running
 // in-process. Wiring mirrors cmd/api and cmd/worker.
 type stack struct {
-	t         *testing.T
-	pool      *pgxpool.Pool
-	bus       *natstest.Server
-	srv       *httptest.Server
-	rts       *runtimes.Service
-	sweeper   *deliveries.Sweeper
-	connected chan uuid.UUID
-	acks      chan contracts.MessageAcknowledged
+	t       *testing.T
+	pool    *pgxpool.Pool
+	bus     *natstest.Server
+	proxy   *natstest.Proxy
+	srv     *httptest.Server
+	rts     *runtimes.Service
+	sweeper *deliveries.Sweeper
+	router  *deliveries.Router
+	// stopRouter stops the message router consumer and waits for it to exit.
+	stopRouter func()
+	connected  chan uuid.UUID
+	acks       chan contracts.MessageAcknowledged
 
 	workspace uuid.UUID
 	alice     auth.Principal
@@ -108,9 +112,15 @@ type stack struct {
 
 func newStack(t *testing.T) *stack {
 	t.Helper()
+	return newStackOn(t, natstest.New(t), nil)
+}
+
+// newStackOn builds the stack on a given bus. proxy, when set, controls the
+// link between the stack and the bus.
+func newStackOn(t *testing.T, bus *natstest.Server, proxy *natstest.Proxy) *stack {
+	t.Helper()
 	ctx := t.Context()
 	pool := dbtest.New(t)
-	bus := natstest.New(t)
 	if err := bus.Client.EnsureStreams(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +132,7 @@ func newStack(t *testing.T) *stack {
 	az := authz.NewWithProjects(authz.StoreMemberships(q), authz.WithGrants(auth.KindAgent, authz.StoreGrants(q)))
 
 	s := &stack{
-		t: t, pool: pool, bus: bus,
+		t: t, pool: pool, bus: bus, proxy: proxy,
 		connected: make(chan uuid.UUID, 32),
 		acks:      make(chan contracts.MessageAcknowledged, 32),
 		alice:     auth.Principal{Kind: auth.KindUser, ID: uuid.New()},
@@ -203,18 +213,36 @@ func newStack(t *testing.T) *stack {
 		}()
 	}
 	run("outbox-relay", outbox.NewRelay(pool, bus.Client, outbox.Config{}).Run)
-	router := deliveries.NewRouter(pool, nil)
-	run("message-router", func(ctx context.Context) error {
-		return bus.Client.Consume(ctx, deliveries.ConsumerSpec(nil), router.Handle)
-	})
+	s.router = deliveries.NewRouter(pool, nil)
+	s.startRouter(s.router.Handle)
 	t.Cleanup(workers.Wait)
 	return s
+}
+
+// startRouter runs the message router consumer until stopRouter. handle is
+// the router's Handle, optionally wrapped for fault injection.
+func (s *stack) startRouter(handle nats.Handler) {
+	ctx, cancel := context.WithCancel(s.t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := s.bus.Client.Consume(ctx, deliveries.ConsumerSpec(nil), handle); err != nil && ctx.Err() == nil {
+			s.t.Errorf("message-router exited: %v", err)
+		}
+	}()
+	s.stopRouter = func() {
+		cancel()
+		await(s.t, done, "the message router to stop")
+	}
+	s.t.Cleanup(func() { cancel() })
 }
 
 func (s *stack) wsURL() string { return "ws" + s.srv.URL[len("http"):] + gateway.Path }
 
 // api calls the REST API as a user. With out set, a non-2xx status fails the
 // test and the response's data field is decoded into out.
+//
+//nolint:unparam // the verb stays a parameter so each call names it; only POST is used so far
 func (s *stack) api(who, method, path string, body any, headers map[string]string, out any) int {
 	s.t.Helper()
 	var rd io.Reader

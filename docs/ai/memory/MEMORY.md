@@ -38,3 +38,4 @@ Read this index at task startup, then load the notes relevant to the work. Proje
 - [Runtime reconciliation](runtime-reconciliation.md) — runtime.reconcile after each connect lists held/running frame ids; server acks them via the ack path; 1000-id cap; resends never run twice.
 - [Untrusted input](untrusted-input.md) — trust.Origin: only the platform is trusted, messages.untrusted column (fails closed), central limits, ingress tests for messages, Slack and runtime frames.
 - [Task execution dispatch](task-execution-dispatch.md) — runtime dispatcher: resolve agent, adapter by (provider, name), approval hold (default required), failures final, cancel by context; known gaps.
+- [Failure suite](failure-suite.md) — MSG-014 faults: router stop/start, commit-then-fail, aborted tx trigger, dropped DB connections, NATS outage via Toxiproxy (not a container restart), poison to DLQ, sweeper expiry.
