@@ -111,3 +111,32 @@ WHERE id = ANY(@ids::uuid[]) AND runtime_id = @runtime_id AND acked_at IS NULL;
 -- name: AcknowledgeExecutionCancel :execrows
 UPDATE execution_cancels SET acked_at = now()
 WHERE id = @id AND runtime_id = @runtime_id AND acked_at IS NULL;
+
+-- name: SetAgentExecutionFailureReason :exec
+UPDATE agent_executions SET failure_reason = @reason WHERE id = @id;
+
+-- name: SetAgentExecutionEventReason :exec
+UPDATE agent_execution_events SET reason = @reason WHERE execution_id = @execution_id AND seq = @seq;
+
+-- name: ListRunningExecutionsForRuntime :many
+-- Runs of a runtime's agents that are running now, locked so a concurrent status
+-- report cannot move one while the caller fails it.
+SELECT x.* FROM agent_executions x
+JOIN agents a ON a.id = x.agent_id AND a.workspace_id = x.workspace_id
+WHERE a.runtime_id = @runtime_id AND x.status = 'running'
+ORDER BY x.id
+FOR UPDATE OF x;
+
+-- name: ClaimRuntimeLostExecutions :many
+-- Running runs whose runtime has been offline longer than the TTL, on the
+-- database clock. A runtime that never sent a heartbeat is dated by the run's
+-- last change. Online runtimes are never matched: they reconcile their own runs.
+SELECT x.* FROM agent_executions x
+JOIN agents a ON a.id = x.agent_id AND a.workspace_id = x.workspace_id
+JOIN agent_runtime_instances r ON r.id = a.runtime_id
+WHERE x.status = 'running'
+  AND r.status = 'offline'
+  AND COALESCE(r.last_heartbeat_at, x.updated_at) < now() - make_interval(secs => @ttl_secs::double precision)
+ORDER BY x.updated_at, x.id
+LIMIT @row_limit
+FOR UPDATE OF x SKIP LOCKED;

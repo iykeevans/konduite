@@ -42,6 +42,7 @@ type AgentExecution struct {
 	UpdatedAt      time.Time
 	StartedAt      *time.Time
 	FinishedAt     *time.Time
+	FailureReason  *string
 }
 
 type AgentExecutionEvent struct {
@@ -50,6 +51,7 @@ type AgentExecutionEvent struct {
 	FromStatus  *string
 	ToStatus    string
 	OccurredAt  time.Time
+	Reason      *string
 }
 
 type AgentProjectAccess struct {

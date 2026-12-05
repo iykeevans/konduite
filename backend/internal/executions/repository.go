@@ -163,7 +163,7 @@ func (r postgresRepository) Decide(ctx context.Context, id uuid.UUID, d Decision
 	return out, changed, err
 }
 
-func (r postgresRepository) ReportStatus(ctx context.Context, runtimeID, messageID, agentID uuid.UUID, to Status) (StatusReport, error) {
+func (r postgresRepository) ReportStatus(ctx context.Context, runtimeID, messageID, agentID uuid.UUID, to Status, reason FailureReason) (StatusReport, error) {
 	var out StatusReport
 	err := db.WithTx(ctx, r.pool, func(ctx context.Context, tx pgx.Tx) error {
 		q := store.New(tx)
@@ -187,7 +187,11 @@ func (r postgresRepository) ReportStatus(ctx context.Context, runtimeID, message
 		}
 		out = StatusReport{Execution: fromRow(row), From: Status(row.Status)}
 		for _, step := range reportPath(Status(row.Status), to) {
-			moved, err := moveLocked(ctx, q, row, step)
+			why := FailureReason("")
+			if step == StatusFailed {
+				why = reason
+			}
+			moved, err := moveLockedWithReason(ctx, q, row, step, why)
 			if err != nil {
 				return err
 			}
@@ -269,6 +273,12 @@ func lockExecution(ctx context.Context, q *store.Queries, id uuid.UUID) (store.A
 // moveLocked applies one status change to a row the caller has locked. It
 // writes the row, its history and the updated event.
 func moveLocked(ctx context.Context, q *store.Queries, row store.AgentExecution, to Status) (Execution, error) {
+	return moveLockedWithReason(ctx, q, row, to, "")
+}
+
+// moveLockedWithReason is moveLocked that also records why a run failed, on the
+// run, its history row and its updated event.
+func moveLockedWithReason(ctx context.Context, q *store.Queries, row store.AgentExecution, to Status, reason FailureReason) (Execution, error) {
 	id := row.ID
 	from := Status(row.Status)
 	if err := Transition(from, to); err != nil {
@@ -298,8 +308,17 @@ func moveLocked(ctx context.Context, q *store.Queries, row store.AgentExecution,
 	}); err != nil {
 		return Execution{}, fmt.Errorf("insert execution event: %w", err)
 	}
+	if reason != "" {
+		r := string(reason)
+		if err := q.SetAgentExecutionFailureReason(ctx, store.SetAgentExecutionFailureReasonParams{ID: id, Reason: &r}); err != nil {
+			return Execution{}, fmt.Errorf("set failure reason: %w", err)
+		}
+		if err := q.SetAgentExecutionEventReason(ctx, store.SetAgentExecutionEventReasonParams{ExecutionID: id, Seq: seq, Reason: &r}); err != nil {
+			return Execution{}, fmt.Errorf("set event reason: %w", err)
+		}
+	}
 	out := fromRow(next)
-	if _, err := events.Enqueue(ctx, q, UpdatedEvent(out, from)); err != nil {
+	if _, err := events.Enqueue(ctx, q, UpdatedEventWithReason(out, from, reason)); err != nil {
 		return Execution{}, err
 	}
 	if from == StatusAwaitingApproval {
@@ -423,4 +442,61 @@ func fromRow(r store.AgentExecution) Execution {
 		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 		StartedAt: r.StartedAt, FinishedAt: r.FinishedAt,
 	}
+}
+
+func (r postgresRepository) FailRunningNotIn(ctx context.Context, runtimeID uuid.UUID, keep []RunRef) ([]StatusReport, error) {
+	kept := make(map[RunRef]struct{}, len(keep))
+	for _, k := range keep {
+		kept[k] = struct{}{}
+	}
+	var out []StatusReport
+	err := db.WithTx(ctx, r.pool, func(ctx context.Context, tx pgx.Tx) error {
+		out = nil
+		q := store.New(tx)
+		rows, err := q.ListRunningExecutionsForRuntime(ctx, runtimeID)
+		if err != nil {
+			return fmt.Errorf("list running executions: %w", err)
+		}
+		for _, row := range rows {
+			if _, ok := kept[RunRef{MessageID: row.MessageID, AgentID: row.AgentID}]; ok {
+				continue
+			}
+			moved, err := moveLockedWithReason(ctx, q, row, StatusFailed, ReasonRuntimeLost)
+			if err != nil {
+				return err
+			}
+			out = append(out, StatusReport{Execution: moved, From: StatusRunning, Changed: true})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (r postgresRepository) FailRuntimeLost(ctx context.Context, ttl time.Duration, limit int) ([]StatusReport, error) {
+	var out []StatusReport
+	err := db.WithTx(ctx, r.pool, func(ctx context.Context, tx pgx.Tx) error {
+		out = nil
+		q := store.New(tx)
+		rows, err := q.ClaimRuntimeLostExecutions(ctx, store.ClaimRuntimeLostExecutionsParams{
+			TtlSecs: ttl.Seconds(), RowLimit: int32(limit), //nolint:gosec // limit is the sweeper's batch size, far below MaxInt32
+		})
+		if err != nil {
+			return fmt.Errorf("claim runtime-lost executions: %w", err)
+		}
+		for _, row := range rows {
+			moved, err := moveLockedWithReason(ctx, q, row, StatusFailed, ReasonRuntimeLost)
+			if err != nil {
+				return err
+			}
+			out = append(out, StatusReport{Execution: moved, From: StatusRunning, Changed: true})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }

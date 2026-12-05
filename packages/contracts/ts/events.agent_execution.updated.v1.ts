@@ -11,4 +11,8 @@ export interface AgentExecutionUpdated {
   correlation_id: string;
   previous_status: "queued" | "awaiting_approval" | "running" | "succeeded" | "failed" | "cancelled";
   status: "queued" | "awaiting_approval" | "running" | "succeeded" | "failed" | "cancelled";
+  /**
+   * Set when the server or runtime failed the run for a known cause.
+   */
+  reason?: "runtime_lost" | "runtime_restarted";
 }

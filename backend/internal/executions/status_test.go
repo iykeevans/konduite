@@ -13,7 +13,8 @@ import (
 	"github.com/iykeevans/konduite/packages/contracts/validate"
 )
 
-func (r *fakeRepo) ReportStatus(_ context.Context, runtimeID, messageID, agentID uuid.UUID, to Status) (StatusReport, error) {
+func (r *fakeRepo) ReportStatus(_ context.Context, runtimeID, messageID, agentID uuid.UUID, to Status, reason FailureReason) (StatusReport, error) {
+	r.lastReason = reason
 	if runtimeID != r.runtime {
 		return StatusReport{}, ErrNotFound
 	}

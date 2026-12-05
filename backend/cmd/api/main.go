@@ -54,6 +54,7 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/store"
 	"github.com/iykeevans/konduite/backend/internal/tasks"
 	"github.com/iykeevans/konduite/backend/internal/workspaces"
+	"github.com/iykeevans/konduite/packages/contracts"
 )
 
 func main() {
@@ -148,7 +149,12 @@ func run() error {
 	receiver := gateway.NewMux()
 	acknowledger := deliveries.NewAcknowledger(pool)
 	receiver.Handle(deliveries.FrameEventAck, acknowledger.HandleEventAck)
-	receiver.Handle(deliveries.FrameReconcile, acknowledger.HandleReconcile)
+	receiver.Handle(deliveries.FrameReconcile, func(ctx context.Context, c *gateway.Conn, f contracts.Frame) error {
+		if err := acknowledger.HandleReconcile(ctx, c, f); err != nil {
+			return err
+		}
+		return executionService.HandleReconcile(ctx, c, f)
+	})
 	receiver.Handle(executions.FrameStatus, executionService.HandleStatus)
 	presenceService := presence.NewService(pool, presence.DefaultTimeout)
 	receiver.Handle(presence.FrameHeartbeat, presenceService.HandleHeartbeat)

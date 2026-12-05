@@ -179,6 +179,13 @@ func newStackOn(t *testing.T, bus *natstest.Server, proxy *natstest.Proxy) *stac
 	mux.Handle(deliveries.FrameEventAck, deliveries.NewAcknowledger(pool).HandleEventAck)
 	executionService := executions.NewService(executions.NewPostgresRepository(pool), conversationService, messages.NewPostgresRepository(pool), az)
 	mux.Handle(executions.FrameStatus, executionService.HandleStatus)
+	acknowledger := deliveries.NewAcknowledger(pool)
+	mux.Handle(deliveries.FrameReconcile, func(ctx context.Context, c *gateway.Conn, f contracts.Frame) error {
+		if err := acknowledger.HandleReconcile(ctx, c, f); err != nil {
+			return err
+		}
+		return executionService.HandleReconcile(ctx, c, f)
+	})
 	presenceService := presence.NewService(pool, presence.DefaultTimeout)
 	mux.Handle(presence.FrameHeartbeat, presenceService.HandleHeartbeat)
 	gw := gateway.New(gateway.Config{
@@ -480,6 +487,9 @@ type runtimeClient struct {
 	// blocking serves the runtime's agent with runs that stay open until
 	// canceled. Set it before the first connect.
 	blocking bool
+	// inboxPath is the runtime's inbox file. Empty means a fresh one is made on
+	// the next newClient; restart sets it to keep the state across a crash.
+	inboxPath string
 	// decided carries the id of each execution.decision frame that arrives.
 	decided chan string
 
@@ -589,7 +599,7 @@ func (c *runtimeClient) newClient() {
 			}
 			return out, rows.Err()
 		},
-		InboxPath: filepath.Join(s.t.TempDir(), "inbox.db"),
+		InboxPath: c.inboxFile(),
 		Observe:   c.observe,
 	})
 	if err != nil {
@@ -600,6 +610,13 @@ func (c *runtimeClient) newClient() {
 	c.frames = map[string]int{}
 	c.arrived = make(chan string, 32)
 	c.decided = make(chan string, 32)
+}
+
+func (c *runtimeClient) inboxFile() string {
+	if c.inboxPath == "" {
+		c.inboxPath = filepath.Join(c.s.t.TempDir(), "inbox.db")
+	}
+	return c.inboxPath
 }
 
 func helloMode(m runtimetest.Mode) contracts.RuntimeHelloApprovalMode {

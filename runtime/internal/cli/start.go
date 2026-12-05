@@ -93,6 +93,7 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 				Logger:   log,
 				Holds:    in,
 				Reports:  in,
+				Runs:     in,
 				HoldTTL:  cfg.HoldTTLDuration(),
 				// sup is nil until it is built below. A report made before that,
 				// or while disconnected, stays stored and goes out on connect.
@@ -137,6 +138,7 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 						Hello:     hello,
 						Handler:   handler,
 						InFlight:  disp.InFlight,
+						Running:   disp.RunningSet,
 					})
 					if err != nil {
 						return nil, err

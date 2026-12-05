@@ -113,6 +113,13 @@ func run() error {
 		return err
 	}
 
+	lostSweeper := executions.NewRuntimeLostSweeper(
+		executions.NewService(executions.NewPostgresRepository(pool), nil, nil, nil),
+		executions.RuntimeLostConfig(cfg.ExecutionSweep), slog.Default())
+	if err := reg.Add("execution-runtime-lost-sweeper", lostSweeper.RunEvery); err != nil {
+		return err
+	}
+
 	idemStore := idempotency.NewPostgresStore(pool)
 	if err := reg.Add("idempotency-pruner", func(ctx context.Context) error {
 		return idempotency.RunPruner(ctx, idemStore, idempotency.PruneInterval, slog.Default())

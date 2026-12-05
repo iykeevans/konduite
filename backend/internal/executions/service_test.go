@@ -107,6 +107,17 @@ type fakeRepo struct {
 	// empty mode means the runtime reported none (required).
 	runtime     uuid.UUID
 	runtimeMode Mode
+	// failCalls and lostCalls record the runtime-lost writes; failResult is
+	// what they return, and lastReason the reason of the latest ReportStatus.
+	failCalls  []failCall
+	lostCalls  []time.Duration
+	failResult []StatusReport
+	lastReason FailureReason
+}
+
+type failCall struct {
+	runtime uuid.UUID
+	keep    []RunRef
 }
 
 func (r *fakeRepo) AgentRuntime(context.Context, uuid.UUID) (uuid.UUID, Mode, error) {
