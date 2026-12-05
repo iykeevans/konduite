@@ -24,11 +24,13 @@ type fakeRepo struct {
 	dir      *fakeDirectory
 	members  map[conversations.ParticipantKind]map[uuid.UUID]uuid.UUID
 	clock    time.Time
+	actors   []auth.Principal
 }
 
-func (f *fakeRepo) AddParticipant(_ context.Context, conversationID, workspaceID uuid.UUID, kind conversations.ParticipantKind, id uuid.UUID) (conversations.Participant, bool, error) {
+func (f *fakeRepo) AddParticipant(_ context.Context, actor auth.Principal, conversationID, workspaceID uuid.UUID, kind conversations.ParticipantKind, id uuid.UUID) (conversations.Participant, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.actors = append(f.actors, actor)
 	if kind != conversations.KindUser && f.members[kind][id] != workspaceID {
 		return conversations.Participant{}, false, conversations.ErrParticipantNotInWorkspace
 	}
@@ -49,9 +51,10 @@ func (f *fakeRepo) AddParticipant(_ context.Context, conversationID, workspaceID
 	return conversations.Participant{}, false, conversations.ErrNotFound
 }
 
-func (f *fakeRepo) RemoveParticipant(_ context.Context, conversationID uuid.UUID, kind conversations.ParticipantKind, id uuid.UUID) error {
+func (f *fakeRepo) RemoveParticipant(_ context.Context, actor auth.Principal, conversationID, _ uuid.UUID, kind conversations.ParticipantKind, id uuid.UUID) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.actors = append(f.actors, actor)
 	for i, c := range f.rows {
 		if c.ID == conversationID {
 			f.rows[i].Participants = slices.DeleteFunc(slices.Clone(c.Participants), func(p conversations.Participant) bool {
@@ -65,6 +68,7 @@ func (f *fakeRepo) RemoveParticipant(_ context.Context, conversationID uuid.UUID
 func (f *fakeRepo) Create(_ context.Context, n conversations.NewConversation) (conversations.Conversation, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.actors = append(f.actors, n.Actor)
 	if n.ProjectID != nil && f.projects[*n.ProjectID] != n.WorkspaceID {
 		return conversations.Conversation{}, conversations.ErrProjectNotFound
 	}
@@ -484,10 +488,10 @@ func (r failingRepo) Create(context.Context, conversations.NewConversation) (con
 func (r failingRepo) Get(context.Context, uuid.UUID) (conversations.Conversation, error) {
 	return conversations.Conversation{}, r.err
 }
-func (r failingRepo) AddParticipant(context.Context, uuid.UUID, uuid.UUID, conversations.ParticipantKind, uuid.UUID) (conversations.Participant, bool, error) {
+func (r failingRepo) AddParticipant(context.Context, auth.Principal, uuid.UUID, uuid.UUID, conversations.ParticipantKind, uuid.UUID) (conversations.Participant, bool, error) {
 	return conversations.Participant{}, false, r.err
 }
-func (r failingRepo) RemoveParticipant(context.Context, uuid.UUID, conversations.ParticipantKind, uuid.UUID) error {
+func (r failingRepo) RemoveParticipant(context.Context, auth.Principal, uuid.UUID, uuid.UUID, conversations.ParticipantKind, uuid.UUID) error {
 	return r.err
 }
 func (r failingRepo) List(context.Context, conversations.ListFilter) ([]conversations.Conversation, error) {
@@ -631,4 +635,37 @@ func TestRemoveParticipantIsIdempotent(t *testing.T) {
 		t.Errorf("participants = %v, want %v", participantIDs(got), want)
 	}
 	assertKind(t, f.svc.RemoveParticipant(t.Context(), f.user, c.ID, "bot", agent), errs.KindInvalid)
+}
+
+func TestWritesPassTheCallerToTheRepositoryForAudit(t *testing.T) {
+	f := newFixture(t)
+	agent := f.agentIn(f.workspace)
+	tests := []struct {
+		name string
+		do   func(c conversations.Conversation) error
+	}{
+		{"create", nil},
+		{"add participant", func(c conversations.Conversation) error {
+			_, _, err := f.svc.AddParticipant(t.Context(), f.teammate, c.ID, conversations.ParticipantInput{Kind: conversations.KindAgent, ID: agent})
+			return err
+		}},
+		{"remove participant", func(c conversations.Conversation) error {
+			return f.svc.RemoveParticipant(t.Context(), f.teammate, c.ID, conversations.KindAgent, agent)
+		}},
+	}
+	c := f.create(t, f.user, nil)
+	if got := f.repo.actors; len(got) != 1 || got[0] != f.user {
+		t.Fatalf("create actor = %v, want %v", got, f.user)
+	}
+	for _, tt := range tests[1:] {
+		t.Run(tt.name, func(t *testing.T) {
+			f.repo.actors = nil
+			if err := tt.do(c); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.repo.actors; len(got) != 1 || got[0] != f.teammate {
+				t.Errorf("actor = %v, want %v", got, f.teammate)
+			}
+		})
+	}
 }

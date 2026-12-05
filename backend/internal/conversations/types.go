@@ -80,6 +80,8 @@ type NewConversation struct {
 	ProjectID   *uuid.UUID
 	Title       string
 	CreatedBy   uuid.UUID
+	// Actor is recorded in the audit row.
+	Actor auth.Principal
 }
 
 // ListFilter selects at most Limit conversations of a workspace, newest
@@ -123,9 +125,9 @@ type Repository interface {
 	// AddParticipant adds the participant unless it is already there, in
 	// which case it returns the stored one with created false. Agents and
 	// runtimes must belong to workspaceID; users are not checked here.
-	AddParticipant(ctx context.Context, conversationID, workspaceID uuid.UUID, kind ParticipantKind, id uuid.UUID) (p Participant, created bool, err error)
+	AddParticipant(ctx context.Context, actor auth.Principal, conversationID, workspaceID uuid.UUID, kind ParticipantKind, id uuid.UUID) (p Participant, created bool, err error)
 	// RemoveParticipant removes the participant if present.
-	RemoveParticipant(ctx context.Context, conversationID uuid.UUID, kind ParticipantKind, id uuid.UUID) error
+	RemoveParticipant(ctx context.Context, actor auth.Principal, conversationID, workspaceID uuid.UUID, kind ParticipantKind, id uuid.UUID) error
 }
 
 // Authorizer is the authz.Authorizer method the service needs.

@@ -8,6 +8,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	auditlog "github.com/iykeevans/konduite/backend/internal/audit"
+	"github.com/iykeevans/konduite/backend/internal/auth"
 	"github.com/iykeevans/konduite/backend/internal/platform/db"
 	"github.com/iykeevans/konduite/backend/internal/store"
 )
@@ -45,6 +47,13 @@ func (r postgresRepository) Create(ctx context.Context, n NewConversation) (Conv
 			ConversationID: row.ID, ParticipantType: string(KindUser), ParticipantID: n.CreatedBy,
 		})
 		if err != nil {
+			return err
+		}
+		meta := map[string]string{}
+		if n.ProjectID != nil {
+			meta["project_id"] = n.ProjectID.String()
+		}
+		if err := audit(ctx, q, n.Actor, row.WorkspaceID, row.ID, auditlog.ConversationCreated, meta); err != nil {
 			return err
 		}
 		c = fromRow(row)
@@ -95,7 +104,7 @@ func (r postgresRepository) List(ctx context.Context, f ListFilter) ([]Conversat
 	return out, nil
 }
 
-func (r postgresRepository) AddParticipant(ctx context.Context, conversationID, workspaceID uuid.UUID, kind ParticipantKind, id uuid.UUID) (Participant, bool, error) {
+func (r postgresRepository) AddParticipant(ctx context.Context, actor auth.Principal, conversationID, workspaceID uuid.UUID, kind ParticipantKind, id uuid.UUID) (Participant, bool, error) {
 	var (
 		out     Participant
 		created bool
@@ -123,7 +132,7 @@ func (r postgresRepository) AddParticipant(ctx context.Context, conversationID, 
 		})
 		if err == nil {
 			out, created = fromParticipantRow(row), true
-			return nil
+			return audit(ctx, q, actor, workspaceID, conversationID, auditlog.ConversationParticipantAdded, participantMeta(kind, id))
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
@@ -143,9 +152,35 @@ func (r postgresRepository) AddParticipant(ctx context.Context, conversationID, 
 	return out, created, nil
 }
 
-func (r postgresRepository) RemoveParticipant(ctx context.Context, conversationID uuid.UUID, kind ParticipantKind, id uuid.UUID) error {
-	return store.New(r.pool).DeleteConversationParticipant(ctx, store.DeleteConversationParticipantParams{
-		ConversationID: conversationID, ParticipantType: string(kind), ParticipantID: id,
+func (r postgresRepository) RemoveParticipant(ctx context.Context, actor auth.Principal, conversationID, workspaceID uuid.UUID, kind ParticipantKind, id uuid.UUID) error {
+	return db.WithTx(ctx, r.pool, func(ctx context.Context, tx pgx.Tx) error {
+		q := store.New(tx)
+		_, err := q.GetConversationParticipant(ctx, store.GetConversationParticipantParams{
+			ConversationID: conversationID, ParticipantType: string(kind), ParticipantID: id,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := q.DeleteConversationParticipant(ctx, store.DeleteConversationParticipantParams{
+			ConversationID: conversationID, ParticipantType: string(kind), ParticipantID: id,
+		}); err != nil {
+			return err
+		}
+		return audit(ctx, q, actor, workspaceID, conversationID, auditlog.ConversationParticipantRemoved, participantMeta(kind, id))
+	})
+}
+
+func participantMeta(kind ParticipantKind, id uuid.UUID) map[string]string {
+	return map[string]string{"participant_type": string(kind), "participant_id": id.String()}
+}
+
+func audit(ctx context.Context, q *store.Queries, actor auth.Principal, workspaceID, conversationID uuid.UUID, action string, meta map[string]string) error {
+	return auditlog.Write(ctx, q, auditlog.Entry{
+		WorkspaceID: workspaceID, Actor: auditlog.Actor{Type: string(actor.Kind), ID: actor.ID},
+		Action: action, Resource: auditlog.Resource{Type: "conversation", ID: conversationID}, Metadata: meta,
 	})
 }
 

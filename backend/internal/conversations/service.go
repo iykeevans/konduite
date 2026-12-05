@@ -55,7 +55,7 @@ func (s *Service) Create(ctx context.Context, p auth.Principal, in CreateInput) 
 		}
 	}
 	c, err := s.repo.Create(ctx, NewConversation{
-		WorkspaceID: in.WorkspaceID, ProjectID: in.ProjectID, Title: title, CreatedBy: p.ID,
+		WorkspaceID: in.WorkspaceID, ProjectID: in.ProjectID, Title: title, CreatedBy: p.ID, Actor: p,
 	})
 	if errors.Is(err, ErrProjectNotFound) {
 		return Conversation{}, projectNotFound
@@ -125,7 +125,7 @@ func (s *Service) AddParticipant(ctx context.Context, p auth.Principal, conversa
 			return Participant{}, false, err
 		}
 	}
-	added, created, err := s.repo.AddParticipant(ctx, c.ID, c.WorkspaceID, in.Kind, in.ID)
+	added, created, err := s.repo.AddParticipant(ctx, p, c.ID, c.WorkspaceID, in.Kind, in.ID)
 	if errors.Is(err, ErrParticipantNotInWorkspace) {
 		return Participant{}, false, notInWorkspace
 	}
@@ -145,7 +145,7 @@ func (s *Service) RemoveParticipant(ctx context.Context, p auth.Principal, conve
 	if err != nil {
 		return err
 	}
-	return s.repo.RemoveParticipant(ctx, c.ID, kind, id)
+	return s.repo.RemoveParticipant(ctx, p, c.ID, c.WorkspaceID, kind, id)
 }
 
 // Changeable returns the conversation if p may contribute to it (post

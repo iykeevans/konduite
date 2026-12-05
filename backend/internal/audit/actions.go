@@ -41,6 +41,13 @@ const (
 	IntegrationMappingDeleted = "integration.mapping_deleted"
 )
 
+// Conversations and their participants.
+const (
+	ConversationCreated            = "conversation.created"
+	ConversationParticipantAdded   = "conversation.participant_added"
+	ConversationParticipantRemoved = "conversation.participant_removed"
+)
+
 // Agent grants on a project (AGENT-005).
 const (
 	ProjectAgentGranted            = "project.agent_granted"
@@ -81,5 +88,6 @@ func All() []string {
 		IntegrationMappingUpdated, IntegrationMappingDeleted,
 		ProjectAgentGranted, ProjectAgentPermissionsChanged, ProjectAgentRevoked, ApprovalRequested, ApprovalGranted, ApprovalDenied,
 		ExecutionStarted, ExecutionCompleted, ExecutionCancelled,
+		ConversationCreated, ConversationParticipantAdded, ConversationParticipantRemoved,
 	}
 }
