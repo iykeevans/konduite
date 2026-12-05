@@ -2,7 +2,6 @@ package members
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"time"
 
@@ -11,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	auditlog "github.com/iykeevans/konduite/backend/internal/audit"
 	"github.com/iykeevans/konduite/backend/internal/authz"
 	"github.com/iykeevans/konduite/backend/internal/platform/db"
 	"github.com/iykeevans/konduite/backend/internal/store"
@@ -223,18 +223,9 @@ func (r postgresRepository) AcceptInvitation(ctx context.Context, a Acceptance) 
 }
 
 func audit(ctx context.Context, q *store.Queries, ws, actorID uuid.UUID, action, resourceType string, resourceID uuid.UUID, metadata any) error {
-	meta, err := json.Marshal(metadata)
-	if err != nil {
-		return err
-	}
-	return q.InsertAuditLog(ctx, store.InsertAuditLogParams{
-		WorkspaceID:  &ws,
-		ActorType:    "user",
-		ActorID:      &actorID,
-		Action:       action,
-		ResourceType: resourceType,
-		ResourceID:   &resourceID,
-		Metadata:     meta,
+	return auditlog.Write(ctx, q, auditlog.Entry{
+		WorkspaceID: ws, Actor: auditlog.Actor{Type: auditlog.ActorUser, ID: actorID},
+		Action: action, Resource: auditlog.Resource{Type: resourceType, ID: resourceID}, Metadata: metadata,
 	})
 }
 

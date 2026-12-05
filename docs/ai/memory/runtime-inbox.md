@@ -3,7 +3,7 @@ name: runtime-inbox
 description: "How the runtime records, acks and dedupes pushed events (RT-007): the received/dispatching/done states, why a failed dispatch is not retried, and the same-frame-id rule for resends"
 metadata:
   type: project
-  modified: 2026-12-05
+  modified: 2026-12-04
 ---
 
 # Runtime inbox
@@ -17,6 +17,5 @@ metadata:
 - **Handler errors close the connection with 1011**, so dispatch must hand work off and return quickly.
 - `done` records older than 7 days are pruned on `Open`. bbolt locks the file, so a second `agenthub` gets "state file ... is in use".
 - Nothing calls the handler in production yet. RT-006's `agenthub start` should open the inbox and pass `in.Handler(...)` to `connection.Dial`.
-- **`done` means handed off, not finished** (ADP-001). Dispatch calls `AgentAdapter.Start` with the executor's long-lived ctx and returns once it returns, so a `done` record can still have a running execution. RT-009 reconciles those. See [[adapter-interface]].
 
-Related: [[message-routing]], [[adapter-interface]]
+Related: [[message-routing]]
