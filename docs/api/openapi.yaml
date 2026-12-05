@@ -1918,6 +1918,180 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/executions:
+    post:
+      summary: Queue an agent to run on a task message.
+      description: |
+        The caller must be a user who may contribute to the message's
+        conversation. The message must be a `task` message and the agent must
+        be a participant of that conversation. A run for the same message and
+        agent already exists: 200 with it, nothing new is written. Otherwise
+        201 with the new execution in `queued`.
+
+        The insert, its first history row and an `agent_execution.created`
+        event (ids and status only) commit together.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message_id, agent_id]
+              properties:
+                message_id: { type: string, format: uuid }
+                agent_id: { type: string, format: uuid }
+      responses:
+        "201":
+          description: Queued.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/AgentExecution" }
+        "200":
+          description: The execution already exists for this message and agent.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/AgentExecution" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The caller can read the conversation but not contribute to it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No such message, or the caller cannot read its conversation. Agent principals always get this.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: Missing ids, a message that is not a task, or an agent that is not a participant (`details.fields`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/executions/{id}:
+    get:
+      summary: Read an execution and the receipt state of its message for the agent.
+      description: |
+        `receipt` is the delivery state of the message for the agent, from the
+        runtime's receipt ack (`pending`, `sent`, `acknowledged`, `failed`). It
+        is `null` when the agent never received the message. It moves
+        separately from `status`, which is the execution's own lifecycle.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The execution.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/AgentExecution" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: No such execution, the caller cannot read its conversation, or the id is not a UUID.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/executions/{id}/events:
+    get:
+      summary: Page through an execution's status history.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: after_seq, in: query, required: false, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        "200":
+          description: One page of history rows, in seq order. `next_after_seq` is null on the last page.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [items, next_after_seq]
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          required: [seq, from_status, to_status, occurred_at]
+                          properties:
+                            seq: { type: integer }
+                            from_status: { type: string, nullable: true }
+                            to_status: { type: string }
+                            occurred_at: { type: string, format: date-time }
+                      next_after_seq: { type: integer, nullable: true }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: No such execution, or the caller cannot read its conversation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: A bad after_seq or limit (`details.fields`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/executions/{id}/cancel:
+    post:
+      summary: Cancel an execution that has not finished.
+      description: |
+        Needs the right to contribute to the conversation. Cancelling a
+        cancelled execution returns it unchanged. An execution that succeeded
+        or failed gets 409. Stopping a running adapter is the runtime's part
+        and is not yet wired, so the status changes here, not on the runtime.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The cancelled execution.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/AgentExecution" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The caller can read the conversation but not contribute to it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No such execution, or the caller cannot read its conversation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The execution already succeeded or failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /api/v1/admin/dlq:
     get:
       summary: List dead-lettered events, oldest first. Platform admins only.
@@ -3140,6 +3314,29 @@ components:
       properties:
         type: { type: string, enum: [user, agent] }
         id: { type: string, format: uuid }
+    AgentExecution:
+      type: object
+      required: [id, workspace_id, conversation_id, message_id, agent_id, correlation_id, status, requested_by, created_at, updated_at, receipt]
+      properties:
+        id: { type: string, format: uuid }
+        workspace_id: { type: string, format: uuid }
+        conversation_id: { type: string, format: uuid }
+        message_id: { type: string, format: uuid }
+        agent_id: { type: string, format: uuid }
+        correlation_id: { type: string, format: uuid }
+        status: { type: string, enum: [queued, awaiting_approval, running, succeeded, failed, cancelled] }
+        requested_by: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        started_at: { type: string, format: date-time, nullable: true }
+        finished_at: { type: string, format: date-time, nullable: true }
+        receipt:
+          type: object
+          nullable: true
+          required: [status]
+          properties:
+            status: { type: string, enum: [pending, sent, acknowledged, failed] }
+            acknowledged_at: { type: string, format: date-time, nullable: true }
     Task:
       type: object
       required: [id, workspace_id, project_id, conversation_id, title, description, status, assignee, created_by, created_at, updated_at]

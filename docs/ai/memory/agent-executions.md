@@ -1,0 +1,22 @@
+---
+name: agent-executions
+description: "Server side of an agent run (ADP-006 backend): one execution per message and agent, the state machine with awaiting_approval reserved, receipt vs execution status, cancel rules, and the execution events on the bus: read before touching backend/internal/executions or the runtime's status reporting"
+metadata:
+  type: project
+  modified: 2026-12-05
+---
+
+# Agent executions (backend)
+
+Decided in ADP-006 backend, 2026-12-05. Code: `backend/internal/executions`, migrations `00075`/`00076`, `backend/sql/queries/executions.sql`. The runtime half is [[task-execution-dispatch]].
+
+- **One execution per (message, agent).** `UNIQUE (message_id, agent_id)` makes `POST /executions` idempotent without an Idempotency-Key: a retry returns the stored run with 200 and writes nothing. `correlation_id` is minted by the server and unique, and tags the run's events.
+- **Who may start one:** a user who may *contribute* to the message's conversation (`conversations.Changeable`), on a `task` message, with the agent a participant of that conversation. Agent principals get 404 for now. Viewers get 403. A hidden conversation gets the same 404 as a missing message.
+- **State machine** (`state.go`, table-tested): queued to running, awaiting_approval, cancelled or failed; awaiting_approval to queued (approved) or cancelled (denied); running to succeeded, failed or cancelled. Succeeded, failed and cancelled are final. `awaiting_approval` exists in the machine and the schema, but nothing enters it until SEC-006 adds enforcement.
+- **Cancel:** an unfinished run goes to cancelled; cancelling a cancelled run returns it unchanged; succeeded or failed gives 409. The status changes on the server only. The runtime is not told yet, so a running adapter keeps going until the runtime half reports back.
+- **Receipt and execution are separate.** The receipt is `message_deliveries` for (message, agent), read by join and returned as `receipt` (null when the agent never received the message). The execution `status` is the run's own lifecycle. Neither is copied into the other.
+- **History:** `agent_execution_events` has one row per transition with `seq` (1 for creation), written in the same tx as the status change. `GET /executions/{id}/events` pages it.
+- **Bus:** `agent_execution.created` and `agent_execution.updated` carry ids, statuses and `project_id` only. `project_id` is copied from the conversation when the run starts, so the realtime hub scopes project runs to project members. Both types are on the dashboard allow-list in `realtime/hub.go`.
+- **Known gaps:** no runtime-reported transitions (queued to running and the terminal states come from a runtime frame that does not exist yet); held or approved runs are not stored; no audit rows for start or cancel; agent principals cannot start runs.
+
+Related: [[message-routing]], [[message-ordering-and-idempotency]], [[workspace-authorization]], [[task-management]]

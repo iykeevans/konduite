@@ -52,6 +52,83 @@ type AgentCapabilities struct {
 	SupportsStreaming *bool `json:"supports_streaming,omitempty,omitzero"`
 }
 
+// An agent was asked to run on a task message. Ids, correlation id and status
+// only: the message content never reaches the bus.
+type AgentExecutionCreated struct {
+	// AgentID corresponds to the JSON schema field "agent_id".
+	AgentID string `json:"agent_id"`
+
+	// ConversationID corresponds to the JSON schema field "conversation_id".
+	ConversationID string `json:"conversation_id"`
+
+	// CorrelationID corresponds to the JSON schema field "correlation_id".
+	CorrelationID string `json:"correlation_id"`
+
+	// ExecutionID corresponds to the JSON schema field "execution_id".
+	ExecutionID string `json:"execution_id"`
+
+	// MessageID corresponds to the JSON schema field "message_id".
+	MessageID string `json:"message_id"`
+
+	// RequestedBy corresponds to the JSON schema field "requested_by".
+	RequestedBy string `json:"requested_by"`
+
+	// Status corresponds to the JSON schema field "status".
+	Status AgentExecutionCreatedStatus `json:"status"`
+}
+
+type AgentExecutionCreatedStatus string
+
+const AgentExecutionCreatedStatusAwaitingApproval AgentExecutionCreatedStatus = "awaiting_approval"
+const AgentExecutionCreatedStatusCancelled AgentExecutionCreatedStatus = "cancelled"
+const AgentExecutionCreatedStatusFailed AgentExecutionCreatedStatus = "failed"
+const AgentExecutionCreatedStatusQueued AgentExecutionCreatedStatus = "queued"
+const AgentExecutionCreatedStatusRunning AgentExecutionCreatedStatus = "running"
+const AgentExecutionCreatedStatusSucceeded AgentExecutionCreatedStatus = "succeeded"
+
+// An execution changed status. Ids and statuses only: consumers read the execution
+// by id.
+type AgentExecutionUpdated struct {
+	// AgentID corresponds to the JSON schema field "agent_id".
+	AgentID string `json:"agent_id"`
+
+	// ConversationID corresponds to the JSON schema field "conversation_id".
+	ConversationID string `json:"conversation_id"`
+
+	// CorrelationID corresponds to the JSON schema field "correlation_id".
+	CorrelationID string `json:"correlation_id"`
+
+	// ExecutionID corresponds to the JSON schema field "execution_id".
+	ExecutionID string `json:"execution_id"`
+
+	// MessageID corresponds to the JSON schema field "message_id".
+	MessageID string `json:"message_id"`
+
+	// PreviousStatus corresponds to the JSON schema field "previous_status".
+	PreviousStatus AgentExecutionUpdatedPreviousStatus `json:"previous_status"`
+
+	// Status corresponds to the JSON schema field "status".
+	Status AgentExecutionUpdatedStatus `json:"status"`
+}
+
+type AgentExecutionUpdatedPreviousStatus string
+
+const AgentExecutionUpdatedPreviousStatusAwaitingApproval AgentExecutionUpdatedPreviousStatus = "awaiting_approval"
+const AgentExecutionUpdatedPreviousStatusCancelled AgentExecutionUpdatedPreviousStatus = "cancelled"
+const AgentExecutionUpdatedPreviousStatusFailed AgentExecutionUpdatedPreviousStatus = "failed"
+const AgentExecutionUpdatedPreviousStatusQueued AgentExecutionUpdatedPreviousStatus = "queued"
+const AgentExecutionUpdatedPreviousStatusRunning AgentExecutionUpdatedPreviousStatus = "running"
+const AgentExecutionUpdatedPreviousStatusSucceeded AgentExecutionUpdatedPreviousStatus = "succeeded"
+
+type AgentExecutionUpdatedStatus string
+
+const AgentExecutionUpdatedStatusAwaitingApproval AgentExecutionUpdatedStatus = "awaiting_approval"
+const AgentExecutionUpdatedStatusCancelled AgentExecutionUpdatedStatus = "cancelled"
+const AgentExecutionUpdatedStatusFailed AgentExecutionUpdatedStatus = "failed"
+const AgentExecutionUpdatedStatusQueued AgentExecutionUpdatedStatus = "queued"
+const AgentExecutionUpdatedStatusRunning AgentExecutionUpdatedStatus = "running"
+const AgentExecutionUpdatedStatusSucceeded AgentExecutionUpdatedStatus = "succeeded"
+
 // A session record was stored for an agent. Ids and status only: the title and the
 // provider session id never reach the bus.
 type AgentSessionCreated struct {

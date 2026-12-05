@@ -1,0 +1,173 @@
+package executions
+
+import (
+	"context"
+	"errors"
+
+	"github.com/google/uuid"
+
+	"github.com/iykeevans/konduite/backend/internal/auth"
+	"github.com/iykeevans/konduite/backend/internal/conversations"
+	"github.com/iykeevans/konduite/backend/internal/messages"
+	"github.com/iykeevans/konduite/backend/internal/platform/errs"
+)
+
+// StartInput asks for agent AgentID to run on task message MessageID.
+type StartInput struct {
+	MessageID uuid.UUID
+	AgentID   uuid.UUID
+}
+
+// Service starts, reads and cancels executions. Authorization is the
+// conversation's: a user may start or cancel where they may contribute, and
+// read where they may read.
+type Service struct {
+	repo  Repository
+	convs Conversations
+	msgs  Messages
+}
+
+// NewService returns a Service storing executions in repo.
+func NewService(repo Repository, convs Conversations, msgs Messages) *Service {
+	return &Service{repo: repo, convs: convs, msgs: msgs}
+}
+
+// Start queues an execution of the agent on the message. created is false
+// and the stored execution is returned when that agent already has one for
+// the message. The message must be a task, and the agent a participant of its
+// conversation. Only users start executions; other principals get 404.
+func (s *Service) Start(ctx context.Context, p auth.Principal, in StartInput) (Execution, bool, error) {
+	fields := map[string]string{}
+	if in.MessageID == uuid.Nil {
+		fields["message_id"] = "required"
+	}
+	if in.AgentID == uuid.Nil {
+		fields["agent_id"] = "required"
+	}
+	if len(fields) > 0 {
+		return Execution{}, false, errs.Invalid("invalid execution", fields)
+	}
+	if p.Kind != auth.KindUser {
+		return Execution{}, false, errMessageNotFound()
+	}
+	msg, err := s.msgs.Get(ctx, in.MessageID)
+	if errors.Is(err, messages.ErrNotFound) {
+		return Execution{}, false, errMessageNotFound()
+	}
+	if err != nil {
+		return Execution{}, false, err
+	}
+	conv, err := s.convs.Changeable(ctx, p, msg.ConversationID)
+	if err != nil {
+		if isNotFound(err) {
+			return Execution{}, false, errMessageNotFound()
+		}
+		return Execution{}, false, err
+	}
+	if msg.Type != messages.TypeTask {
+		return Execution{}, false, errs.Invalid("invalid execution", map[string]string{"message_id": "must be a task message"})
+	}
+	if !isParticipant(conv, in.AgentID) {
+		return Execution{}, false, errs.Invalid("invalid execution", map[string]string{"agent_id": "must be a participant of the conversation"})
+	}
+	e, created, err := s.repo.Start(ctx, NewExecution{
+		WorkspaceID:    conv.WorkspaceID,
+		ProjectID:      conv.ProjectID,
+		ConversationID: conv.ID,
+		MessageID:      msg.ID,
+		AgentID:        in.AgentID,
+		CorrelationID:  uuid.New(),
+		RequestedBy:    p.ID,
+	})
+	return e, created, err
+}
+
+// Get returns the execution and its receipt state if p may read its
+// conversation. A hidden execution gets the same 404 as a missing one.
+func (s *Service) Get(ctx context.Context, p auth.Principal, id uuid.UUID) (Execution, *Receipt, error) {
+	e, err := s.readable(ctx, p, id)
+	if err != nil {
+		return Execution{}, nil, err
+	}
+	receipt, err := s.repo.Receipt(ctx, e.MessageID, e.AgentID)
+	if err != nil {
+		return Execution{}, nil, err
+	}
+	return e, receipt, nil
+}
+
+// Events returns a page of the execution's status history if p may read its
+// conversation.
+func (s *Service) Events(ctx context.Context, p auth.Principal, id uuid.UUID, afterSeq int32, limit int) ([]Event, error) {
+	if _, err := s.readable(ctx, p, id); err != nil {
+		return nil, err
+	}
+	return s.repo.Events(ctx, id, afterSeq, limit)
+}
+
+// Cancel ends an execution that has not finished. Cancelling one that is
+// already cancelled returns it unchanged; one that succeeded or failed gets
+// 409. The runtime is not told yet: stopping a running adapter is the
+// runtime's half of ADP-006.
+func (s *Service) Cancel(ctx context.Context, p auth.Principal, id uuid.UUID) (Execution, error) {
+	e, err := s.repo.Get(ctx, id)
+	if err != nil {
+		return Execution{}, asExecutionNotFound(err)
+	}
+	if _, err := s.convs.Changeable(ctx, p, e.ConversationID); err != nil {
+		return Execution{}, asExecutionNotFound(err)
+	}
+	if e.Status == StatusCancelled {
+		return e, nil
+	}
+	if !Cancelable(e.Status) {
+		return Execution{}, errs.Conflict("execution has already finished")
+	}
+	updated, _, err := s.repo.Transition(ctx, id, StatusCancelled)
+	if errors.Is(err, ErrInvalidTransition) {
+		return Execution{}, errs.Conflict("execution has already finished")
+	}
+	if err != nil {
+		return Execution{}, asExecutionNotFound(err)
+	}
+	return updated, nil
+}
+
+func (s *Service) readable(ctx context.Context, p auth.Principal, id uuid.UUID) (Execution, error) {
+	e, err := s.repo.Get(ctx, id)
+	if err != nil {
+		return Execution{}, asExecutionNotFound(err)
+	}
+	if _, err := s.convs.Get(ctx, p, e.ConversationID); err != nil {
+		return Execution{}, asExecutionNotFound(err)
+	}
+	return e, nil
+}
+
+func isParticipant(c conversations.Conversation, agentID uuid.UUID) bool {
+	for _, part := range c.Participants {
+		if part.Kind == conversations.KindAgent && part.ID == agentID {
+			return true
+		}
+	}
+	return false
+}
+
+// isNotFound reports whether err hides the resource: the conversation layer
+// answers 403 for a readable conversation the caller may not change, and 404
+// for one they cannot see.
+func isNotFound(err error) bool {
+	e, ok := errs.As(err)
+	return ok && e.Kind == errs.KindNotFound
+}
+
+func errMessageNotFound() error {
+	return errs.NotFound("message not found")
+}
+
+func asExecutionNotFound(err error) error {
+	if errors.Is(err, ErrNotFound) || isNotFound(err) {
+		return errs.NotFound("execution not found")
+	}
+	return err
+}

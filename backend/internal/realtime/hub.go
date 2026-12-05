@@ -77,6 +77,9 @@ var forwarded = map[string]bool{
 
 	"agent_session.created": true,
 	"agent_session.updated": true,
+
+	"agent_execution.created": true,
+	"agent_execution.updated": true,
 }
 
 // Authorizer is authz.Authorizer's Can.

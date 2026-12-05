@@ -28,6 +28,30 @@ type Agent struct {
 	LastActiveAt *time.Time
 }
 
+type AgentExecution struct {
+	ID             uuid.UUID
+	WorkspaceID    uuid.UUID
+	ProjectID      *uuid.UUID
+	ConversationID uuid.UUID
+	MessageID      uuid.UUID
+	AgentID        uuid.UUID
+	CorrelationID  uuid.UUID
+	Status         string
+	RequestedBy    uuid.UUID
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	StartedAt      *time.Time
+	FinishedAt     *time.Time
+}
+
+type AgentExecutionEvent struct {
+	ExecutionID uuid.UUID
+	Seq         int32
+	FromStatus  *string
+	ToStatus    string
+	OccurredAt  time.Time
+}
+
 type AgentProjectAccess struct {
 	AgentID     uuid.UUID
 	ProjectID   uuid.UUID
