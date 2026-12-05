@@ -30,7 +30,7 @@ type recordingSlack struct {
 	err      error
 }
 
-func (r *recordingSlack) PostMessage(_ context.Context, _, channel, text, threadTS string) (string, error) {
+func (r *recordingSlack) PostMessage(_ context.Context, _, channel, text, threadTS string, _ uuid.UUID) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.err != nil {

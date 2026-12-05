@@ -142,7 +142,7 @@ type fakePoster struct {
 	ids   map[string]uuid.UUID
 }
 
-func (f *fakePoster) Post(_ context.Context, p auth.Principal, convID uuid.UUID, in messages.PostInput) (messages.Message, bool, error) {
+func (f *fakePoster) PostFromSlack(_ context.Context, p auth.Principal, convID uuid.UUID, in messages.PostInput) (messages.Message, bool, error) {
 	if f.err != nil {
 		f.calls = append(f.calls, postCall{principal: p, conversationID: convID, in: in})
 		return messages.Message{}, false, f.err
@@ -290,7 +290,8 @@ func TestEchoLoopRoundTripStopsAtTheFirstHop(t *testing.T) {
 
 	// Slack echoes Konduite's own post back as an event. Ingesting it again
 	// would post a second copy, so the echo must add nothing.
-	echo := f.record(t, slackEcho(map[string]any{"bot_id": "B1", "subtype": "bot_message"}))
+	realEvent, _ := realEcho(t, uuid.New(), "hello from slack")
+	echo := f.record(t, realEvent)
 	if err := f.processor.Handle(t.Context(), deliveryFor(t, echo)); err != nil {
 		t.Fatalf("Handle(echo) = %v", err)
 	}

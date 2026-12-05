@@ -140,7 +140,7 @@ func AppendTx(ctx context.Context, tx pgx.Tx, n NewMessage) (Message, bool, erro
 			MessageType:    string(n.Type),
 			Content:        n.Content,
 			Metadata:       metadata,
-			Untrusted:      originOf(n.Sender.Kind).Untrusted(),
+			Untrusted:      n.untrusted(),
 		})
 		if err == nil && n.Sender.Kind == conversations.KindAgent {
 			err = q.TouchAgentLastActive(ctx, n.Sender.ID)
