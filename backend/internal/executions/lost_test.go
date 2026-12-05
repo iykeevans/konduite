@@ -18,7 +18,7 @@ func (r *fakeRepo) FailRunningNotIn(_ context.Context, runtimeID uuid.UUID, keep
 	return r.failResult, nil
 }
 
-func (r *fakeRepo) FailRuntimeLost(_ context.Context, ttl time.Duration, limit int) ([]StatusReport, error) {
+func (r *fakeRepo) FailRuntimeLost(_ context.Context, ttl time.Duration, _ int) ([]StatusReport, error) {
 	r.lostCalls = append(r.lostCalls, ttl)
 	return r.failResult, nil
 }

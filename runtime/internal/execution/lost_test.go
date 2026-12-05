@@ -35,7 +35,7 @@ func restartedOn(t *testing.T, in *inbox.Inbox) (*execution.Dispatcher, *sink) {
 	return d, out
 }
 
-func startBlocked(t *testing.T) (*reportRig, *runtimetest.Blocking) {
+func startBlocked(t *testing.T) *reportRig {
 	t.Helper()
 	block := runtimetest.NewBlocking()
 	r := newReportRig(t, execution.ModeAuto, 0, block)
@@ -45,11 +45,11 @@ func startBlocked(t *testing.T) (*reportRig, *runtimetest.Blocking) {
 	if first, _ := r.out.next(t); first != contracts.ExecutionStatusStatusRunning {
 		t.Fatalf("first report %s, want running", first)
 	}
-	return r, block
+	return r
 }
 
 func TestRunningRecordLivesExactlyAsLongAsTheRun(t *testing.T) {
-	r, _ := startBlocked(t)
+	r := startBlocked(t)
 	recs, err := r.in.Runs()
 	if err != nil || len(recs) != 1 {
 		t.Fatalf("run records while running = %d, %v; want 1", len(recs), err)
@@ -66,9 +66,7 @@ func TestRunningRecordLivesExactlyAsLongAsTheRun(t *testing.T) {
 			t.Fatalf("record %s: ids only, never message content", raw)
 		}
 	}
-	if err := r.d.Dispatch(context.Background(), cancelFrame(t)); err != nil {
-		t.Fatal(err)
-	}
+	awaitDone(t, cancelDone(t, r.d, cancelFrame(t)))
 	r.d.Wait()
 	if recs, err := r.in.Runs(); err != nil || len(recs) != 0 {
 		t.Fatalf("run records after the run ended = %d, %v; want none", len(recs), err)
@@ -86,7 +84,7 @@ func TestAFailedStartLeavesNoRunRecord(t *testing.T) {
 }
 
 func TestRestoreReportsALostRunFailedAsRestartedAndClearsIt(t *testing.T) {
-	first, _ := startBlocked(t)
+	first := startBlocked(t)
 	if first.d.InFlight() == nil {
 		t.Fatal("setup: nothing in flight")
 	}
@@ -149,7 +147,7 @@ func TestRestoreDoesNotFailARunWhoseFinalReportIsAlreadyPending(t *testing.T) {
 }
 
 func TestRunningSetHasRunningRunsAndRunsWithUnackedReports(t *testing.T) {
-	r, _ := startBlocked(t)
+	r := startBlocked(t)
 	got, complete := r.d.RunningSet()
 	if !complete || len(got) != 1 || got[0].MessageID != "m1" || got[0].AgentID != known.ID {
 		t.Fatalf("RunningSet while running = %+v, %v; want the m1 run", got, complete)
