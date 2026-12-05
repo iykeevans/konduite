@@ -41,11 +41,15 @@ const (
 	IntegrationMappingDeleted = "integration.mapping_deleted"
 )
 
-// Reserved for AGENT-005 and the approval and execution tickets; nothing
-// emits them yet.
+// Agent grants on a project (AGENT-005).
 const (
-	AgentAccessGranted = "agent.access_granted"
-	AgentAccessRevoked = "agent.access_revoked"
+	ProjectAgentGranted            = "project.agent_granted"
+	ProjectAgentPermissionsChanged = "project.agent_permissions_changed"
+	ProjectAgentRevoked            = "project.agent_revoked"
+)
+
+// Reserved for the approval and execution tickets; nothing emits them yet.
+const (
 	ApprovalRequested  = "approval.requested"
 	ApprovalGranted    = "approval.granted"
 	ApprovalDenied     = "approval.denied"
@@ -75,7 +79,7 @@ func All() []string {
 		AgentCreated, AgentUpdated, AgentDeleted, RuntimeRegistered, RuntimeRevoked,
 		IntegrationConnected, IntegrationDisconnected, IntegrationMappingCreated,
 		IntegrationMappingUpdated, IntegrationMappingDeleted,
-		AgentAccessGranted, AgentAccessRevoked, ApprovalRequested, ApprovalGranted, ApprovalDenied,
+		ProjectAgentGranted, ProjectAgentPermissionsChanged, ProjectAgentRevoked, ApprovalRequested, ApprovalGranted, ApprovalDenied,
 		ExecutionStarted, ExecutionCompleted, ExecutionCancelled,
 	}
 }

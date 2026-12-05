@@ -34,6 +34,8 @@ type AgentProjectAccess struct {
 	WorkspaceID uuid.UUID
 	GrantedBy   uuid.UUID
 	GrantedAt   time.Time
+	Permissions []string
+	UpdatedAt   time.Time
 }
 
 type AgentRuntimeInstance struct {

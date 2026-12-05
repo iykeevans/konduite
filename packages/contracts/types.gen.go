@@ -5,6 +5,39 @@ package contracts
 import "encoding/json"
 import "time"
 
+// An agent was given access to a project, or its permissions there changed.
+// Carries ids and the agent's full permission set only.
+type AgentAccessGranted struct {
+	// AgentID corresponds to the JSON schema field "agent_id".
+	AgentID string `json:"agent_id"`
+
+	// GrantedBy corresponds to the JSON schema field "granted_by".
+	GrantedBy string `json:"granted_by"`
+
+	// Permissions corresponds to the JSON schema field "permissions".
+	Permissions []AgentAccessGrantedPermissionsElem `json:"permissions"`
+
+	// ProjectID corresponds to the JSON schema field "project_id".
+	ProjectID string `json:"project_id"`
+}
+
+type AgentAccessGrantedPermissionsElem string
+
+const AgentAccessGrantedPermissionsElemProjectContribute AgentAccessGrantedPermissionsElem = "project.contribute"
+const AgentAccessGrantedPermissionsElemProjectView AgentAccessGrantedPermissionsElem = "project.view"
+
+// An agent's access to a project was removed. Carries ids only.
+type AgentAccessRevoked struct {
+	// AgentID corresponds to the JSON schema field "agent_id".
+	AgentID string `json:"agent_id"`
+
+	// ProjectID corresponds to the JSON schema field "project_id".
+	ProjectID string `json:"project_id"`
+
+	// RevokedBy corresponds to the JSON schema field "revoked_by".
+	RevokedBy string `json:"revoked_by"`
+}
+
 type AgentCapabilities struct {
 	// SessionScope corresponds to the JSON schema field "session_scope".
 	SessionScope *string `json:"session_scope,omitempty,omitzero"`
