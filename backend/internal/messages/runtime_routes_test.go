@@ -41,6 +41,27 @@ func TestRuntimeRoutePostsAsTheAgentWithIdempotency(t *testing.T) {
 	}
 }
 
+// An agent reads a conversation it participates in, and gets the same 404 as
+// for a missing conversation when it is not a participant.
+func TestRuntimeRouteReadsOnlyConversationsTheAgentIsIn(t *testing.T) {
+	f := newAgentFixture(t)
+	read := func(p auth.Principal, conv string) *httptest.ResponseRecorder {
+		r := chi.NewRouter()
+		messages.NewHandler(f.svc).RuntimeRoutes(injectPrincipal(p))(r)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/runtime/conversations/"+conv+"/messages", nil)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		return rec
+	}
+
+	if rec := read(f.agent, f.open.String()); rec.Code != http.StatusOK {
+		t.Errorf("participant read = %d, want 200: %s", rec.Code, rec.Body)
+	}
+	if rec := read(f.outside, f.open.String()); rec.Code != http.StatusNotFound {
+		t.Errorf("non-participant read = %d, want 404", rec.Code)
+	}
+}
+
 // Without a principal from the agent middleware the route never reaches the
 // handler.
 func TestRuntimeRouteWithoutAnAgentIsUnauthenticated(t *testing.T) {

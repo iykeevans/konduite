@@ -25,7 +25,9 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/api"
 	"github.com/iykeevans/konduite/backend/internal/auth"
 	"github.com/iykeevans/konduite/backend/internal/authz"
+	"github.com/iykeevans/konduite/backend/internal/blockers"
 	"github.com/iykeevans/konduite/backend/internal/conversations"
+	"github.com/iykeevans/konduite/backend/internal/decisions"
 	"github.com/iykeevans/konduite/backend/internal/deliveries"
 	"github.com/iykeevans/konduite/backend/internal/events"
 	"github.com/iykeevans/konduite/backend/internal/gateway"
@@ -38,6 +40,7 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/runtimeauth"
 	"github.com/iykeevans/konduite/backend/internal/runtimes"
 	"github.com/iykeevans/konduite/backend/internal/store"
+	"github.com/iykeevans/konduite/backend/internal/tasks"
 	"github.com/iykeevans/konduite/packages/contracts"
 	"github.com/iykeevans/konduite/packages/contracts/validate"
 	"github.com/iykeevans/konduite/runtime/runtimetest"
@@ -183,14 +186,20 @@ func newStackOn(t *testing.T, bus *natstest.Server, proxy *natstest.Proxy) *stac
 	t.Cleanup(func() { _ = gw.Shutdown(context.Background()) })
 
 	messageHandler := messages.NewHandler(messages.NewService(messages.NewPostgresRepository(pool), conversationService))
-	agentMessages := messageHandler.RuntimeRoutes(runtimeauth.Middleware(s.rts.VerifyActive, runtimeauth.StoreAgents(q)))
+	asAgent := runtimeauth.Middleware(s.rts.VerifyActive, runtimeauth.StoreAgents(q))
 	s.srv = httptest.NewServer(api.NewRouter(api.Deps{
 		Authenticate: auth.Middleware(tokenVerifier{"alice": s.alice, "bob": s.bob}),
 		Routes: []func(chi.Router){
 			conversations.NewHandler(conversationService).Routes,
 			messageHandler.Routes,
 		},
-		PublicRoutes: []func(chi.Router){runtimes.NewHandler(s.rts).TokenRoutes, agentMessages, gw.Routes},
+		PublicRoutes: []func(chi.Router){
+			runtimes.NewHandler(s.rts).TokenRoutes, messageHandler.RuntimeRoutes(asAgent),
+			tasks.NewHandler(tasks.NewService(tasks.NewPostgresRepository(pool), az)).RuntimeRoutes(asAgent),
+			blockers.NewHandler(blockers.NewService(blockers.NewPostgresRepository(pool), az)).RuntimeRoutes(asAgent),
+			decisions.NewHandler(decisions.NewService(decisions.NewPostgresRepository(pool), az)).RuntimeRoutes(asAgent),
+			gw.Routes,
+		},
 	}))
 	t.Cleanup(s.srv.Close)
 

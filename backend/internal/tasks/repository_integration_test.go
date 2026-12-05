@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/iykeevans/konduite/backend/internal/auth"
 	"github.com/iykeevans/konduite/backend/internal/platform/dbtest"
 	"github.com/iykeevans/konduite/backend/internal/tasks"
 )
@@ -241,6 +242,35 @@ func TestPostgresUpdateMissingTask(t *testing.T) {
 	}
 	if _, err := repo.Get(t.Context(), uuid.New()); !errors.Is(err, tasks.ErrNotFound) {
 		t.Fatalf("get err = %v", err)
+	}
+}
+
+// An agent's writes are audited as the agent, not as a user with the agent's id.
+func TestPostgresAuditsAnAgentActorAsAnAgent(t *testing.T) {
+	pool := dbtest.New(t)
+	repo := tasks.NewPostgresRepository(pool)
+	s := seedProject(t, pool)
+	agent := auth.Principal{Kind: auth.KindAgent, ID: uuid.New()}
+	ctx := auth.WithPrincipal(t.Context(), agent)
+
+	n := newTask(s, "from an agent")
+	n.CreatorID = agent.ID
+	task, err := repo.Create(ctx, n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	title := "renamed"
+	if _, err := repo.Update(ctx, task.ID, agent.ID, tasks.UpdateInput{Title: &title}); err != nil {
+		t.Fatal(err)
+	}
+
+	var bad int
+	if err := pool.QueryRow(t.Context(),
+		`SELECT count(*) FROM audit_logs WHERE resource_type = 'task' AND (actor_type <> 'agent' OR actor_id <> $1)`, agent.ID).Scan(&bad); err != nil {
+		t.Fatal(err)
+	}
+	if bad != 0 {
+		t.Errorf("%d task audit rows are not attributed to the agent", bad)
 	}
 }
 
