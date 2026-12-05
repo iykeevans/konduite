@@ -103,6 +103,11 @@ func (c *clock) advance(d time.Duration) {
 
 func newReportRig(t *testing.T, mode execution.Mode, ttl time.Duration, ad adapters.AgentAdapter) *reportRig {
 	t.Helper()
+	return newReportRigWith(t, mode, ttl, ad, 0)
+}
+
+func newReportRigWith(t *testing.T, mode execution.Mode, ttl time.Duration, ad adapters.AgentAdapter, stopTimeout time.Duration) *reportRig {
+	t.Helper()
 	in, err := inbox.Open(filepath.Join(t.TempDir(), "inbox.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -115,17 +120,18 @@ func newReportRig(t *testing.T, mode execution.Mode, ttl time.Duration, ad adapt
 	r := &reportRig{in: in, out: newSink(), echo: e, now: &clock{t: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}}
 	runCtx, stop := context.WithCancel(context.Background())
 	r.d = execution.New(execution.Options{
-		Resolver: resolver(known),
-		Adapters: map[execution.Key]adapters.AgentAdapter{{Provider: echo.Provider}: ad},
-		Mode:     mode,
-		Run:      runCtx,
-		Logger:   discard,
-		Holds:    in,
-		Reports:  in,
-		Runs:     in,
-		Report:   r.out.send,
-		HoldTTL:  ttl,
-		Now:      r.now.Now,
+		Resolver:    resolver(known),
+		Adapters:    map[execution.Key]adapters.AgentAdapter{{Provider: echo.Provider}: ad},
+		Mode:        mode,
+		Run:         runCtx,
+		Logger:      discard,
+		Holds:       in,
+		Reports:     in,
+		Runs:        in,
+		Report:      r.out.send,
+		HoldTTL:     ttl,
+		StopTimeout: stopTimeout,
+		Now:         r.now.Now,
 	})
 	t.Cleanup(func() { stop(); r.d.Wait() })
 	return r

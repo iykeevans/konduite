@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
@@ -186,6 +187,47 @@ func (in *Inbox) Handler(ackable map[string]bool, send, dispatch func(context.Co
 			return err
 		}
 		return in.set(f.ID, stateDone)
+	}
+}
+
+// AckAfter handles frames whose ack must mean "applied", not "recorded". A
+// frame whose type is in types is recorded and handed to run with a done
+// callback; the handler returns at once, so a slow run never blocks the read
+// loop. done marks the record finished and then acks it. A frame that is not
+// finished is run again when it is re-sent, so the work is at least once:
+// run must be idempotent and must call done once it has applied the frame, even
+// when there was nothing to apply. A finished frame is only re-acked. Other
+// frames go to next.
+//
+// done marks the record before it sends, so a dropped connection cannot make a
+// finished frame run again. A failed ack send is logged by the caller's send
+// and the server's resend gets the re-ack.
+func (in *Inbox) AckAfter(types map[string]bool, send func(context.Context, contracts.Frame) error, run func(context.Context, contracts.Frame, func()) error, next connection.Handler) connection.Handler {
+	return func(ctx context.Context, f contracts.Frame) error {
+		if !types[f.Type] {
+			return next(ctx, f)
+		}
+		prior, err := in.record(f)
+		if err != nil {
+			return err
+		}
+		ack, err := connection.NewFrame(ackType, contracts.RuntimeEventAck{EventID: f.ID})
+		if err != nil {
+			return err
+		}
+		if prior == stateDone {
+			return send(ctx, ack)
+		}
+		var once sync.Once
+		done := func() {
+			once.Do(func() {
+				if err := in.set(f.ID, stateDone); err != nil {
+					return
+				}
+				_ = send(context.WithoutCancel(ctx), ack)
+			})
+		}
+		return run(ctx, f, done)
 	}
 }
 

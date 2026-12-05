@@ -109,9 +109,9 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 				return err
 			}
 
-			handler := in.Handler(map[string]bool{"message.deliver": true, "execution.decision": true, "execution.cancel": true},
-				func(ctx context.Context, f contracts.Frame) error { return sup.Send(ctx, f) },
-				disp.Dispatch)
+			sendFrame := func(ctx context.Context, f contracts.Frame) error { return sup.Send(ctx, f) }
+			handler := in.AckAfter(map[string]bool{"execution.cancel": true}, sendFrame, disp.CancelFrame,
+				in.Handler(map[string]bool{"message.deliver": true, "execution.decision": true}, sendFrame, disp.Dispatch))
 			mode := contracts.RuntimeHelloApprovalModeRequired
 			if execution.Mode(cfg.ApprovalMode) == execution.ModeAuto {
 				mode = contracts.RuntimeHelloApprovalModeAuto

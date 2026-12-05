@@ -492,6 +492,11 @@ type runtimeClient struct {
 	inboxPath string
 	// decided carries the id of each execution.decision frame that arrives.
 	decided chan string
+	// cancels carries the id of each execution.cancel frame that arrives, and
+	// acked the event id of each ack the runtime sends. A full channel drops
+	// the value.
+	cancels chan string
+	acked   chan string
 
 	mu       sync.Mutex
 	frames   map[string]int // frame id -> copies seen
@@ -601,6 +606,7 @@ func (c *runtimeClient) newClient() {
 		},
 		InboxPath: c.inboxFile(),
 		Observe:   c.observe,
+		Acked:     func(id string) { offer(c.acked, id) },
 	})
 	if err != nil {
 		s.t.Fatal(err)
@@ -610,6 +616,15 @@ func (c *runtimeClient) newClient() {
 	c.frames = map[string]int{}
 	c.arrived = make(chan string, 32)
 	c.decided = make(chan string, 32)
+	c.cancels = make(chan string, 32)
+	c.acked = make(chan string, 32)
+}
+
+func offer(ch chan string, v string) {
+	select {
+	case ch <- v:
+	default:
+	}
 }
 
 func (c *runtimeClient) inboxFile() string {
@@ -668,6 +683,10 @@ func (c *runtimeClient) observe(f contracts.Frame) {
 		case c.decided <- f.ID:
 		default:
 		}
+		return
+	}
+	if f.Type == deliveries.FrameCancel {
+		offer(c.cancels, f.ID)
 		return
 	}
 	if f.Type != deliveries.FrameDeliver {

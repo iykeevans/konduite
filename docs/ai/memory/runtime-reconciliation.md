@@ -21,4 +21,6 @@ Decided in RT-009 (#48), 2026-12-05. Code: `runtime/internal/execution` (`InFlig
 - **Backstop.** `executions.RuntimeLostSweeper` in the worker: `running` run, runtime `offline` and `last_heartbeat_at` older than `EXECUTION_RUNTIME_LOST_TTL` (15m) on the database clock; `EXECUTION_SWEEP_INTERVAL` 30s. No max-run-age rule: an online runtime that reported its run must never lose it.
 - **Gaps:** an agent that loses its inbox file (reinstall) can still be re-run, since the runtime has no record of what it did. A delivery the server already expired (`failed`, reason `expired`) is not revived by a runtime report, only by a late ack for `max_attempts`. Outcome is reported by `execution.status`, see [[approvals-followup]].
 
+**Checked 2026-12-05 (cancel ack-after-stop):** reconciliation does not clear a server run stuck `running` after a runtime crash. `ReconcileInFlight` only acks delivery rows, a restarted runtime has no record of its running executions (`InFlight` is memory only), and no job expires stale running runs. A user-cancelled run is unaffected because the server marks it `cancelled` when the user cancels. See [[execution-cancel]].
+
 Related: [[runtime-reconnection]], [[task-execution-dispatch]]
