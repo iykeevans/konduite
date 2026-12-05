@@ -13,7 +13,6 @@ import {
 } from "@/lib/api/dashboard";
 import { Card, Empty } from "@/components/dashboard/card";
 import { LiveRefresh } from "@/components/dashboard/live-refresh";
-import { wsTicketAction } from "./actions";
 
 export default function DashboardPage({ params }: PageProps<"/workspaces/[workspaceId]/dashboard">) {
   return (
@@ -53,7 +52,7 @@ async function Dashboard({ id }: { id: string }) {
 
   return (
     <>
-      <LiveRefresh workspaceId={id} getTicket={wsTicketAction} />
+      <LiveRefresh workspaceId={id} />
       <header className="flex items-baseline justify-between">
         <h1 className="text-2xl font-semibold">{workspace.name}</h1>
         <Link href={`/workspaces/${id}`} className="text-sm underline">

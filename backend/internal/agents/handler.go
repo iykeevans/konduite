@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -19,7 +20,7 @@ const maxBodyBytes = 16 << 10
 
 // RuntimeVerifier checks a runtime access token and returns the runtime it
 // was issued to.
-type RuntimeVerifier func(token string) (Runtime, error)
+type RuntimeVerifier func(ctx context.Context, token string) (Runtime, error)
 
 // Handler serves /api/v1/agents and the runtime's own /v1/runtime/agents.
 type Handler struct {
@@ -268,8 +269,12 @@ func (h *Handler) runtime(w http.ResponseWriter, r *http.Request) (Runtime, bool
 		httpx.Error(w, r, errs.Unauthenticated("missing runtime access token"))
 		return Runtime{}, false
 	}
-	rt, err := h.verify(token)
-	if err != nil || rt.ID == uuid.Nil || rt.WorkspaceID == uuid.Nil {
+	rt, err := h.verify(r.Context(), token)
+	if err != nil {
+		httpx.Error(w, r, err)
+		return Runtime{}, false
+	}
+	if rt.ID == uuid.Nil || rt.WorkspaceID == uuid.Nil {
 		httpx.Error(w, r, denied)
 		return Runtime{}, false
 	}
