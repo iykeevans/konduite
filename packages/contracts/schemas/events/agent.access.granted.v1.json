@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/iykeevans/konduite/packages/contracts/schemas/events/agent.access.granted.v1.json",
+  "title": "AgentAccessGranted",
+  "description": "An agent was given access to a project, or its permissions there changed. Carries ids and the agent's full permission set only.",
+  "type": "object",
+  "required": ["agent_id", "project_id", "permissions", "granted_by"],
+  "additionalProperties": false,
+  "properties": {
+    "agent_id": { "type": "string", "format": "uuid" },
+    "project_id": { "type": "string", "format": "uuid" },
+    "permissions": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "enum": ["project.view", "project.contribute"] }
+    },
+    "granted_by": { "type": "string", "format": "uuid" }
+  }
+}

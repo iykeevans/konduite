@@ -34,6 +34,8 @@ type AgentProjectAccess struct {
 	WorkspaceID uuid.UUID
 	GrantedBy   uuid.UUID
 	GrantedAt   time.Time
+	Permissions []string
+	UpdatedAt   time.Time
 }
 
 type AgentRuntimeInstance struct {
@@ -45,6 +47,23 @@ type AgentRuntimeInstance struct {
 	UpdatedAt       time.Time
 	Status          string
 	LastHeartbeatAt *time.Time
+}
+
+type AgentSession struct {
+	ID                uuid.UUID
+	WorkspaceID       uuid.UUID
+	AgentID           uuid.UUID
+	RuntimeID         uuid.UUID
+	ProviderSessionID string
+	Status            string
+	Title             *string
+	ProjectID         *uuid.UUID
+	ConversationID    *uuid.UUID
+	StartedAt         time.Time
+	LastActivityAt    time.Time
+	EndedAt           *time.Time
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
 }
 
 type AuditLog struct {

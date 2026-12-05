@@ -40,17 +40,15 @@ func (f failingDirectory) ProjectMembership(context.Context, uuid.UUID, uuid.UUI
 	return authz.ProjectMembership{}, f.err
 }
 
-type fakeGrants map[[2]uuid.UUID][]authz.Action
+type fakeGrants map[[2]uuid.UUID]authz.ProjectGrant
 
-func (f fakeGrants) ProjectActions(_ context.Context, principalID, projectID uuid.UUID) ([]authz.Action, error) {
-	actions, ok := f[[2]uuid.UUID{principalID, projectID}]
+func (f fakeGrants) ProjectGrant(_ context.Context, principalID, projectID uuid.UUID) (authz.ProjectGrant, error) {
+	g, ok := f[[2]uuid.UUID{principalID, projectID}]
 	if !ok {
-		return nil, authz.ErrNoGrant
+		return authz.ProjectGrant{}, authz.ErrNoGrant
 	}
-	return actions, nil
+	return g, nil
 }
-
-const kindAgent auth.Kind = "agent"
 
 func TestCanProjectRoleByAction(t *testing.T) {
 	const (
@@ -117,7 +115,7 @@ func TestCanProjectDeniesWithoutLeakingExistence(t *testing.T) {
 		projects: map[uuid.UUID]fakeProject{
 			proj: {ws, map[uuid.UUID]authz.ProjectRole{outsider: authz.ProjectRoleMaintainer}},
 		},
-	}, authz.WithGrants(kindAgent, fakeGrants{{agent, uuid.New()}: {authz.ActionViewProject}}))
+	}, authz.WithGrants(auth.KindAgent, fakeGrants{{agent, uuid.New()}: {WorkspaceID: ws, Actions: []authz.Action{authz.ActionViewProject}}}))
 
 	tests := []struct {
 		name      string
@@ -129,7 +127,7 @@ func TestCanProjectDeniesWithoutLeakingExistence(t *testing.T) {
 		{"project that does not exist", user(member), authz.Project(uuid.New()), errs.KindNotFound},
 		{"unknown user", user(uuid.New()), authz.Project(proj), errs.KindNotFound},
 		{"project paired with the wrong workspace", user(member), authz.Resource{WorkspaceID: other, ProjectID: proj}, errs.KindNotFound},
-		{"agent without a grant for this project", auth.Principal{Kind: kindAgent, ID: agent}, authz.Project(proj), errs.KindNotFound},
+		{"agent without a grant for this project", auth.Principal{Kind: auth.KindAgent, ID: agent}, authz.Project(proj), errs.KindNotFound},
 		{"principal kind with no grants hook", auth.Principal{Kind: "runtime", ID: member}, authz.Project(proj), errs.KindNotFound},
 		{"principal without id", auth.Principal{Kind: auth.KindUser}, authz.Project(proj), errs.KindUnauthenticated},
 	}
@@ -165,8 +163,8 @@ func TestCanProjectAcceptsMatchingWorkspace(t *testing.T) {
 func TestCanProjectAgentGrants(t *testing.T) {
 	ws, proj, agent := uuid.New(), uuid.New(), uuid.New()
 	dir := fakeDirectory{projects: map[uuid.UUID]fakeProject{proj: {workspace: ws}}}
-	a := authz.New(dir, authz.WithGrants(kindAgent, fakeGrants{{agent, proj}: {authz.ActionViewProject, authz.ActionContribute}}))
-	p := auth.Principal{Kind: kindAgent, ID: agent}
+	a := authz.New(dir, authz.WithGrants(auth.KindAgent, fakeGrants{{agent, proj}: {WorkspaceID: ws, Actions: []authz.Action{authz.ActionViewProject, authz.ActionContribute}}}))
+	p := auth.Principal{Kind: auth.KindAgent, ID: agent}
 
 	tests := []struct {
 		action   authz.Action
@@ -187,6 +185,41 @@ func TestCanProjectAgentGrants(t *testing.T) {
 	t.Run("agent is denied when no hook is registered", func(t *testing.T) {
 		assertKind(t, authz.New(dir).Can(t.Context(), p, authz.ActionViewProject, authz.Project(proj)), errs.KindNotFound)
 	})
+}
+
+func TestCanProjectByGrant(t *testing.T) {
+	ws, other, proj := uuid.New(), uuid.New(), uuid.New()
+	viewOnly, contributor, ungranted := uuid.New(), uuid.New(), uuid.New()
+	grants := fakeGrants{
+		{viewOnly, proj}:    {WorkspaceID: ws, Actions: []authz.Action{authz.ActionViewProject}},
+		{contributor, proj}: {WorkspaceID: ws, Actions: []authz.Action{authz.ActionViewProject, authz.ActionContribute}},
+	}
+	a := authz.New(fakeDirectory{}, authz.WithGrants(auth.KindAgent, grants))
+	agent := func(id uuid.UUID) auth.Principal { return auth.Principal{Kind: auth.KindAgent, ID: id} }
+
+	tests := []struct {
+		name      string
+		principal auth.Principal
+		action    authz.Action
+		resource  authz.Resource
+		want      errs.Kind
+	}{
+		{"no grant", agent(ungranted), authz.ActionViewProject, authz.Project(proj), errs.KindNotFound},
+		{"view-only grant views", agent(viewOnly), authz.ActionViewProject, authz.Project(proj), ""},
+		{"view-only grant cannot contribute", agent(viewOnly), authz.ActionContribute, authz.Project(proj), errs.KindForbidden},
+		{"contribute grant contributes", agent(contributor), authz.ActionContribute, authz.Project(proj), ""},
+		{"grant never allows delete", agent(contributor), authz.ActionDeleteProject, authz.Project(proj), errs.KindForbidden},
+		{"grant never allows managing agents", agent(contributor), authz.ActionManageProjectAgents, authz.Project(proj), errs.KindForbidden},
+		{"workspace action", agent(contributor), authz.ActionViewWorkspace, authz.Workspace(ws), errs.KindNotFound},
+		{"matching workspace", agent(contributor), authz.ActionViewProject, authz.Resource{WorkspaceID: ws, ProjectID: proj}, ""},
+		{"mismatched workspace", agent(contributor), authz.ActionViewProject, authz.Resource{WorkspaceID: other, ProjectID: proj}, errs.KindNotFound},
+		{"unknown kind", auth.Principal{Kind: "runtime", ID: contributor}, authz.ActionViewProject, authz.Project(proj), errs.KindNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assertKind(t, a.Can(t.Context(), tt.principal, tt.action, tt.resource), tt.want)
+		})
+	}
 }
 
 func TestCanProjectDeniesByDefault(t *testing.T) {
@@ -218,7 +251,7 @@ func TestCanProjectSurfacesLookupFailuresAsInternal(t *testing.T) {
 		p    auth.Principal
 	}{
 		{"membership lookup", authz.New(failingDirectory{failingMemberships{boom}}), user(uuid.New())},
-		{"grant lookup", authz.New(fakeDirectory{}, authz.WithGrants(kindAgent, failingGrants{boom})), auth.Principal{Kind: kindAgent, ID: agent}},
+		{"grant lookup", authz.New(fakeDirectory{}, authz.WithGrants(auth.KindAgent, failingGrants{boom})), auth.Principal{Kind: auth.KindAgent, ID: agent}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -248,8 +281,8 @@ func TestCanProjectWithoutProjectLookupIsInternal(t *testing.T) {
 
 type failingGrants struct{ err error }
 
-func (f failingGrants) ProjectActions(context.Context, uuid.UUID, uuid.UUID) ([]authz.Action, error) {
-	return nil, f.err
+func (f failingGrants) ProjectGrant(context.Context, uuid.UUID, uuid.UUID) (authz.ProjectGrant, error) {
+	return authz.ProjectGrant{}, f.err
 }
 
 func TestNewWithProjectsChecksProjectsThroughTheDirectory(t *testing.T) {
@@ -258,7 +291,7 @@ func TestNewWithProjectsChecksProjectsThroughTheDirectory(t *testing.T) {
 		fakeMemberships: fakeMemberships{{ws, uid}: authz.RoleDeveloper},
 		projects:        map[uuid.UUID]fakeProject{proj: {ws, map[uuid.UUID]authz.ProjectRole{uid: authz.ProjectRoleViewer}}},
 	}
-	a := authz.NewWithProjects(dir, authz.WithGrants(kindAgent, fakeGrants{}))
+	a := authz.NewWithProjects(dir, authz.WithGrants(auth.KindAgent, fakeGrants{}))
 
 	assertKind(t, a.Can(t.Context(), user(uid), authz.ActionViewProject, authz.Project(proj)), "")
 	assertKind(t, a.Can(t.Context(), user(uid), authz.ActionContribute, authz.Project(proj)), errs.KindForbidden)
