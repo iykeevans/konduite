@@ -41,6 +41,7 @@ const (
 	IntegrationMappingDeleted = "integration.mapping_deleted"
 )
 
+// Agent grants on a project (AGENT-005).
 const (
 	ProjectAgentGranted            = "project.agent_granted"
 	ProjectAgentPermissionsChanged = "project.agent_permissions_changed"
