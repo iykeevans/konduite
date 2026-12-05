@@ -213,6 +213,7 @@ type Integration struct {
 	InstalledBy     uuid.UUID
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
+	Health          string
 }
 
 type IntegrationMapping struct {

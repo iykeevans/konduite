@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -72,6 +73,15 @@ func (f *fakeOutboundStore) RecordAttempt(_ context.Context, id uuid.UUID, code 
 
 type fakeTokens struct {
 	stored map[uuid.UUID]Stored
+}
+
+func (f fakeTokens) MarkRevoked(_ context.Context, id uuid.UUID) error {
+	s, ok := f.stored[id]
+	if ok {
+		s.Health = HealthRevoked
+		f.stored[id] = s
+	}
+	return nil
 }
 
 func (f fakeTokens) Get(_ context.Context, id uuid.UUID) (Stored, error) {
@@ -340,5 +350,135 @@ func TestOutboundConsumerSubscribesToMessageCreated(t *testing.T) {
 	}
 	if len(spec.FilterSubjects) != 1 || spec.FilterSubjects[0] != "agenthub.message.created" {
 		t.Fatalf("filter = %v", spec.FilterSubjects)
+	}
+}
+
+type testClock struct{ now time.Time }
+
+func (c *testClock) Now() time.Time { return c.now }
+
+func (f outboundFixture) withClock() (*Outbound, *testClock) {
+	clk := &testClock{now: time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)}
+	o := f.handler()
+	o.limiter = NewRateLimiter(clk.Now)
+	return o, clk
+}
+
+func retryAfterOf(t *testing.T, err error) time.Duration {
+	t.Helper()
+	d, _ := nats.RetryDelay(err)
+	return d
+}
+
+func TestOutboundRateLimitDelaysTheRetryWithoutBurningAnAttempt(t *testing.T) {
+	f := newOutboundFixture(t, OutboundMessage{Type: "text", Content: "hi", Metadata: []byte(`{}`)}, "xoxb-token")
+	f.poster.errs = []error{&RateLimitedError{RetryAfter: 7 * time.Second}}
+	o, clk := f.withClock()
+	d := messageCreatedDelivery(t, f.msgID)
+
+	err := o.Handle(t.Context(), d)
+	var rl *RateLimitedError
+	if err == nil || nats.IsPermanent(err) || !errors.As(err, &rl) {
+		t.Fatalf("Handle() = %v, want a retryable rate-limit error", err)
+	}
+	if got := retryAfterOf(t, err); got != 7*time.Second {
+		t.Errorf("retry delay = %v, want Slack's 7s", got)
+	}
+	if len(f.store.sent) != 0 || len(f.store.failed) != 0 || len(f.store.attempted) != 0 {
+		t.Errorf("sent %v failed %v attempted %v, want the row left pending and uncounted", f.store.sent, f.store.failed, f.store.attempted)
+	}
+
+	clk.now = clk.now.Add(3 * time.Second)
+	err = o.Handle(t.Context(), d)
+	if got := retryAfterOf(t, err); got != 4*time.Second {
+		t.Errorf("blocked retry delay = %v, want the 4s left (err %v)", got, err)
+	}
+	if len(f.poster.posts) != 1 {
+		t.Errorf("Slack contacted %d times, want 1: the blocked window must not call Slack", len(f.poster.posts))
+	}
+
+	clk.now = clk.now.Add(4 * time.Second)
+	if err := o.Handle(t.Context(), d); err != nil {
+		t.Fatalf("Handle() after the window = %v", err)
+	}
+	if len(f.store.sent) != 1 || len(f.poster.posts) != 2 {
+		t.Errorf("sent %v posts %d, want the message delivered after the window", f.store.sent, len(f.poster.posts))
+	}
+}
+
+func TestOutboundRateLimitIsPerWorkspace(t *testing.T) {
+	f := newOutboundFixture(t, OutboundMessage{Type: "text", Content: "hi", Metadata: []byte(`{}`)}, "xoxb-token")
+	f.poster.errs = []error{&RateLimitedError{RetryAfter: 30 * time.Second}}
+	o, _ := f.withClock()
+	if err := o.Handle(t.Context(), messageCreatedDelivery(t, f.msgID)); err == nil {
+		t.Fatal("expected a rate-limit error")
+	}
+
+	other := newOutboundFixture(t, OutboundMessage{Type: "text", Content: "hi", Metadata: []byte(`{}`)}, "xoxb-token")
+	other.poster = f.poster
+	o2 := other.handler()
+	o2.limiter = o.limiter
+	if err := o2.Handle(t.Context(), messageCreatedDelivery(t, other.msgID)); err != nil {
+		t.Fatalf("other workspace Handle() = %v, want it to go through", err)
+	}
+	if len(other.store.sent) != 1 {
+		t.Errorf("other workspace sent %v, want one", other.store.sent)
+	}
+}
+
+func TestOutboundRevokedTokenMarksIntegrationAndStopsRetrying(t *testing.T) {
+	for _, code := range []string{"token_revoked", "invalid_auth", "not_authed", "account_inactive", "token_expired"} {
+		t.Run(code, func(t *testing.T) {
+			f := newOutboundFixture(t, OutboundMessage{Type: "text", Content: "hi", Metadata: []byte(`{}`)}, "xoxb-token")
+			f.poster.errs = []error{&SlackAPIError{Code: code}}
+			err := f.handler().Handle(t.Context(), messageCreatedDelivery(t, f.msgID))
+			if !nats.IsPermanent(err) || !errors.Is(err, ErrTokenRevoked) {
+				t.Fatalf("Handle() = %v, want permanent ErrTokenRevoked", err)
+			}
+			if h := f.tokens.stored[f.integ].Health; h != HealthRevoked {
+				t.Errorf("health = %q, want revoked", h)
+			}
+			if f.store.failed[f.store.rowID(f.integ)] != code {
+				t.Errorf("failed = %v, want the Slack code %q recorded", f.store.failed, code)
+			}
+		})
+	}
+}
+
+func TestOutboundRevokedIntegrationIsNeverCalled(t *testing.T) {
+	f := newOutboundFixture(t, OutboundMessage{Type: "text", Content: "hi", Metadata: []byte(`{}`)}, "xoxb-token")
+	s := f.tokens.stored[f.integ]
+	s.Health = HealthRevoked
+	f.tokens.stored[f.integ] = s
+	err := f.handler().Handle(t.Context(), messageCreatedDelivery(t, f.msgID))
+	if !nats.IsPermanent(err) || !errors.Is(err, ErrTokenRevoked) {
+		t.Fatalf("Handle() = %v, want permanent ErrTokenRevoked", err)
+	}
+	if len(f.poster.posts) != 0 {
+		t.Error("posted through a revoked integration")
+	}
+	if f.store.failed[f.store.rowID(f.integ)] != "token_revoked" {
+		t.Errorf("failed = %v, want token_revoked", f.store.failed)
+	}
+}
+
+func TestOutboundRateLimitOnOneDestinationStillDeliversTheRest(t *testing.T) {
+	f := newOutboundFixture(t, OutboundMessage{Type: "text", Content: "hi", Metadata: []byte(`{}`)}, "xoxb-token")
+	f.poster.errs = []error{&RateLimitedError{RetryAfter: 9 * time.Second}}
+	ws2, integ2 := uuid.New(), uuid.New()
+	sealed, err := f.cipher.Seal([]byte("xoxb-token"), tokenContext(ws2, "T2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.tokens.stored[integ2] = Stored{Integration: Integration{ID: integ2, WorkspaceID: ws2, ExternalID: "T2"}, TokenCiphertext: sealed}
+	f.store.dests = append(f.store.dests, Destination{IntegrationID: integ2, WorkspaceID: ws2, ChannelID: "C2"})
+
+	o, _ := f.withClock()
+	err = o.Handle(t.Context(), messageCreatedDelivery(t, f.msgID))
+	if got := retryAfterOf(t, err); got != 9*time.Second {
+		t.Fatalf("Handle() = %v, delay %v, want a 9s retry", err, got)
+	}
+	if len(f.store.sent) != 1 {
+		t.Errorf("sent %v, want the unthrottled workspace delivered", f.store.sent)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestPostMessageSendsBearerTokenAndJSONBody(t *testing.T) {
@@ -63,14 +64,48 @@ func TestPostMessageSlackRefusalIsTypedWithCodeOnly(t *testing.T) {
 	}
 }
 
-func TestPostMessageRateLimitIsNotAPermanentRefusal(t *testing.T) {
+func TestPostMessageRateLimitCarriesRetryAfter(t *testing.T) {
+	cases := []struct {
+		name       string
+		status     int
+		retryAfter string
+		body       string
+		want       time.Duration
+	}{
+		{"429 with header", http.StatusTooManyRequests, "7", `{"ok":false,"error":"ratelimited"}`, 7 * time.Second},
+		{"429 without header uses the default", http.StatusTooManyRequests, "", ``, defaultRetryAfter},
+		{"429 with junk header uses the default", http.StatusTooManyRequests, "soon", ``, defaultRetryAfter},
+		{"huge header is capped", http.StatusTooManyRequests, "999999", ``, maxRetryAfter},
+		{"ratelimited in a 200 body", http.StatusOK, "3", `{"ok":false,"error":"ratelimited"}`, 3 * time.Second},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tc.retryAfter != "" {
+					w.Header().Set("Retry-After", tc.retryAfter)
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			_, err := NewSlackClient(SlackConfig{APIBase: srv.URL}).PostMessage(t.Context(), "xoxb-token", "C1", "hi")
+			var rl *RateLimitedError
+			if !errors.As(err, &rl) || rl.RetryAfter != tc.want {
+				t.Fatalf("err = %v, want RateLimitedError after %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestPostMessageOtherHTTPFailureIsPlainTransient(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusTooManyRequests)
+		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer srv.Close()
 	_, err := NewSlackClient(SlackConfig{APIBase: srv.URL}).PostMessage(t.Context(), "xoxb-token", "C1", "hi")
 	var apiErr *SlackAPIError
-	if err == nil || errors.As(err, &apiErr) {
+	var rl *RateLimitedError
+	if err == nil || errors.As(err, &apiErr) || errors.As(err, &rl) {
 		t.Fatalf("err = %v, want a plain transient error", err)
 	}
 }

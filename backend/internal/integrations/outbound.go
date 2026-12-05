@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -27,7 +28,19 @@ const (
 	outboundText      = "text"
 	slackUnavailable  = "slack_unavailable"
 	tokenUnreadable   = "token_unreadable"
+	tokenRevoked      = "token_revoked"
+
+	// outboundMaxDeliver is above the default 5 because each rate-limited
+	// delivery counts toward it even though the row is not charged.
+	outboundMaxDeliver = 10
 )
+
+// revokedSlackCodes mean the bot token is dead for good. They mark the
+// integration revoked, not only the one message failed.
+var revokedSlackCodes = map[string]bool{
+	"token_revoked": true, "invalid_auth": true, "not_authed": true,
+	"account_inactive": true, "token_expired": true,
+}
 
 // permanentSlackCodes are refusals a retry cannot fix: the channel is gone,
 // the bot is not in it, the message is too long, or the token is dead. Any
@@ -84,34 +97,39 @@ type ChatPoster interface {
 	PostMessage(ctx context.Context, token, channel, text string) (string, error)
 }
 
-type tokenGetter interface {
+// integrationSource reads an integration with its sealed token and records
+// that Slack revoked it. Repository satisfies it.
+type integrationSource interface {
 	Get(ctx context.Context, id uuid.UUID) (Stored, error)
+	MarkRevoked(ctx context.Context, id uuid.UUID) error
 }
 
 // Outbound posts platform messages to the Slack channels their conversations
 // are mapped to. Each (integration, message) is posted at most once: a row
 // that is sent or failed is final, and a redelivery finds it.
 type Outbound struct {
-	store  OutboundStore
-	tokens tokenGetter
-	cipher *Cipher
-	poster ChatPoster
-	logger *slog.Logger
+	store   OutboundStore
+	tokens  integrationSource
+	cipher  *Cipher
+	poster  ChatPoster
+	limiter *RateLimiter
+	logger  *slog.Logger
 }
 
 // NewOutbound returns a worker that reads through store, decrypts tokens
-// from tokens with cipher, and posts through poster. A nil logger uses
+// from tokens with cipher, and posts through poster. Slack throttling is
+// tracked per workspace in a RateLimiter the worker owns. A nil logger uses
 // slog.Default().
-func NewOutbound(store OutboundStore, tokens tokenGetter, cipher *Cipher, poster ChatPoster, logger *slog.Logger) *Outbound {
+func NewOutbound(store OutboundStore, tokens integrationSource, cipher *Cipher, poster ChatPoster, logger *slog.Logger) *Outbound {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Outbound{store: store, tokens: tokens, cipher: cipher, poster: poster, logger: logger}
+	return &Outbound{store: store, tokens: tokens, cipher: cipher, poster: poster, limiter: NewRateLimiter(time.Now), logger: logger}
 }
 
 // OutboundConsumerSpec is the durable consumer that runs the outbound worker.
 func OutboundConsumerSpec(logger *slog.Logger) nats.ConsumerSpec {
-	return nats.ConsumerSpec{Durable: outboundDurable, FilterSubjects: []string{events.Subject(outboundEventType)}, Logger: logger}
+	return nats.ConsumerSpec{Durable: outboundDurable, FilterSubjects: []string{events.Subject(outboundEventType)}, MaxDeliver: outboundMaxDeliver, Logger: logger}
 }
 
 // Handle posts one message.created to every Slack channel its conversation
@@ -119,8 +137,10 @@ func OutboundConsumerSpec(logger *slog.Logger) nats.ConsumerSpec {
 //
 // Destinations are handled one by one, so a failure on one does not stop the
 // others; a retry skips the ones already sent or failed. A transient failure
-// returns an error and retries. When only permanent failures remain the event
-// is permanent and goes to the DLQ, with the failed rows as the record.
+// returns an error and retries; when Slack throttled any of them the retry
+// waits for the longest Retry-After instead of the usual backoff. When only
+// permanent failures remain the event is permanent and goes to the DLQ, with
+// the failed rows as the record.
 func (o *Outbound) Handle(ctx context.Context, d nats.Delivery) error {
 	env, err := validate.Event(d.Data)
 	if err != nil {
@@ -160,7 +180,18 @@ func (o *Outbound) Handle(ctx context.Context, d nats.Delivery) error {
 		}
 	}
 	if len(transient) > 0 {
-		return errors.Join(transient...)
+		err := errors.Join(transient...)
+		var wait time.Duration
+		for _, e := range transient {
+			var rl *RateLimitedError
+			if errors.As(e, &rl) {
+				wait = max(wait, rl.RetryAfter)
+			}
+		}
+		if wait > 0 {
+			return nats.RetryAfter(err, wait)
+		}
+		return err
 	}
 	if len(permanent) > 0 {
 		return nats.Permanent(errors.Join(permanent...))
@@ -185,6 +216,17 @@ func (o *Outbound) send(ctx context.Context, dest Destination, msg OutboundMessa
 	if err != nil {
 		return err
 	}
+	if stored.Health == HealthRevoked {
+		if mErr := o.store.MarkFailed(ctx, row.ID, tokenRevoked); mErr != nil {
+			return mErr
+		}
+		return nats.Permanent(ErrTokenRevoked)
+	}
+	// A throttled workspace is not contacted and the row is not charged an
+	// attempt: the message waits for the window and is sent then.
+	if wait := o.limiter.Remaining(dest.WorkspaceID); wait > 0 {
+		return &RateLimitedError{RetryAfter: wait}
+	}
 	token, err := o.cipher.Open(stored.TokenCiphertext, tokenContext(stored.WorkspaceID, stored.ExternalID))
 	if err != nil {
 		if mErr := o.store.MarkFailed(ctx, row.ID, tokenUnreadable); mErr != nil {
@@ -195,7 +237,23 @@ func (o *Outbound) send(ctx context.Context, dest Destination, msg OutboundMessa
 
 	ts, err := o.poster.PostMessage(ctx, string(token), dest.ChannelID, slackText(msg.Content))
 	if err != nil {
+		var rl *RateLimitedError
+		if errors.As(err, &rl) {
+			o.limiter.Block(dest.WorkspaceID, rl.RetryAfter)
+			o.logger.WarnContext(ctx, "slack outbound rate limited", "message_id", msg.ID, "integration_id", dest.IntegrationID, "retry_after", rl.RetryAfter)
+			return err
+		}
 		var apiErr *SlackAPIError
+		if errors.As(err, &apiErr) && revokedSlackCodes[apiErr.Code] {
+			if mErr := o.tokens.MarkRevoked(ctx, dest.IntegrationID); mErr != nil {
+				return mErr
+			}
+			if mErr := o.store.MarkFailed(ctx, row.ID, apiErr.Code); mErr != nil {
+				return mErr
+			}
+			o.logger.WarnContext(ctx, "slack rejected the bot token; integration marked revoked", "integration_id", dest.IntegrationID, "code", apiErr.Code)
+			return nats.Permanent(ErrTokenRevoked)
+		}
 		if errors.As(err, &apiErr) && permanentSlackCodes[apiErr.Code] {
 			if mErr := o.store.MarkFailed(ctx, row.ID, apiErr.Code); mErr != nil {
 				return mErr
