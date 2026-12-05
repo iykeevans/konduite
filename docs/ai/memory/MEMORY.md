@@ -42,7 +42,7 @@ Read this index at task startup, then load the notes relevant to the work. Proje
 - [Delivery sweeper](delivery-sweeper.md) — worker retries unacked deliveries and fails stale ones: attempts, TTL, late-ack revival.
 - [Runtime reconnection](runtime-reconnection.md) — agenthub start supervisor, backoff, which close codes stop it.
 - [Runtime agent id mapping](runtime-agent-id-mapping.md) — deliver recipient agent uuid → (provider, name) via a runtime-side cache over GET /v1/runtime/agents, refresh on miss; frame schema unchanged.
-- [M1 round-trip gate](m1-roundtrip-gate.md) — MSG-013 e2e in backend/e2e on runtime/runtimetest (real connection, inbox, echo); echo reply still a user post; Quiesce before counting runs; mutation results.
+- [M1 round-trip gate](m1-roundtrip-gate.md) — MSG-013 e2e in backend/e2e on runtime/runtimetest (real connection, inbox, echo); echo reply still a user post; Quiesce before counting runs and before flipping a fault (sweeper re-push flake); mutation results.
 - [M1 round-trip gate](m1-roundtrip-gate.md) — MSG-013 e2e in backend/e2e: what is real vs a frame-level test client, no polling rules, cases covered.
 - [Load test](load-test.md) — OBS-008 runtime/delivery load test: Go test on the e2e stack under the load tag, paced posts, P95 2s budget, measured fan-out limit.
 - [Runtime reconciliation](runtime-reconciliation.md) — runtime.reconcile after each connect lists held/running frame ids; server acks them via the ack path; 1000-id cap; resends never run twice.
