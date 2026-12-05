@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -47,6 +48,9 @@ func newServer(t *testing.T, token string) *server {
 		if err != nil {
 			return
 		}
+		// The API gateway reads at most 64 KiB per frame; the reconcile cap
+		// must fit under it.
+		ws.SetReadLimit(64 << 10)
 		ctx, cancel := context.WithTimeout(context.Background(), wait)
 		defer cancel()
 		_, raw, err := ws.Read(ctx)
@@ -173,6 +177,63 @@ func TestDialAuthenticatesInTheHeaderAndSendsHello(t *testing.T) {
 	}
 	if hello.RuntimeVersion != "1.2.3" || len(hello.Agents) != 1 || hello.Agents[0].Provider != "echo" {
 		t.Errorf("hello = %+v", hello)
+	}
+}
+
+func readReconcile(t *testing.T, p *peer) contracts.RuntimeReconcile {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), wait)
+	defer cancel()
+	_, raw, err := p.ws.Read(ctx)
+	if err != nil {
+		t.Fatalf("read after hello: %v", err)
+	}
+	f, err := validate.Frame(raw)
+	if err != nil || f.Type != "runtime.reconcile" {
+		t.Fatalf("second frame = %+v, %v; want runtime.reconcile", f, err)
+	}
+	var rec contracts.RuntimeReconcile
+	if err := json.Unmarshal(f.Data, &rec); err != nil {
+		t.Fatal(err)
+	}
+	return rec
+}
+
+func TestDialReportsInFlightFramesRightAfterHello(t *testing.T) {
+	s := newServer(t, "rat.secret")
+	o := opts(s, "rat.secret")
+	o.InFlight = func() []string { return []string{"6f1f3c7e-8f0b-4d3a-9b1e-2a4c5d6e7f80"} }
+	dial(t, o)
+	p := s.accept(t)
+	if p.hello.Type != "runtime.hello" {
+		t.Fatalf("first frame = %s, want runtime.hello", p.hello.Type)
+	}
+	if rec := readReconcile(t, p); len(rec.InFlight) != 1 || rec.InFlight[0] != "6f1f3c7e-8f0b-4d3a-9b1e-2a4c5d6e7f80" {
+		t.Fatalf("in_flight = %v", rec.InFlight)
+	}
+}
+
+func TestDialReportsAnEmptyInFlightListAndCapsTheLongOne(t *testing.T) {
+	s := newServer(t, "rat.secret")
+	o := opts(s, "rat.secret")
+	o.InFlight = func() []string { return nil }
+	dial(t, o)
+	if rec := readReconcile(t, s.accept(t)); rec.InFlight == nil || len(rec.InFlight) != 0 {
+		t.Fatalf("in_flight = %#v, want an empty list", rec.InFlight)
+	}
+
+	s = newServer(t, "rat.secret")
+	o = opts(s, "rat.secret")
+	o.InFlight = func() []string {
+		ids := make([]string, 1001)
+		for i := range ids {
+			ids[i] = fmt.Sprintf("00000000-0000-4000-8000-%012d", i)
+		}
+		return ids
+	}
+	dial(t, o)
+	if rec := readReconcile(t, s.accept(t)); len(rec.InFlight) != 1000 {
+		t.Fatalf("in_flight has %d ids, want the cap of 1000", len(rec.InFlight))
 	}
 }
 

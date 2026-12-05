@@ -1,0 +1,296 @@
+package integrations
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/iykeevans/konduite/backend/internal/auth"
+	"github.com/iykeevans/konduite/backend/internal/events"
+	"github.com/iykeevans/konduite/backend/internal/messages"
+	"github.com/iykeevans/konduite/backend/internal/platform/errs"
+	"github.com/iykeevans/konduite/backend/internal/platform/nats"
+	"github.com/iykeevans/konduite/backend/internal/store"
+	"github.com/iykeevans/konduite/packages/contracts"
+	"github.com/iykeevans/konduite/packages/contracts/validate"
+)
+
+const (
+	inboundDurable   = "slack-inbound"
+	inboundEventType = "integration.event_received"
+)
+
+// InboundRecord is a stored provider event as the processor reads it.
+type InboundRecord struct {
+	ID            uuid.UUID
+	WorkspaceID   uuid.UUID
+	IntegrationID uuid.UUID
+	EventType     string
+	Payload       []byte
+	Processed     bool
+}
+
+// ChannelMapping is the conversation a provider channel feeds and how.
+type ChannelMapping struct {
+	ConversationID uuid.UUID
+	Mode           Mode
+}
+
+// ProcessorStore is what the inbound processor reads and writes.
+type ProcessorStore interface {
+	// InboundEvent returns the stored event, or ErrNotFound.
+	InboundEvent(ctx context.Context, id uuid.UUID) (InboundRecord, error)
+	// ChannelMapping returns the mapping of a provider channel, or ErrNotFound.
+	ChannelMapping(ctx context.Context, integrationID uuid.UUID, channelID string) (ChannelMapping, error)
+	// UserMapping returns the workspace member a provider user is linked to,
+	// or ErrNotFound.
+	UserMapping(ctx context.Context, integrationID uuid.UUID, userID string) (uuid.UUID, error)
+	// MarkProcessed records that the event needs no further work.
+	MarkProcessed(ctx context.Context, id uuid.UUID) error
+}
+
+// Poster posts a message as a user. *messages.Service satisfies it.
+type Poster interface {
+	Post(ctx context.Context, p auth.Principal, conversationID uuid.UUID, in messages.PostInput) (messages.Message, bool, error)
+}
+
+// InboundProcessor turns a stored Slack message into a platform message. It
+// posts as the workspace member the sender is linked to, so the message
+// service's own authorization decides whether it lands. Slack content grants
+// nothing.
+type InboundProcessor struct {
+	store  ProcessorStore
+	poster Poster
+	logger *slog.Logger
+}
+
+// NewInboundProcessor returns a processor reading from store and posting
+// through poster. A nil logger uses slog.Default().
+func NewInboundProcessor(store ProcessorStore, poster Poster, logger *slog.Logger) *InboundProcessor {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &InboundProcessor{store: store, poster: poster, logger: logger}
+}
+
+// InboundConsumerSpec is the durable consumer that runs the processor.
+func InboundConsumerSpec(logger *slog.Logger) nats.ConsumerSpec {
+	return nats.ConsumerSpec{Durable: inboundDurable, FilterSubjects: []string{events.Subject(inboundEventType)}, Logger: logger}
+}
+
+// Handle processes one integration.event_received. It is a nats.Handler.
+//
+// Every event that reaches a decision is marked processed, whether it was
+// forwarded or skipped, so a redelivery does nothing. A message is posted
+// with the inbound event id as its idempotency key, so a retry after a failed
+// mark returns the original message. Transient failures return an error and
+// retry. A malformed delivery or a missing row is permanent.
+func (p *InboundProcessor) Handle(ctx context.Context, d nats.Delivery) error {
+	env, err := validate.Event(d.Data)
+	if err != nil {
+		return nats.Permanent(err)
+	}
+	var data contracts.IntegrationEventReceived
+	if err := json.Unmarshal(env.Data, &data); err != nil {
+		return nats.Permanent(fmt.Errorf("event data: %w", err))
+	}
+	id, err := uuid.Parse(data.InboundEventID)
+	if err != nil {
+		return nats.Permanent(fmt.Errorf("inbound event id: %w", err))
+	}
+	rec, err := p.store.InboundEvent(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return nats.Permanent(fmt.Errorf("inbound event %s not found", id))
+	}
+	if err != nil {
+		return err
+	}
+	if rec.Processed {
+		return nil
+	}
+
+	outcome, err := p.process(ctx, rec)
+	if err != nil {
+		return err
+	}
+	if err := p.store.MarkProcessed(ctx, rec.ID); err != nil {
+		return err
+	}
+	p.logger.InfoContext(ctx, "slack inbound processed", "inbound_event_id", rec.ID, "integration_id", rec.IntegrationID, "outcome", outcome)
+	return nil
+}
+
+// process decides what one stored event becomes and returns the outcome for
+// the log. Only a transient failure is an error.
+func (p *InboundProcessor) process(ctx context.Context, rec InboundRecord) (string, error) {
+	var payload slackPayload
+	if err := json.Unmarshal(rec.Payload, &payload); err != nil {
+		return "skipped:unreadable", nil
+	}
+	e := payload.Event
+	if reason := skipReason(e); reason != "" {
+		return "skipped:" + reason, nil
+	}
+	ch, err := p.store.ChannelMapping(ctx, rec.IntegrationID, e.Channel)
+	if errors.Is(err, ErrNotFound) {
+		return "skipped:unmapped_channel", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if ch.Mode == ModeTrigger && !triggers(e.Text) {
+		return "skipped:not_triggered", nil
+	}
+	userID, err := p.store.UserMapping(ctx, rec.IntegrationID, e.User)
+	if errors.Is(err, ErrNotFound) {
+		return "skipped:unmapped_user", nil
+	}
+	if err != nil {
+		return "", err
+	}
+
+	meta, err := json.Marshal(inboundMetadata{
+		Source:    "slack",
+		Untrusted: true,
+		Slack:     slackOrigin{ChannelID: e.Channel, UserID: e.User, TS: e.TS, ThreadTS: e.ThreadTS},
+	})
+	if err != nil {
+		return "", err
+	}
+	_, _, err = p.poster.Post(ctx, auth.Principal{Kind: auth.KindUser, ID: userID}, ch.ConversationID, messages.PostInput{
+		IdempotencyKey: "slack:" + rec.ID.String(),
+		Type:           messages.TypeText,
+		Content:        e.Text,
+		Metadata:       meta,
+	})
+	if refusal, ok := errs.As(err); ok {
+		switch refusal.Kind {
+		case errs.KindNotFound, errs.KindForbidden, errs.KindInvalid:
+			return "skipped:" + string(refusal.Kind), nil
+		}
+	}
+	if err != nil {
+		return "", err
+	}
+	return "forwarded", nil
+}
+
+// skipReason returns why a Slack event must not become a message, or "" when
+// it may. Bot and subtype events are dropped so the platform never echoes its
+// own posts back into a channel.
+func skipReason(e slackEvent) string {
+	switch {
+	case e.Type != "message":
+		return "not_message"
+	case e.Subtype != "" || e.BotID != "":
+		return "bot_or_subtype"
+	case e.User == "" || e.Channel == "" || strings.TrimSpace(e.Text) == "":
+		return "incomplete"
+	}
+	return ""
+}
+
+// triggers reports whether a trigger-mode channel should forward text: a
+// slash command or a user mention. The bot's own user id is not stored yet,
+// so any mention counts.
+func triggers(text string) bool {
+	t := strings.TrimSpace(text)
+	return strings.HasPrefix(t, "/") || strings.Contains(t, "<@")
+}
+
+type slackPayload struct {
+	Event slackEvent `json:"event"`
+}
+
+type slackEvent struct {
+	Type     string `json:"type"`
+	Subtype  string `json:"subtype"`
+	BotID    string `json:"bot_id"`
+	User     string `json:"user"`
+	Channel  string `json:"channel"`
+	Text     string `json:"text"`
+	TS       string `json:"ts"`
+	ThreadTS string `json:"thread_ts"`
+}
+
+// inboundMetadata marks a forwarded message as Slack-origin and untrusted.
+// Slack ids are not secrets; the token never reaches the payload at all.
+type inboundMetadata struct {
+	Source    string      `json:"source"`
+	Untrusted bool        `json:"untrusted"`
+	Slack     slackOrigin `json:"slack"`
+}
+
+type slackOrigin struct {
+	ChannelID string `json:"channel_id"`
+	UserID    string `json:"user_id"`
+	TS        string `json:"ts"`
+	ThreadTS  string `json:"thread_ts,omitempty"`
+}
+
+type postgresProcessorStore struct {
+	pool *pgxpool.Pool
+}
+
+// NewPostgresProcessorStore returns a ProcessorStore backed by Postgres.
+func NewPostgresProcessorStore(pool *pgxpool.Pool) ProcessorStore {
+	return postgresProcessorStore{pool: pool}
+}
+
+func (s postgresProcessorStore) InboundEvent(ctx context.Context, id uuid.UUID) (InboundRecord, error) {
+	row, err := store.New(s.pool).GetInboundEvent(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return InboundRecord{}, ErrNotFound
+	}
+	if err != nil {
+		return InboundRecord{}, err
+	}
+	return InboundRecord{
+		ID: row.ID, WorkspaceID: row.WorkspaceID, IntegrationID: row.IntegrationID,
+		EventType: row.EventType, Payload: row.Payload, Processed: row.ProcessedAt != nil,
+	}, nil
+}
+
+func (s postgresProcessorStore) ChannelMapping(ctx context.Context, integrationID uuid.UUID, channelID string) (ChannelMapping, error) {
+	row, err := s.mapping(ctx, integrationID, KindChannel, channelID)
+	if err != nil {
+		return ChannelMapping{}, err
+	}
+	if row.ConversationID == nil || row.Mode == nil {
+		return ChannelMapping{}, errors.New("integrations: channel mapping without conversation or mode")
+	}
+	return ChannelMapping{ConversationID: *row.ConversationID, Mode: Mode(*row.Mode)}, nil
+}
+
+func (s postgresProcessorStore) UserMapping(ctx context.Context, integrationID uuid.UUID, userID string) (uuid.UUID, error) {
+	row, err := s.mapping(ctx, integrationID, KindUser, userID)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if row.UserID == nil {
+		return uuid.Nil, errors.New("integrations: user mapping without user")
+	}
+	return *row.UserID, nil
+}
+
+func (s postgresProcessorStore) mapping(ctx context.Context, integrationID uuid.UUID, kind MappingKind, externalID string) (store.GetMappingByExternalIDRow, error) {
+	row, err := store.New(s.pool).GetMappingByExternalID(ctx, store.GetMappingByExternalIDParams{
+		IntegrationID: integrationID, Kind: string(kind), ExternalID: externalID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return row, ErrNotFound
+	}
+	return row, err
+}
+
+func (s postgresProcessorStore) MarkProcessed(ctx context.Context, id uuid.UUID) error {
+	_, err := store.New(s.pool).MarkInboundEventProcessed(ctx, id)
+	return err
+}

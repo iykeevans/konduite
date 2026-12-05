@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 
 	"github.com/iykeevans/konduite/packages/contracts"
 	"github.com/iykeevans/konduite/packages/contracts/validate"
+	"github.com/iykeevans/konduite/runtime/internal/adapters/echo"
 	"github.com/iykeevans/konduite/runtime/internal/connection"
 	"github.com/iykeevans/konduite/runtime/internal/version"
 )
@@ -129,8 +132,8 @@ func TestStartAcksAPushedFrameAndShutsDownCleanly(t *testing.T) {
 
 	select {
 	case h := <-hello:
-		if h.RuntimeVersion != "1.2.3" || h.Agents == nil || len(h.Agents) != 0 {
-			t.Errorf("hello = %+v, want the version and an empty agent list", h)
+		if h.RuntimeVersion != "1.2.3" || len(h.Agents) != 1 || h.Agents[0].Provider != "echo" || h.Agents[0].Name != "echo" {
+			t.Errorf("hello = %+v, want the version and the built-in echo agent", h)
 		}
 	case <-time.After(startWait):
 		t.Fatal("no hello")
@@ -185,6 +188,134 @@ func TestStartStopsWhenReconnectingCannotHelp(t *testing.T) {
 				t.Errorf("start err = %v, want it to mention %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func agentDeliver(t *testing.T, agentID, deliveryID string) contracts.Frame {
+	t.Helper()
+	f, err := connection.NewFrame("message.deliver", contracts.MessageDeliver{
+		MessageID:      "11111111-1111-4111-8111-111111111111",
+		ConversationID: "22222222-2222-4222-8222-222222222222",
+		SequenceNumber: 1,
+		Sender:         contracts.DeliveredMessageSender{Type: "user", ID: "33333333-3333-4333-8333-333333333333"},
+		MessageType:    "text",
+		Content:        "secret message body",
+		Deliveries:     []contracts.DeliveryTarget{{DeliveryID: deliveryID, RecipientType: "agent", RecipientID: agentID}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+// The first connection pushes one delivery the runtime holds for approval,
+// then drops. On reconnect the runtime must report that frame as in flight
+// before anything else, and the server's resend under the same frame id must
+// be acked again without holding the execution a second time.
+func TestStartReportsInFlightWorkOnReconnectAndDoesNotRunItTwice(t *testing.T) {
+	e := newLoginEnv(t)
+	e.login(t)
+	if out, err := e.run(t, "agents", "register", "--provider", echo.Provider, "--name", "echo-1"); err != nil {
+		t.Fatalf("agents register: %v\n%s", err, out)
+	}
+	agents := e.srv.Agents()
+	if len(agents) != 1 {
+		t.Fatalf("server has %d agents, want 1", len(agents))
+	}
+	push := agentDeliver(t, agents[0].ID, "44444444-4444-4444-8444-444444444444")
+
+	var connections atomic.Int32
+	reconciled := make(chan []string, 1)
+	resent := make(chan struct{}, 1)
+	e.srv.HandleFunc("GET "+connection.Path, func(w http.ResponseWriter, r *http.Request) {
+		tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		known := false
+		for _, a := range e.srv.AccessTokens() {
+			known = known || a == tok
+		}
+		if !known {
+			http.Error(w, "unauthenticated", http.StatusUnauthorized)
+			return
+		}
+		ws, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = ws.CloseNow() }()
+		if _, _, err := ws.Read(r.Context()); err != nil {
+			return
+		}
+		n := connections.Add(1)
+		if n == 1 {
+			out, _ := json.Marshal(push)
+			if ws.Write(r.Context(), websocket.MessageText, out) != nil {
+				return
+			}
+			for {
+				_, raw, err := ws.Read(r.Context())
+				if err != nil {
+					return
+				}
+				if f, err := validate.Frame(raw); err == nil && f.Type == "runtime.event_ack" {
+					break
+				}
+			}
+			_ = ws.Close(websocket.StatusServiceRestart, "restart")
+			return
+		}
+		_, raw, err := ws.Read(r.Context())
+		if err != nil {
+			return
+		}
+		f, err := validate.Frame(raw)
+		if err != nil || f.Type != "runtime.reconcile" {
+			return
+		}
+		var rec contracts.RuntimeReconcile
+		_ = json.Unmarshal(f.Data, &rec)
+		reconciled <- rec.InFlight
+		out, _ := json.Marshal(push)
+		if ws.Write(r.Context(), websocket.MessageText, out) != nil {
+			return
+		}
+		for {
+			_, raw, err := ws.Read(r.Context())
+			if err != nil {
+				return
+			}
+			if f, err := validate.Frame(raw); err == nil && f.Type == "runtime.event_ack" {
+				select {
+				case resent <- struct{}{}:
+				default:
+				}
+			}
+		}
+	})
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	out, done := e.start(ctx, t.TempDir())
+
+	var got []string
+	select {
+	case got = <-reconciled:
+	case <-time.After(startWait):
+		t.Error("reconnect did not report in-flight work")
+	}
+	select {
+	case <-resent:
+	case <-time.After(startWait):
+		t.Error("resent frame was not acked")
+	}
+	cancel()
+	if err := finished(t, done); err != nil {
+		t.Fatalf("start: %v\n%s", err, out)
+	}
+	if !slices.Equal(got, []string{push.ID}) {
+		t.Errorf("reconcile in_flight = %v, want [%s]\n%s", got, push.ID, out)
+	}
+	if n := strings.Count(out.String(), "execution held for approval"); n != 1 {
+		t.Errorf("held %d times, want once across both connections\n%s", n, out)
 	}
 }
 

@@ -72,6 +72,44 @@ func (a *Acknowledger) Acknowledge(ctx context.Context, runtimeID, frameID uuid.
 	return n, nil
 }
 
+// ReconcileInFlight treats each frame a runtime reports as held or running as
+// received, so the sweeper stops resending or failing it. A runtime holds a
+// frame only after recording it, so this is the same mark as an ack and goes
+// through Acknowledge. It returns the number of deliveries that changed. A
+// frame that is already acked, or belongs to another runtime, changes nothing.
+func (a *Acknowledger) ReconcileInFlight(ctx context.Context, runtimeID uuid.UUID, frameIDs []uuid.UUID) (int, error) {
+	total := 0
+	for _, frameID := range frameIDs {
+		n, err := a.Acknowledge(ctx, runtimeID, frameID)
+		if err != nil {
+			return total, err
+		}
+		total += n
+	}
+	return total, nil
+}
+
+// HandleReconcile is the gateway.FrameHandler for runtime.reconcile. The
+// runtime id comes from the verified connection, as for acks.
+func (a *Acknowledger) HandleReconcile(ctx context.Context, c *gateway.Conn, f contracts.Frame) error {
+	var rec contracts.RuntimeReconcile
+	if err := json.Unmarshal(f.Data, &rec); err != nil {
+		a.metrics.fail(ctx, stageAck)
+		return fmt.Errorf("decode %s: %w", FrameReconcile, err)
+	}
+	ids := make([]uuid.UUID, 0, len(rec.InFlight))
+	for _, s := range rec.InFlight {
+		id, err := uuid.Parse(s)
+		if err != nil {
+			a.metrics.fail(ctx, stageAck)
+			return fmt.Errorf("%s frame id: %w", FrameReconcile, err)
+		}
+		ids = append(ids, id)
+	}
+	_, err := a.ReconcileInFlight(ctx, c.RuntimeID, ids)
+	return err
+}
+
 // HandleEventAck is the gateway.FrameHandler for runtime.event_ack. A bad
 // payload or a database error closes the connection; an ack for a frame that
 // matches nothing is harmless and ignored.

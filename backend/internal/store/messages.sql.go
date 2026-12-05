@@ -13,7 +13,7 @@ import (
 )
 
 const getMessage = `-- name: GetMessage :one
-SELECT id, conversation_id, sequence_number, sender_type, sender_id, idempotency_key, parent_id, message_type, content, metadata, created_at FROM messages WHERE id = $1
+SELECT id, conversation_id, sequence_number, sender_type, sender_id, idempotency_key, parent_id, message_type, content, metadata, created_at, untrusted FROM messages WHERE id = $1
 `
 
 func (q *Queries) GetMessage(ctx context.Context, id uuid.UUID) (Message, error) {
@@ -31,12 +31,13 @@ func (q *Queries) GetMessage(ctx context.Context, id uuid.UUID) (Message, error)
 		&i.Content,
 		&i.Metadata,
 		&i.CreatedAt,
+		&i.Untrusted,
 	)
 	return i, err
 }
 
 const getMessageByIdempotencyKey = `-- name: GetMessageByIdempotencyKey :one
-SELECT id, conversation_id, sequence_number, sender_type, sender_id, idempotency_key, parent_id, message_type, content, metadata, created_at FROM messages
+SELECT id, conversation_id, sequence_number, sender_type, sender_id, idempotency_key, parent_id, message_type, content, metadata, created_at, untrusted FROM messages
 WHERE conversation_id = $1 AND sender_id = $2 AND idempotency_key = $3
 `
 
@@ -61,6 +62,7 @@ func (q *Queries) GetMessageByIdempotencyKey(ctx context.Context, arg GetMessage
 		&i.Content,
 		&i.Metadata,
 		&i.CreatedAt,
+		&i.Untrusted,
 	)
 	return i, err
 }
@@ -68,13 +70,13 @@ func (q *Queries) GetMessageByIdempotencyKey(ctx context.Context, arg GetMessage
 const insertMessage = `-- name: InsertMessage :one
 INSERT INTO messages (
     conversation_id, sequence_number, sender_type, sender_id, idempotency_key,
-    parent_id, message_type, content, metadata
+    parent_id, message_type, content, metadata, untrusted
 ) VALUES (
     $1, $2, $3, $4, $5,
-    $6, $7, $8, $9
+    $6, $7, $8, $9, $10
 )
 ON CONFLICT (conversation_id, sender_id, idempotency_key) DO NOTHING
-RETURNING id, conversation_id, sequence_number, sender_type, sender_id, idempotency_key, parent_id, message_type, content, metadata, created_at
+RETURNING id, conversation_id, sequence_number, sender_type, sender_id, idempotency_key, parent_id, message_type, content, metadata, created_at, untrusted
 `
 
 type InsertMessageParams struct {
@@ -87,6 +89,7 @@ type InsertMessageParams struct {
 	MessageType    string
 	Content        string
 	Metadata       json.RawMessage
+	Untrusted      bool
 }
 
 func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (Message, error) {
@@ -100,6 +103,7 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (M
 		arg.MessageType,
 		arg.Content,
 		arg.Metadata,
+		arg.Untrusted,
 	)
 	var i Message
 	err := row.Scan(
@@ -114,12 +118,13 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (M
 		&i.Content,
 		&i.Metadata,
 		&i.CreatedAt,
+		&i.Untrusted,
 	)
 	return i, err
 }
 
 const listMessagesAfter = `-- name: ListMessagesAfter :many
-SELECT id, conversation_id, sequence_number, sender_type, sender_id, idempotency_key, parent_id, message_type, content, metadata, created_at FROM messages
+SELECT id, conversation_id, sequence_number, sender_type, sender_id, idempotency_key, parent_id, message_type, content, metadata, created_at, untrusted FROM messages
 WHERE conversation_id = $1 AND sequence_number > $2
   AND ($3::uuid IS NULL OR parent_id = $3::uuid)
 ORDER BY sequence_number
@@ -159,6 +164,7 @@ func (q *Queries) ListMessagesAfter(ctx context.Context, arg ListMessagesAfterPa
 			&i.Content,
 			&i.Metadata,
 			&i.CreatedAt,
+			&i.Untrusted,
 		); err != nil {
 			return nil, err
 		}

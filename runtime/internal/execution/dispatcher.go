@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 
 	"github.com/iykeevans/konduite/packages/contracts"
@@ -80,6 +81,9 @@ type Dispatcher struct {
 	seen    map[string]struct{}
 	held    map[string]held
 	running map[string]context.CancelFunc
+	// flight maps the delivery id of each held or running execution to the
+	// frame that carried it. InFlight reads it.
+	flight map[string]string
 }
 
 // New returns a Dispatcher.
@@ -92,6 +96,7 @@ func New(opts Options) *Dispatcher {
 		seen:    map[string]struct{}{},
 		held:    map[string]held{},
 		running: map[string]context.CancelFunc{},
+		flight:  map[string]string{},
 	}
 }
 
@@ -109,14 +114,14 @@ func (d *Dispatcher) Dispatch(ctx context.Context, f contracts.Frame) error {
 	}
 	var errs []error
 	for _, target := range msg.Deliveries {
-		if err := d.dispatchOne(ctx, msg, target); err != nil {
+		if err := d.dispatchOne(ctx, f.ID, msg, target); err != nil {
 			errs = append(errs, fmt.Errorf("delivery %s: %w", target.DeliveryID, err))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func (d *Dispatcher) dispatchOne(ctx context.Context, msg contracts.MessageDeliver, target contracts.DeliveryTarget) error {
+func (d *Dispatcher) dispatchOne(ctx context.Context, frameID string, msg contracts.MessageDeliver, target contracts.DeliveryTarget) error {
 	in, err := adapters.InputFromDeliver(msg, target)
 	if err != nil {
 		return err
@@ -138,16 +143,40 @@ func (d *Dispatcher) dispatchOne(ctx context.Context, msg contracts.MessageDeliv
 		d.mu.Unlock()
 		return nil
 	}
+	d.seen[in.DeliveryID] = struct{}{}
+	d.flight[in.DeliveryID] = frameID
 	if d.opts.Mode != ModeAuto {
-		d.seen[in.DeliveryID] = struct{}{}
 		d.held[in.DeliveryID] = held{in: in, adapter: adapter}
 		d.mu.Unlock()
 		d.opts.Logger.Info("execution held for approval", "delivery_id", in.DeliveryID, "message_id", in.MessageID)
 		return nil
 	}
-	d.seen[in.DeliveryID] = struct{}{}
 	d.mu.Unlock()
 	return d.start(in, adapter)
+}
+
+// InFlight returns the frame ids of deliveries that are held for approval or
+// running, each once, sorted. It is what the runtime reports on connect
+// (runtime.reconcile). An empty result is a non-nil empty slice.
+func (d *Dispatcher) InFlight() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	set := map[string]struct{}{}
+	for _, frameID := range d.flight {
+		set[frameID] = struct{}{}
+	}
+	out := make([]string, 0, len(set))
+	for frameID := range set {
+		out = append(out, frameID)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func (d *Dispatcher) forget(deliveryID string) {
+	d.mu.Lock()
+	delete(d.flight, deliveryID)
+	d.mu.Unlock()
 }
 
 func (d *Dispatcher) start(in adapters.AgentInput, adapter adapters.AgentAdapter) error {
@@ -159,6 +188,7 @@ func (d *Dispatcher) start(in adapters.AgentInput, adapter adapters.AgentAdapter
 	h, err := adapter.Start(ctx, in)
 	if err != nil {
 		cancel()
+		d.forget(in.DeliveryID)
 		return fmt.Errorf("start %s: %w", in.DeliveryID, err)
 	}
 	d.mu.Lock()
@@ -171,6 +201,7 @@ func (d *Dispatcher) start(in adapters.AgentInput, adapter adapters.AgentAdapter
 			cancel()
 			d.mu.Lock()
 			delete(d.running, in.DeliveryID)
+			delete(d.flight, in.DeliveryID)
 			d.mu.Unlock()
 		}()
 		for e := range h.Events() {
@@ -216,6 +247,7 @@ func (d *Dispatcher) Deny(deliveryID string) error {
 		return ErrNotHeld
 	}
 	delete(d.held, deliveryID)
+	delete(d.flight, deliveryID)
 	return nil
 }
 

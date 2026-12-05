@@ -60,6 +60,7 @@ type messageResponse struct {
 	MessageType    Type            `json:"message_type"`
 	Content        string          `json:"content"`
 	Metadata       json.RawMessage `json:"metadata"`
+	Untrusted      bool            `json:"untrusted"`
 	CreatedAt      time.Time       `json:"created_at"`
 }
 
@@ -72,7 +73,7 @@ func toResponse(m Message) messageResponse {
 		ID: m.ID, ConversationID: m.ConversationID, SequenceNumber: m.SequenceNumber,
 		Sender:         senderResponse{Type: m.Sender.Kind, ID: m.Sender.ID},
 		IdempotencyKey: m.IdempotencyKey, ParentID: m.ParentID, MessageType: m.Type,
-		Content: m.Content, Metadata: m.Metadata, CreatedAt: m.CreatedAt,
+		Content: m.Content, Metadata: m.Metadata, Untrusted: m.Untrusted, CreatedAt: m.CreatedAt,
 	}
 }
 

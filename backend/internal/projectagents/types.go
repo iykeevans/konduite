@@ -22,7 +22,7 @@ type Authorizer interface {
 
 // Grantable lists the permissions an agent may hold. It matches the CHECK on
 // agent_project_access.permissions.
-var Grantable = []authz.Action{authz.ActionViewProject, authz.ActionContribute}
+var Grantable = authz.AgentGrantable
 
 // Grant is an agent's access to a project. Permissions is sorted. DisplayName
 // is empty when the agent has none.
