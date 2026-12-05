@@ -23,6 +23,7 @@ Read this index at task startup, then load the notes relevant to the work. Proje
 - [Notifications](notifications.md) — event-type to notification rule registry, UNIQUE(user_id, event_id) dedupe, ids-only rows; how to wire a new event.
 - [Activity feed](activity-feed.md) — project feed merges sources by (occurred_at, id); add tasks/blockers/decisions as one file plus one line in DefaultSources.
 - [Slack OAuth](slack-oauth.md) — one-time state, public callback, AES-GCM token at rest, SLACK_* config all-or-nothing.
+- [Slack outbound delivery](slack-outbound-delivery.md) — message.created to mapped Slack channels: one row per (integration, message), Slack-origin echo skip, escaped text, permanent vs transient codes, duplicate window and no-authz-in-worker gaps.
 - [Slack inbound processing](slack-inbound-processing.md) — stored Slack event to message: posts as the mapped member, skips are final, trigger mode is "/" or "<@", idempotency key slack:<inbound id>.
 - [Tracing](tracing.md) — trace context API → outbox row → NATS headers → consumer; stops at the WebSocket and runtime (frame.json forbids extra fields).
 - [Agent discovery](agent-discovery.md) — startup Detect under a 5 s budget, only installed valid providers in runtime.hello, name = provider, local paths never announced.
