@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/iykeevans/konduite/packages/contracts/schemas/events/integration.health_changed.v1.json",
+  "title": "IntegrationHealthChanged",
+  "description": "An installed integration's derived status changed. Carries ids and the new status only; the reason stays in the integration_health row.",
+  "type": "object",
+  "required": ["integration_id", "workspace_id", "status"],
+  "additionalProperties": false,
+  "properties": {
+    "integration_id": { "type": "string", "format": "uuid" },
+    "workspace_id": { "type": "string", "format": "uuid" },
+    "status": { "type": "string", "enum": ["healthy", "degraded", "revoked"] }
+  }
+}

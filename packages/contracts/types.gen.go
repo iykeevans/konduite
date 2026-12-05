@@ -376,6 +376,25 @@ type IntegrationEventReceivedProvider string
 
 const IntegrationEventReceivedProviderSlack IntegrationEventReceivedProvider = "slack"
 
+// An installed integration's derived status changed. Carries ids and the new
+// status only; the reason stays in the integration_health row.
+type IntegrationHealthChanged struct {
+	// IntegrationID corresponds to the JSON schema field "integration_id".
+	IntegrationID string `json:"integration_id"`
+
+	// Status corresponds to the JSON schema field "status".
+	Status IntegrationHealthChangedStatus `json:"status"`
+
+	// WorkspaceID corresponds to the JSON schema field "workspace_id".
+	WorkspaceID string `json:"workspace_id"`
+}
+
+type IntegrationHealthChangedStatus string
+
+const IntegrationHealthChangedStatusDegraded IntegrationHealthChangedStatus = "degraded"
+const IntegrationHealthChangedStatusHealthy IntegrationHealthChangedStatus = "healthy"
+const IntegrationHealthChangedStatusRevoked IntegrationHealthChangedStatus = "revoked"
+
 // A runtime acknowledged a delivery: it has durably recorded the message. This is
 // receipt, not execution. Carries ids only; consumers read the delivery or message
 // by id. One event per delivery row that changed state, so a repeated ack emits

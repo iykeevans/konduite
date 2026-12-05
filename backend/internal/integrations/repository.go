@@ -61,6 +61,9 @@ func (r postgresRepository) Save(ctx context.Context, n NewIntegration) (Integra
 			return err
 		}
 		out = fromRow(row)
+		if err := updateHealth(ctx, q, row.ID, func(h *Health) { *h = Health{} }); err != nil {
+			return err
+		}
 		return audit(ctx, q, row.WorkspaceID, n.InstalledBy, actionConnected, row.ID,
 			map[string]string{"provider": row.Provider, "external_id": row.ExternalID, "external_name": row.ExternalName})
 	})

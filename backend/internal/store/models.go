@@ -215,6 +215,15 @@ type Integration struct {
 	UpdatedAt       time.Time
 }
 
+type IntegrationHealth struct {
+	IntegrationID uuid.UUID
+	RevokedAt     *time.Time
+	LastEventAt   *time.Time
+	LastErrorAt   *time.Time
+	LastErrorCode *string
+	UpdatedAt     time.Time
+}
+
 type IntegrationMapping struct {
 	ID             uuid.UUID
 	IntegrationID  uuid.UUID

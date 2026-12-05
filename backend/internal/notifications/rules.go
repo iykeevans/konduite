@@ -47,12 +47,13 @@ type Rule struct {
 //
 // Still to wire as their events land on main: execution status and
 // failures, blockers (COL-003), decisions (COL-004), approvals, runtime
-// disconnects (RT-005), integration failures.
+// disconnects (RT-005).
 var rules = map[string]Rule{
 	"message.created": {Resolve: resolveMessageCreated},
 	"task.assigned":   {Resolve: resolveTaskAssigned},
 
-	"message.delivery_failed": {Resolve: resolveDeliveryFailed},
+	"message.delivery_failed":    {Resolve: resolveDeliveryFailed},
+	"integration.health_changed": {Resolve: resolveIntegrationHealthChanged},
 }
 
 func ruleSubjects() []string {
