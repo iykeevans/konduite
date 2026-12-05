@@ -5,7 +5,6 @@ package integrations
 import (
 	"context"
 	"errors"
-	"net/url"
 	"time"
 
 	"github.com/google/uuid"
@@ -138,15 +137,6 @@ type NewMapping struct {
 	UserID         *uuid.UUID
 	Mode           Mode
 	CreatedBy      uuid.UUID
-}
-
-// SlackAPI is Slack's Web API for calls made with a bot token. Outbound uses
-// it; tests point it at a fake server.
-type SlackAPI interface {
-	// Call posts method with params as a bearer token and decodes a
-	// successful response into out. It returns a *RateLimitedError when
-	// Slack throttles, and ErrTokenRevoked when Slack rejects the token.
-	Call(ctx context.Context, token, method string, params url.Values, out any) error
 }
 
 // Repository errors.

@@ -29,6 +29,11 @@ func TestDecide(t *testing.T) {
 		{"failure on the last attempt dead-letters", boom, 4, deadLetter, 0},
 		{"permanent error dead-letters on the first attempt", Permanent(boom), 1, deadLetter, 0},
 		{"wrapped permanent error dead-letters", fmt.Errorf("handle: %w", Permanent(boom)), 2, deadLetter, 0},
+		{"retry-after overrides the backoff step", RetryAfter(boom, 42*time.Second), 1, retry, 42 * time.Second},
+		{"wrapped retry-after is found", fmt.Errorf("handle: %w", RetryAfter(boom, 7*time.Second)), 3, retry, 7 * time.Second},
+		{"retry-after on the last attempt still dead-letters", RetryAfter(boom, time.Minute), 4, deadLetter, 0},
+		{"permanent wins over retry-after", Permanent(RetryAfter(boom, time.Minute)), 1, deadLetter, 0},
+		{"non-positive retry-after falls back to the backoff", RetryAfter(boom, 0), 1, retry, time.Second},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

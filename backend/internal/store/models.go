@@ -239,6 +239,20 @@ type IntegrationOauthState struct {
 	CreatedAt   time.Time
 }
 
+type IntegrationOutboundDelivery struct {
+	ID            uuid.UUID
+	IntegrationID uuid.UUID
+	WorkspaceID   uuid.UUID
+	MessageID     uuid.UUID
+	Status        string
+	ExternalTs    *string
+	Attempts      int32
+	LastError     *string
+	SentAt        *time.Time
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
 type Invitation struct {
 	ID          uuid.UUID
 	WorkspaceID uuid.UUID

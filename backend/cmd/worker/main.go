@@ -135,6 +135,21 @@ func run() error {
 		return err
 	}
 
+	if cfg.Slack.Enabled() {
+		cipher, err := integrations.NewCipher(cfg.Slack.EncryptionKey.Bytes())
+		if err != nil {
+			return err
+		}
+		outbound := integrations.NewOutbound(integrations.NewPostgresOutboundStore(pool), integrations.NewPostgresRepository(pool), cipher, integrations.NewSlackClient(integrations.SlackConfig{}), slog.Default())
+		if err := reg.Add("slack-outbound", func(ctx context.Context) error {
+			return bus.Consume(ctx, integrations.OutboundConsumerSpec(slog.Default()), outbound.Handle)
+		}); err != nil {
+			return err
+		}
+	} else {
+		slog.Info("Slack outbound disabled: SLACK_* settings not set")
+	}
+
 	slog.Info("worker started", "env", cfg.Env)
 	if err := reg.Run(ctx, cfg.WorkerDrainTimeout); err != nil {
 		return err
