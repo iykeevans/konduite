@@ -1,6 +1,7 @@
 package agents_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/iykeevans/konduite/backend/internal/agents"
 	"github.com/iykeevans/konduite/backend/internal/auth"
+	"github.com/iykeevans/konduite/backend/internal/platform/errs"
 )
 
 type response struct {
@@ -40,12 +42,19 @@ type agentJSON struct {
 	Status       string          `json:"status"`
 }
 
-const goodToken = "good-token"
+const (
+	goodToken   = "good-token"
+	brokenToken = "broken-token"
+)
 
 func (w world) router(caller *uuid.UUID) http.Handler {
-	h := agents.NewHandler(w.reg, func(token string) (agents.Runtime, error) {
-		if token != goodToken {
-			return agents.Runtime{}, errors.New("bad token")
+	h := agents.NewHandler(w.reg, func(_ context.Context, token string) (agents.Runtime, error) {
+		switch token {
+		case brokenToken:
+			return agents.Runtime{}, errors.New("db down")
+		case goodToken:
+		default:
+			return agents.Runtime{}, errs.Unauthenticated("invalid runtime access token")
 		}
 		return agents.Runtime{ID: w.rt.ID, WorkspaceID: w.ws}, nil
 	})
@@ -206,6 +215,15 @@ func TestRuntimeAgentRoutes(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("verifier failure", func(t *testing.T) {
+		for _, method := range []string{http.MethodPost, http.MethodGet} {
+			rec, resp := call(t, h, method, "/v1/runtime/agents", brokenToken, body)
+			if rec.Code != http.StatusInternalServerError || resp.Error.Code != "internal" {
+				t.Errorf("%s = %d %q, want 500 internal", method, rec.Code, resp.Error.Code)
+			}
+		}
+	})
 
 	rec, _ := call(t, h, http.MethodPost, "/v1/runtime/agents", goodToken, body)
 	if rec.Code != http.StatusCreated {

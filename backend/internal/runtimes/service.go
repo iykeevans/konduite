@@ -154,6 +154,25 @@ func (s *Service) Active(ctx context.Context, runtimeID uuid.UUID) (bool, error)
 	return !rt.Revoked, nil
 }
 
+// VerifyActive checks a runtime access token and that its runtime still has a
+// refresh credential. A bad token and a revoked runtime get the same
+// errs.Unauthenticated error, so a caller cannot tell them apart. A failed
+// lookup is returned as is, never as a rejection or an allow.
+func (s *Service) VerifyActive(ctx context.Context, accessToken string) (Claims, error) {
+	claims, err := VerifyAccessToken(s.signer.key.Public().(ed25519.PublicKey), accessToken)
+	if err != nil {
+		return Claims{}, errs.Unauthenticated("invalid runtime access token")
+	}
+	active, err := s.Active(ctx, claims.RuntimeID)
+	if err != nil {
+		return Claims{}, err
+	}
+	if !active {
+		return Claims{}, errs.Unauthenticated("invalid runtime access token")
+	}
+	return claims, nil
+}
+
 // Exchange returns a fresh runtime access token for a refresh credential.
 // Every kind of bad credential gets the same errs.Unauthenticated error.
 func (s *Service) Exchange(ctx context.Context, refreshCredential string) (AccessToken, error) {

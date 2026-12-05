@@ -11,6 +11,7 @@ import (
 
 	"github.com/iykeevans/konduite/backend/internal/auth"
 	"github.com/iykeevans/konduite/backend/internal/authz"
+	"github.com/iykeevans/konduite/backend/internal/runtimes"
 )
 
 func TestAuthorizerWiringSupportsProjectChecks(t *testing.T) {
@@ -32,11 +33,12 @@ func TestAuthorizerWiringSupportsProjectChecks(t *testing.T) {
 }
 
 func TestRuntimeVerifierRejectsATokenItDidNotSign(t *testing.T) {
-	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runtimeVerifier(pub)("not.a.token"); err == nil {
+	svc := runtimes.NewService(nil, nil, priv)
+	if _, err := runtimeVerifier(svc)(t.Context(), "not.a.token"); err == nil {
 		t.Error("err = nil, want an unverifiable token rejected")
 	}
 }
