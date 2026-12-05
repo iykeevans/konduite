@@ -18,4 +18,6 @@ Decided in RT-009 (#48), 2026-12-05. Code: `runtime/internal/execution` (`InFlig
 - **Inbox retention is 14 days**, not 7, so a resend cannot arrive after its record is pruned. See [[runtime-inbox]].
 - **Gaps:** an agent that loses its inbox file (reinstall) can still be re-run, since the runtime has no record of what it did. A delivery the server already expired (`failed`, reason `expired`) is not revived by a runtime report, only by a late ack for `max_attempts`. Outcome (completed or failed) is not reported; that waits on the execution-state work (ADP-006 backend).
 
+**Checked 2026-12-05 (cancel ack-after-stop):** reconciliation does not clear a server run stuck `running` after a runtime crash. `ReconcileInFlight` only acks delivery rows, a restarted runtime has no record of its running executions (`InFlight` is memory only), and no job expires stale running runs. A user-cancelled run is unaffected because the server marks it `cancelled` when the user cancels. See [[execution-cancel]].
+
 Related: [[runtime-reconnection]], [[task-execution-dispatch]]

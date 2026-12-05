@@ -8,6 +8,7 @@ package runtimetest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"path/filepath"
@@ -81,7 +82,10 @@ type Options struct {
 	// stay open until canceled, instead of the echo adapter that finishes at
 	// once. The echo counts are then not used for those agents.
 	Blocking bool
-	Logger   *slog.Logger
+	// Acked, when set, is called with the event id of each runtime.event_ack
+	// that was sent, so a test can wait for an ack instead of polling.
+	Acked  func(eventID string)
+	Logger *slog.Logger
 }
 
 // Runtime is one runtime process. Connect dials; Close stops everything.
@@ -143,7 +147,8 @@ func New(opts Options) (*Runtime, error) {
 		Reports:  in,
 		Report:   r.sendReport,
 	})
-	r.handler = in.Handler(map[string]bool{deliverFrame: true, decisionFrame: true, cancelFrame: true}, r.sendAck, r.disp.Dispatch)
+	r.handler = in.AckAfter(map[string]bool{cancelFrame: true}, r.sendAck, r.disp.CancelFrame,
+		in.Handler(map[string]bool{deliverFrame: true, decisionFrame: true}, r.sendAck, r.disp.Dispatch))
 	return r, nil
 }
 
@@ -318,5 +323,14 @@ func (r *Runtime) sendAck(ctx context.Context, f contracts.Frame) error {
 	case MuteAcks:
 		return nil
 	}
-	return conn.Send(ctx, f)
+	if err := conn.Send(ctx, f); err != nil {
+		return err
+	}
+	if r.opts.Acked != nil {
+		var ack contracts.RuntimeEventAck
+		if json.Unmarshal(f.Data, &ack) == nil {
+			r.opts.Acked(ack.EventID)
+		}
+	}
+	return nil
 }
