@@ -101,7 +101,9 @@ type OutboundStore interface {
 type ChatPoster interface {
 	// PostMessage returns Slack's ts for the message. An empty threadTS posts
 	// top-level; otherwise the message is a reply in that thread.
-	PostMessage(ctx context.Context, token, channel, text, threadTS string) (string, error)
+	// messageID is the platform message being mirrored; it goes into the
+	// konduite_origin marker so the echo is recognised.
+	PostMessage(ctx context.Context, token, channel, text, threadTS string, messageID uuid.UUID) (string, error)
 }
 
 // integrationSource reads an integration with its sealed token and records
@@ -246,7 +248,7 @@ func (o *Outbound) send(ctx context.Context, dest Destination, msg OutboundMessa
 	if err != nil {
 		return err
 	}
-	ts, err := o.poster.PostMessage(ctx, string(token), dest.ChannelID, slackText(msg.Content), threadTS)
+	ts, err := o.poster.PostMessage(ctx, string(token), dest.ChannelID, slackText(msg.Content), threadTS, msg.ID)
 	if err != nil {
 		var rl *RateLimitedError
 		if errors.As(err, &rl) {
