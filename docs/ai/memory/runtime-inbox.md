@@ -22,3 +22,5 @@ metadata:
 Related: [[message-routing]]
 
 **Retention decided in RT-009 (2026-12-05):** `done` records are kept 14 days, not 7. A resend can arrive up to the server's pending TTL (`DELIVERY_PENDING_TTL`, 7 days default) after its last push, so a 7-day prune could run a frame twice. The constant must grow if that TTL is raised. Test: `TestOpenPrunesOldDoneRecordsButKeepsUnfinishedOnes` checks 8 days kept and 15 days pruned. Reconciliation of held/running work is in [[runtime-reconciliation]].
+
+**Holds (SEC-006 runtime half, 2026-12-05):** a second bucket, `holds`, keyed by delivery id, keeps each held execution's frame until its owner approves or denies it. The events bucket cannot do this, because a held frame is already `done` there. `PutHold`, `DeleteHold` and `Holds` are the `execution.HoldStore` the dispatcher writes through. Held records hold message content and are not pruned while held. See [[execution-approvals]].

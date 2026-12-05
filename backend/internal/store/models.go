@@ -71,6 +71,7 @@ type AgentRuntimeInstance struct {
 	UpdatedAt       time.Time
 	Status          string
 	LastHeartbeatAt *time.Time
+	ApprovalMode    *string
 }
 
 type AgentSession struct {
@@ -172,6 +173,19 @@ type DecisionProposal struct {
 	Body       string
 	ProposedBy uuid.UUID
 	CreatedAt  time.Time
+}
+
+type ExecutionDecision struct {
+	ID          uuid.UUID
+	WorkspaceID uuid.UUID
+	RuntimeID   uuid.UUID
+	ExecutionID uuid.UUID
+	MessageID   uuid.UUID
+	AgentID     uuid.UUID
+	Decision    string
+	CreatedAt   time.Time
+	SentAt      *time.Time
+	AckedAt     *time.Time
 }
 
 type ExecutionPolicy struct {

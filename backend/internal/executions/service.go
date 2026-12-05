@@ -37,10 +37,6 @@ func NewService(repo Repository, convs Conversations, msgs Messages, az Authoriz
 	return &Service{repo: repo, convs: convs, msgs: msgs, az: az, metrics: newMetrics(o.meterProvider)}
 }
 
-// runtimeModeUnreported is the runtime's local mode as the server sees it.
-// Runtimes do not report it yet, so the effective mode is always required.
-const runtimeModeUnreported Mode = ""
-
 // Start queues an execution of the agent on the message. created is false
 // and the stored execution is returned when that agent already has one for
 // the message. The message must be a task, and the agent a participant of its
@@ -83,6 +79,10 @@ func (s *Service) Start(ctx context.Context, p auth.Principal, in StartInput) (E
 	if err != nil {
 		return Execution{}, false, err
 	}
+	_, runtimeMode, err := s.repo.AgentRuntime(ctx, in.AgentID)
+	if err != nil {
+		return Execution{}, false, err
+	}
 	e, created, err := s.repo.Start(ctx, NewExecution{
 		WorkspaceID:    conv.WorkspaceID,
 		ProjectID:      conv.ProjectID,
@@ -90,7 +90,7 @@ func (s *Service) Start(ctx context.Context, p auth.Principal, in StartInput) (E
 		MessageID:      msg.ID,
 		AgentID:        in.AgentID,
 		CorrelationID:  uuid.New(),
-		Status:         InitialStatus(Effective(workspaceMode, runtimeModeUnreported)),
+		Status:         InitialStatus(Effective(workspaceMode, runtimeMode)),
 		RequestedBy:    p.ID,
 	})
 	if err == nil && created {
@@ -109,6 +109,47 @@ func (s *Service) Approve(ctx context.Context, p auth.Principal, id uuid.UUID) (
 // deny.
 func (s *Service) Deny(ctx context.Context, p auth.Principal, id uuid.UUID) (Execution, error) {
 	return s.decide(ctx, p, id, DenyDecision)
+}
+
+// RuntimeCaller is a runtime that presented its access token. OwnerID is the
+// user who registered it. Runtime routes act as that user, so authz.Can
+// still decides each approval from the owner's role at the time of the call.
+type RuntimeCaller struct {
+	RuntimeID   uuid.UUID
+	WorkspaceID uuid.UUID
+	OwnerID     uuid.UUID
+}
+
+// RuntimeAwaiting lists the runs waiting for approval on the runtime's agents.
+// The access token is the authorization, so no authz.Can call is made.
+func (s *Service) RuntimeAwaiting(ctx context.Context, rt RuntimeCaller, limit int) ([]Execution, error) {
+	return s.repo.AwaitingForRuntime(ctx, rt.RuntimeID, limit)
+}
+
+// RuntimeApprove releases a run the runtime holds. A run on another runtime's
+// agent gets the same 404 as a missing one.
+func (s *Service) RuntimeApprove(ctx context.Context, rt RuntimeCaller, id uuid.UUID) (Execution, error) {
+	return s.runtimeDecide(ctx, rt, id, ApproveDecision)
+}
+
+// RuntimeDeny cancels a run the runtime holds. See RuntimeApprove.
+func (s *Service) RuntimeDeny(ctx context.Context, rt RuntimeCaller, id uuid.UUID) (Execution, error) {
+	return s.runtimeDecide(ctx, rt, id, DenyDecision)
+}
+
+func (s *Service) runtimeDecide(ctx context.Context, rt RuntimeCaller, id uuid.UUID, d Decision) (Execution, error) {
+	e, err := s.repo.Get(ctx, id)
+	if err != nil {
+		return Execution{}, asExecutionNotFound(err)
+	}
+	runtimeID, _, err := s.repo.AgentRuntime(ctx, e.AgentID)
+	if err != nil {
+		return Execution{}, asExecutionNotFound(err)
+	}
+	if runtimeID != rt.RuntimeID {
+		return Execution{}, errs.NotFound("execution not found")
+	}
+	return s.decide(ctx, auth.Principal{Kind: auth.KindUser, ID: rt.OwnerID}, id, d)
 }
 
 func (s *Service) decide(ctx context.Context, p auth.Principal, id uuid.UUID, d Decision) (Execution, error) {

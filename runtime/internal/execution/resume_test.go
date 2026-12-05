@@ -79,6 +79,7 @@ func deliverTo(t *testing.T, frameID, conversationID string) contracts.Frame {
 			DeliveryID:    "d-" + frameID,
 			RecipientID:   known.ID,
 			RecipientType: contracts.MessageDeliverDeliveriesElemRecipientTypeAgent,
+			Approval:      autoStamp(),
 		}},
 		Sender:         contracts.DeliveredMessageSender{ID: "user-1", Type: contracts.MessageDeliverSenderTypeUser},
 		SequenceNumber: 1,

@@ -191,6 +191,7 @@ type Server struct {
 	tokens   []string
 	urls     []string
 	agents   []Agent
+	runs     []Run
 	sessions []Session
 }
 
@@ -261,6 +262,9 @@ func NewServer(t *testing.T, userToken string) *Server {
 	mux.HandleFunc("GET /v1/runtime/self", s.self)
 	mux.HandleFunc("POST /v1/runtime/agents", s.registerAgent)
 	mux.HandleFunc("GET /v1/runtime/agents", s.listAgents)
+	mux.HandleFunc("GET /v1/runtime/approvals", s.listApprovals)
+	mux.HandleFunc("POST /v1/runtime/executions/{id}/approve", s.decideRun(true))
+	mux.HandleFunc("POST /v1/runtime/executions/{id}/deny", s.decideRun(false))
 	mux.HandleFunc("GET /v1/runtime/sessions", s.listSessions)
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
@@ -406,6 +410,60 @@ func (s *Server) Agents() []Agent {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]Agent(nil), s.agents...)
+}
+
+// Run is a run waiting for approval on the fake's runtime.
+type Run struct {
+	ID        string `json:"id"`
+	MessageID string `json:"message_id"`
+	AgentID   string `json:"agent_id"`
+	Status    string `json:"status"`
+	CreatedAt string `json:"created_at"`
+}
+
+// SeedRun adds a waiting run for the approval routes to list and decide.
+func (s *Server) SeedRun(r Run) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.runs = append(s.runs, r)
+}
+
+// Runs returns the fake's runs and their current statuses.
+func (s *Server) Runs() []Run {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]Run(nil), s.runs...)
+}
+
+func (s *Server) listApprovals(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.runtimeAuthorized(w, r) {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": append([]Run{}, s.runs...)})
+}
+
+func (s *Server) decideRun(approve bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if !s.runtimeAuthorized(w, r) {
+			return
+		}
+		for i := range s.runs {
+			if s.runs[i].ID != r.PathValue("id") {
+				continue
+			}
+			s.runs[i].Status = "cancelled"
+			if approve {
+				s.runs[i].Status = "queued"
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"data": s.runs[i]})
+			return
+		}
+		writeError(w, http.StatusNotFound, "not_found", "execution not found")
+	}
 }
 
 func (s *Server) runtimeAuthorized(w http.ResponseWriter, r *http.Request) bool {

@@ -32,6 +32,13 @@ func resolver(agents ...agentmap.Agent) *agentmap.Resolver {
 	return agentmap.New(func(context.Context) ([]agentmap.Agent, error) { return agents, nil })
 }
 
+// autoStamp is the approval stamp the server sends when both the workspace
+// policy and the runtime allow unattended runs. Tests of auto mode need it.
+func autoStamp() *contracts.MessageDeliverDeliveriesElemApproval {
+	v := contracts.MessageDeliverDeliveriesElemApprovalAuto
+	return &v
+}
+
 func deliver(t *testing.T, id string, agentIDs ...string) contracts.Frame {
 	t.Helper()
 	const messageID = "m1"
@@ -41,6 +48,7 @@ func deliver(t *testing.T, id string, agentIDs ...string) contracts.Frame {
 			DeliveryID:    messageID + "-d" + string(rune('0'+i)),
 			RecipientID:   a,
 			RecipientType: contracts.MessageDeliverDeliveriesElemRecipientTypeAgent,
+			Approval:      autoStamp(),
 		})
 	}
 	f, err := connection.NewFrame("message.deliver", contracts.MessageDeliver{
@@ -95,7 +103,7 @@ func newRig(t *testing.T, mode execution.Mode, agents ...agentmap.Agent) *rig {
 		r.acks <- ack.EventID
 		return nil
 	}
-	r.h = in.Handler(map[string]bool{"message.deliver": true}, send, r.d.Dispatch)
+	r.h = in.Handler(map[string]bool{"message.deliver": true, "execution.decision": true}, send, r.d.Dispatch)
 	return r
 }
 

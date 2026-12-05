@@ -17,6 +17,6 @@ Decided in ADP-006 backend, 2026-12-05. Code: `backend/internal/executions`, mig
 - **Receipt and execution are separate.** The receipt is `message_deliveries` for (message, agent), read by join and returned as `receipt` (null when the agent never received the message). The execution `status` is the run's own lifecycle. Neither is copied into the other.
 - **History:** `agent_execution_events` has one row per transition with `seq` (1 for creation), written in the same tx as the status change. `GET /executions/{id}/events` pages it.
 - **Bus:** `agent_execution.created` and `agent_execution.updated` carry ids, statuses and `project_id` only. `project_id` is copied from the conversation when the run starts, so the realtime hub scopes project runs to project members. Both types are on the dashboard allow-list in `realtime/hub.go`.
-- **Known gaps:** no runtime-reported transitions (queued to running and the terminal states come from a runtime frame that does not exist yet); the runtime does not act on an approval yet; no audit rows for start or cancel; agent principals cannot start runs.
+- **Known gaps:** no runtime-reported transitions (queued to running and the terminal states come from a runtime frame that does not exist yet); the runtime's outcome (running, finished) is not reported back, so an approved run stays queued; no audit rows for start or cancel; agent principals cannot start runs.
 
 Related: [[message-routing]], [[message-ordering-and-idempotency]], [[workspace-authorization]], [[task-management]]

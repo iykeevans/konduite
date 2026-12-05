@@ -12,6 +12,24 @@ import (
 	"github.com/google/uuid"
 )
 
+const acknowledgeExecutionDecision = `-- name: AcknowledgeExecutionDecision :execrows
+UPDATE execution_decisions SET acked_at = now()
+WHERE id = $1 AND runtime_id = $2 AND acked_at IS NULL
+`
+
+type AcknowledgeExecutionDecisionParams struct {
+	ID        uuid.UUID
+	RuntimeID uuid.UUID
+}
+
+func (q *Queries) AcknowledgeExecutionDecision(ctx context.Context, arg AcknowledgeExecutionDecisionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, acknowledgeExecutionDecision, arg.ID, arg.RuntimeID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getAgentExecution = `-- name: GetAgentExecution :one
 SELECT id, workspace_id, project_id, conversation_id, message_id, agent_id, correlation_id, status, requested_by, created_at, updated_at, started_at, finished_at FROM agent_executions WHERE id = $1
 `
@@ -196,6 +214,46 @@ func (q *Queries) InsertAgentExecutionEvent(ctx context.Context, arg InsertAgent
 	return err
 }
 
+const insertExecutionDecision = `-- name: InsertExecutionDecision :one
+INSERT INTO execution_decisions (workspace_id, runtime_id, execution_id, message_id, agent_id, decision)
+VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING id, workspace_id, runtime_id, execution_id, message_id, agent_id, decision, created_at, sent_at, acked_at
+`
+
+type InsertExecutionDecisionParams struct {
+	WorkspaceID uuid.UUID
+	RuntimeID   uuid.UUID
+	ExecutionID uuid.UUID
+	MessageID   uuid.UUID
+	AgentID     uuid.UUID
+	Decision    string
+}
+
+func (q *Queries) InsertExecutionDecision(ctx context.Context, arg InsertExecutionDecisionParams) (ExecutionDecision, error) {
+	row := q.db.QueryRow(ctx, insertExecutionDecision,
+		arg.WorkspaceID,
+		arg.RuntimeID,
+		arg.ExecutionID,
+		arg.MessageID,
+		arg.AgentID,
+		arg.Decision,
+	)
+	var i ExecutionDecision
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.RuntimeID,
+		&i.ExecutionID,
+		&i.MessageID,
+		&i.AgentID,
+		&i.Decision,
+		&i.CreatedAt,
+		&i.SentAt,
+		&i.AckedAt,
+	)
+	return i, err
+}
+
 const listAgentExecutionEvents = `-- name: ListAgentExecutionEvents :many
 SELECT execution_id, seq, from_status, to_status, occurred_at FROM agent_execution_events
 WHERE execution_id = $1 AND seq > $2
@@ -233,6 +291,132 @@ func (q *Queries) ListAgentExecutionEvents(ctx context.Context, arg ListAgentExe
 		return nil, err
 	}
 	return items, nil
+}
+
+const listRuntimeAwaitingApproval = `-- name: ListRuntimeAwaitingApproval :many
+SELECT e.id, e.workspace_id, e.project_id, e.conversation_id, e.message_id, e.agent_id, e.correlation_id, e.status, e.requested_by, e.created_at, e.updated_at, e.started_at, e.finished_at FROM agent_executions e
+JOIN agents a ON a.id = e.agent_id
+WHERE a.runtime_id = $1 AND e.status = 'awaiting_approval'
+ORDER BY e.created_at, e.id
+LIMIT $2
+`
+
+type ListRuntimeAwaitingApprovalParams struct {
+	RuntimeID uuid.UUID
+	RowLimit  int32
+}
+
+func (q *Queries) ListRuntimeAwaitingApproval(ctx context.Context, arg ListRuntimeAwaitingApprovalParams) ([]AgentExecution, error) {
+	rows, err := q.db.Query(ctx, listRuntimeAwaitingApproval, arg.RuntimeID, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentExecution{}
+	for rows.Next() {
+		var i AgentExecution
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.ProjectID,
+			&i.ConversationID,
+			&i.MessageID,
+			&i.AgentID,
+			&i.CorrelationID,
+			&i.Status,
+			&i.RequestedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.StartedAt,
+			&i.FinishedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnackedExecutionDecisions = `-- name: ListUnackedExecutionDecisions :many
+SELECT e.id, e.workspace_id, e.runtime_id, e.execution_id, e.message_id, e.agent_id, e.decision, e.created_at, e.sent_at, e.acked_at FROM execution_decisions e
+WHERE e.runtime_id = $1
+  AND e.acked_at IS NULL
+  AND ($2::boolean OR e.sent_at IS NULL)
+  AND EXISTS (SELECT 1 FROM message_deliveries d
+              WHERE d.runtime_id = e.runtime_id AND d.message_id = e.message_id
+                AND d.recipient_id = e.agent_id AND d.status <> 'pending')
+  AND (e.created_at, e.id) > ($3::timestamptz, $4::uuid)
+ORDER BY created_at, id
+LIMIT $5
+`
+
+type ListUnackedExecutionDecisionsParams struct {
+	RuntimeID      uuid.UUID
+	IncludeSent    bool
+	AfterCreatedAt time.Time
+	AfterID        uuid.UUID
+	RowLimit       int32
+}
+
+// A runtime's decisions the runtime has not acked, oldest first, keyset-paged on
+// (created_at, id). Without include_sent it lists only decisions never sent on
+// this connection; the connect pass sets it so every unacked one is resent. A
+// decision waits until the runtime has the delivery it answers (not pending), so
+// the runtime never sees a decision before the run it decides.
+func (q *Queries) ListUnackedExecutionDecisions(ctx context.Context, arg ListUnackedExecutionDecisionsParams) ([]ExecutionDecision, error) {
+	rows, err := q.db.Query(ctx, listUnackedExecutionDecisions,
+		arg.RuntimeID,
+		arg.IncludeSent,
+		arg.AfterCreatedAt,
+		arg.AfterID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ExecutionDecision{}
+	for rows.Next() {
+		var i ExecutionDecision
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.RuntimeID,
+			&i.ExecutionID,
+			&i.MessageID,
+			&i.AgentID,
+			&i.Decision,
+			&i.CreatedAt,
+			&i.SentAt,
+			&i.AckedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markExecutionDecisionsSent = `-- name: MarkExecutionDecisionsSent :exec
+UPDATE execution_decisions
+SET sent_at = COALESCE(sent_at, now())
+WHERE id = ANY($1::uuid[]) AND runtime_id = $2 AND acked_at IS NULL
+`
+
+type MarkExecutionDecisionsSentParams struct {
+	Ids       []uuid.UUID
+	RuntimeID uuid.UUID
+}
+
+func (q *Queries) MarkExecutionDecisionsSent(ctx context.Context, arg MarkExecutionDecisionsSentParams) error {
+	_, err := q.db.Exec(ctx, markExecutionDecisionsSent, arg.Ids, arg.RuntimeID)
+	return err
 }
 
 const nextAgentExecutionSeq = `-- name: NextAgentExecutionSeq :one

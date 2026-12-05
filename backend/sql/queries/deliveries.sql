@@ -34,12 +34,16 @@ ORDER BY created_at, id;
 
 -- name: ListUnackedDeliveries :many
 -- One runtime's unacknowledged deliveries in conversation order, with the
--- message each one carries. Keyset-paged on (conversation, sequence, id).
+-- message each one carries, and the two approval modes the delivery's
+-- approval stamp is computed from (ADR-009). Keyset-paged on (conversation, sequence, id).
 SELECT d.id, d.message_id, d.conversation_id, d.sequence_number,
        d.recipient_type, d.recipient_id, d.frame_id,
-       m.sender_type, m.sender_id, m.message_type, m.parent_id, m.content, m.metadata
+       m.sender_type, m.sender_id, m.message_type, m.parent_id, m.content, m.metadata,
+       p.mode AS workspace_mode, r.approval_mode AS runtime_mode
 FROM message_deliveries d
 JOIN messages m ON m.id = d.message_id AND m.conversation_id = d.conversation_id
+JOIN agent_runtime_instances r ON r.id = d.runtime_id
+LEFT JOIN execution_policies p ON p.workspace_id = d.workspace_id
 WHERE d.runtime_id = @runtime_id
   AND d.runtime_id IS NOT NULL
   AND d.status = ANY(@statuses::text[])

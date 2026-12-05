@@ -22,6 +22,15 @@ const (
 	// FrameReconcile is the runtime's report, once per connection, of the
 	// frames it holds for approval or is running.
 	FrameReconcile = "runtime.reconcile"
+	// FrameDecision is the server's push of an owner's approval or denial of
+	// a run the runtime holds. Its frame id is the decision row's id.
+	FrameDecision = "execution.decision"
+)
+
+// Approval stamp values, as the runtime hears them on a delivery.
+const (
+	stampAuto     = "auto"
+	stampRequired = "required"
 )
 
 // frameNamespace seeds FrameID. Changing it changes every frame id, so a
@@ -80,10 +89,12 @@ func DeliverFrame(runtimeID uuid.UUID, rows []store.ListUnackedDeliveriesRow) (c
 		if r.MessageID != first.MessageID || !sameFrame(r.FrameID, first.FrameID) {
 			return contracts.Frame{}, nil, errors.New("deliveries: rows of different messages or frames in one frame")
 		}
+		stamp := contracts.MessageDeliverDeliveriesElemApproval(approvalStamp(r.WorkspaceMode, r.RuntimeMode))
 		data.Deliveries = append(data.Deliveries, contracts.DeliveryTarget{
 			DeliveryID:    r.ID.String(),
 			RecipientID:   r.RecipientID.String(),
 			RecipientType: contracts.MessageDeliverDeliveriesElemRecipientType(r.RecipientType),
+			Approval:      &stamp,
 		})
 		ids = append(ids, r.ID)
 	}
@@ -102,6 +113,45 @@ func DeliverFrame(runtimeID uuid.UUID, rows []store.ListUnackedDeliveriesRow) (c
 		SentAt:  time.Now().UTC(),
 		Data:    raw,
 	}, ids, nil
+}
+
+// approvalStamp is the approval mode a delivery carries (ADR-009): auto only
+// when the workspace policy and the runtime both say auto. That is the stricter
+// of the two, the same rule as executions.Effective, which this package cannot
+// import without a cycle. A missing setting is required.
+func approvalStamp(workspace, runtime *string) string {
+	if deref(workspace) == stampAuto && deref(runtime) == stampAuto {
+		return stampAuto
+	}
+	return stampRequired
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+// DecisionFrame builds the execution.decision frame for one unacked decision.
+// The frame id is the decision's id, so every resend dedupes on the runtime.
+func DecisionFrame(row store.ExecutionDecision) (contracts.Frame, error) {
+	raw, err := json.Marshal(contracts.ExecutionDecision{
+		ExecutionID: row.ExecutionID.String(),
+		MessageID:   row.MessageID.String(),
+		AgentID:     row.AgentID.String(),
+		Decision:    contracts.ExecutionDecisionDecision(row.Decision),
+	})
+	if err != nil {
+		return contracts.Frame{}, err
+	}
+	return contracts.Frame{
+		ID:      row.ID.String(),
+		Type:    FrameDecision,
+		Version: 1,
+		SentAt:  time.Now().UTC(),
+		Data:    raw,
+	}, nil
 }
 
 func sameFrame(a, b *uuid.UUID) bool {

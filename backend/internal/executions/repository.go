@@ -11,10 +11,14 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/iykeevans/konduite/backend/internal/audit"
+	"github.com/iykeevans/konduite/backend/internal/deliveries"
 	"github.com/iykeevans/konduite/backend/internal/events"
 	"github.com/iykeevans/konduite/backend/internal/platform/db"
 	"github.com/iykeevans/konduite/backend/internal/store"
+	"github.com/iykeevans/konduite/packages/contracts"
 )
+
+const runtimeDecisionEvent = "runtime.decision"
 
 type postgresRepository struct {
 	pool *pgxpool.Pool
@@ -142,6 +146,32 @@ func (r postgresRepository) Decide(ctx context.Context, id uuid.UUID, d Decision
 	return out, changed, err
 }
 
+func (r postgresRepository) AgentRuntime(ctx context.Context, agentID uuid.UUID) (uuid.UUID, Mode, error) {
+	row, err := store.New(r.pool).GetAgentRuntimeMode(ctx, agentID)
+	if err != nil {
+		return uuid.Nil, "", fmt.Errorf("agent runtime: %w", err)
+	}
+	mode := ModeRequired
+	if row.ApprovalMode != nil && *row.ApprovalMode == string(ModeAuto) {
+		mode = ModeAuto
+	}
+	return row.RuntimeID, mode, nil
+}
+
+func (r postgresRepository) AwaitingForRuntime(ctx context.Context, runtimeID uuid.UUID, limit int) ([]Execution, error) {
+	rows, err := store.New(r.pool).ListRuntimeAwaitingApproval(ctx, store.ListRuntimeAwaitingApprovalParams{
+		RuntimeID: runtimeID, RowLimit: int32(limit), //nolint:gosec // limit is capped by the handler, far below MaxInt32
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list awaiting approval: %w", err)
+	}
+	out := make([]Execution, len(rows))
+	for i, r := range rows {
+		out[i] = fromRow(r)
+	}
+	return out, nil
+}
+
 func (r postgresRepository) Mode(ctx context.Context, workspaceID uuid.UUID) (Mode, error) {
 	mode, err := store.New(r.pool).GetExecutionPolicyMode(ctx, workspaceID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -197,8 +227,54 @@ func moveLocked(ctx context.Context, q *store.Queries, row store.AgentExecution,
 		return Execution{}, fmt.Errorf("insert execution event: %w", err)
 	}
 	out := fromRow(next)
-	_, err = events.Enqueue(ctx, q, UpdatedEvent(out, from))
-	return out, err
+	if _, err := events.Enqueue(ctx, q, UpdatedEvent(out, from)); err != nil {
+		return Execution{}, err
+	}
+	if from == StatusAwaitingApproval {
+		if err := enqueueDecision(ctx, q, out, to); err != nil {
+			return Execution{}, err
+		}
+	}
+	return out, nil
+}
+
+// enqueueDecision tells the runtime holding a waiting run what became of it:
+// an approval releases it, and any other move out of awaiting_approval (a
+// cancel) is a denial, so the runtime drops the run it still holds. The row and
+// its wake-up event commit with the status change.
+func enqueueDecision(ctx context.Context, q *store.Queries, run Execution, to Status) error {
+	outcome := string(contracts.RuntimeDecisionDecisionDenied)
+	if to == StatusQueued {
+		outcome = string(contracts.RuntimeDecisionDecisionApproved)
+	}
+	rt, err := q.GetAgentRuntimeMode(ctx, run.AgentID)
+	if err != nil {
+		return fmt.Errorf("decision runtime: %w", err)
+	}
+	row, err := q.InsertExecutionDecision(ctx, store.InsertExecutionDecisionParams{
+		WorkspaceID: run.WorkspaceID, RuntimeID: rt.RuntimeID, ExecutionID: run.ID,
+		MessageID: run.MessageID, AgentID: run.AgentID, Decision: outcome,
+	})
+	if err != nil {
+		return fmt.Errorf("insert execution decision: %w", err)
+	}
+	_, err = events.Enqueue(ctx, q, events.Event{
+		Type:        runtimeDecisionEvent,
+		Version:     1,
+		WorkspaceID: run.WorkspaceID,
+		ProjectID:   run.ProjectID,
+		AggregateID: run.ID,
+		Subject:     deliveries.NotifySubject(rt.RuntimeID),
+		Data: contracts.RuntimeDecision{
+			RuntimeID:   rt.RuntimeID.String(),
+			DecisionID:  row.ID.String(),
+			ExecutionID: run.ID.String(),
+			MessageID:   run.MessageID.String(),
+			AgentID:     run.AgentID.String(),
+			Decision:    contracts.RuntimeDecisionDecision(outcome),
+		},
+	})
+	return err
 }
 
 func (r postgresRepository) Events(ctx context.Context, id uuid.UUID, afterSeq int32, limit int) ([]Event, error) {

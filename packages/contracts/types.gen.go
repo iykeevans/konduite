@@ -291,6 +291,11 @@ type DeliveredMessageSender struct {
 }
 
 type DeliveryTarget struct {
+	// The effective approval mode for this delivery (ADR-009): auto only when the
+	// workspace policy and the runtime both allow it. Absent or required means the
+	// runtime holds the delivery for its owner.
+	Approval *MessageDeliverDeliveriesElemApproval `json:"approval,omitempty,omitzero"`
+
 	// DeliveryID corresponds to the JSON schema field "delivery_id".
 	DeliveryID string `json:"delivery_id"`
 
@@ -332,6 +337,30 @@ type Envelope struct {
 	// WorkspaceID corresponds to the JSON schema field "workspace_id".
 	WorkspaceID string `json:"workspace_id"`
 }
+
+// An owner's decision on a run the runtime holds for approval, pushed by the
+// server. The frame id is the decision's id: it is stable across resends, so the
+// runtime dedupes by it and acks it with runtime.event_ack. The runtime matches
+// the held delivery by message_id and agent_id. Ids and status only: the decision
+// never carries message content and never grants permission by itself.
+type ExecutionDecision struct {
+	// AgentID corresponds to the JSON schema field "agent_id".
+	AgentID string `json:"agent_id"`
+
+	// Decision corresponds to the JSON schema field "decision".
+	Decision ExecutionDecisionDecision `json:"decision"`
+
+	// ExecutionID corresponds to the JSON schema field "execution_id".
+	ExecutionID string `json:"execution_id"`
+
+	// MessageID corresponds to the JSON schema field "message_id".
+	MessageID string `json:"message_id"`
+}
+
+type ExecutionDecisionDecision string
+
+const ExecutionDecisionDecisionApproved ExecutionDecisionDecision = "approved"
+const ExecutionDecisionDecisionDenied ExecutionDecisionDecision = "denied"
 
 // A WebSocket frame between a runtime and the API. It carries no tenant fields:
 // the server takes the runtime, workspace and user from the runtime's credential.
@@ -496,6 +525,11 @@ type MessageDeliver struct {
 	SequenceNumber int `json:"sequence_number"`
 }
 
+type MessageDeliverDeliveriesElemApproval string
+
+const MessageDeliverDeliveriesElemApprovalAuto MessageDeliverDeliveriesElemApproval = "auto"
+const MessageDeliverDeliveriesElemApprovalRequired MessageDeliverDeliveriesElemApproval = "required"
+
 type MessageDeliverDeliveriesElemRecipientType string
 
 const MessageDeliverDeliveriesElemRecipientTypeAgent MessageDeliverDeliveriesElemRecipientType = "agent"
@@ -569,6 +603,35 @@ type RuntimeConnected struct {
 	RuntimeID string `json:"runtime_id"`
 }
 
+// An owner decided a run waiting on a runtime. Published on
+// agenthub.rt.<runtime_id>.deliver to wake that runtime's connection, which then
+// pushes the decision as execution.decision. Carries ids and status only; the
+// connection loads the decision row.
+type RuntimeDecision struct {
+	// AgentID corresponds to the JSON schema field "agent_id".
+	AgentID string `json:"agent_id"`
+
+	// Decision corresponds to the JSON schema field "decision".
+	Decision RuntimeDecisionDecision `json:"decision"`
+
+	// DecisionID corresponds to the JSON schema field "decision_id".
+	DecisionID string `json:"decision_id"`
+
+	// ExecutionID corresponds to the JSON schema field "execution_id".
+	ExecutionID string `json:"execution_id"`
+
+	// MessageID corresponds to the JSON schema field "message_id".
+	MessageID string `json:"message_id"`
+
+	// RuntimeID corresponds to the JSON schema field "runtime_id".
+	RuntimeID string `json:"runtime_id"`
+}
+
+type RuntimeDecisionDecision string
+
+const RuntimeDecisionDecisionApproved RuntimeDecisionDecision = "approved"
+const RuntimeDecisionDecisionDenied RuntimeDecisionDecision = "denied"
+
 // A message has pending deliveries for a runtime. Published on
 // agenthub.rt.<runtime_id>.deliver, once per message and runtime, to wake that
 // runtime's connection. Carries ids only: the connection loads the deliveries and
@@ -624,9 +687,19 @@ type RuntimeHello struct {
 	// Agents corresponds to the JSON schema field "agents".
 	Agents []AnnouncedAgent `json:"agents"`
 
+	// The runtime's local approval setting (ADR-009). The server applies the stricter
+	// of this and the workspace policy. Absent means unknown, which the server treats
+	// as required.
+	ApprovalMode *RuntimeHelloApprovalMode `json:"approval_mode,omitempty,omitzero"`
+
 	// RuntimeVersion corresponds to the JSON schema field "runtime_version".
 	RuntimeVersion string `json:"runtime_version"`
 }
+
+type RuntimeHelloApprovalMode string
+
+const RuntimeHelloApprovalModeAuto RuntimeHelloApprovalMode = "auto"
+const RuntimeHelloApprovalModeRequired RuntimeHelloApprovalMode = "required"
 
 // Sent once per connection, right after runtime.hello. Lists the frame ids of
 // deliveries the runtime holds for approval or is running. The server treats each

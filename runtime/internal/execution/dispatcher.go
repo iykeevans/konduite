@@ -1,7 +1,9 @@
 // Package execution turns the message.deliver frames a runtime receives into
 // running adapter executions. It resolves each delivery's agent id to a local
-// adapter, holds the work for the owner's approval unless the owner opted out,
-// and owns the lifetime of what it started.
+// adapter, holds the work for the owner's approval unless the owner opted out
+// and the server stamped the delivery as allowed, and owns the lifetime of
+// what it started. It also applies the owner's decisions (execution.decision)
+// to the work it holds.
 package execution
 
 import (
@@ -25,6 +27,12 @@ var (
 	ErrNotRunning = errors.New("execution: no running execution with this delivery id")
 )
 
+// Frame types the dispatcher handles.
+const (
+	frameDeliver  = "message.deliver"
+	frameDecision = "execution.decision"
+)
+
 // Mode is the runtime's local approval setting.
 type Mode string
 
@@ -35,6 +43,10 @@ const (
 	ModeAuto     Mode = "auto"
 )
 
+// approvalAuto is the approval stamp the server sends for a delivery that
+// both the workspace policy and this runtime allow to run unattended.
+const approvalAuto = contracts.MessageDeliverDeliveriesElemApprovalAuto
+
 // Key picks an adapter. An empty Name matches every agent of the provider.
 type Key struct {
 	Provider string
@@ -44,6 +56,15 @@ type Key struct {
 // Resolver maps the agent id in a delivery to its provider and name.
 type Resolver interface {
 	Resolve(ctx context.Context, id string) (agentmap.Agent, error)
+}
+
+// HoldStore keeps held executions across restarts. The runtime's inbox
+// implements it. A record holds the message content, so it stays on this
+// machine.
+type HoldStore interface {
+	PutHold(deliveryID string, record []byte) error
+	DeleteHold(deliveryID string) error
+	Holds() (map[string][]byte, error)
 }
 
 // Options configure a Dispatcher.
@@ -59,6 +80,9 @@ type Options struct {
 	OnEvent func(adapters.AgentInput, adapters.ExecutionEvent)
 	// Sessions enables resumption. Nil starts every execution fresh.
 	Sessions SessionStore
+	// Holds persists held executions so a restart can restore them. Nil keeps
+	// them in memory only.
+	Holds HoldStore
 }
 
 // HeldExecution describes work waiting for approval. It carries ids only.
@@ -72,6 +96,14 @@ type HeldExecution struct {
 type held struct {
 	in      adapters.AgentInput
 	adapter adapters.AgentAdapter
+}
+
+// holdRecord is what a held delivery is stored as. Provider and Name are the
+// adapter key, so a restart can pick the adapter without asking the server.
+type holdRecord struct {
+	Frame    contracts.Frame `json:"frame"`
+	Provider string          `json:"provider"`
+	Name     string          `json:"name"`
 }
 
 // Dispatcher starts executions. Create it with New.
@@ -102,28 +134,42 @@ func New(opts Options) *Dispatcher {
 	}
 }
 
-// Dispatch is the inbox dispatch function. It handles each agent target of a
-// message.deliver frame and returns the joined failures. One bad target does
-// not stop the rest. The inbox never retries a failed dispatch, so a failure
-// here is final for the frame.
+// Dispatch is the inbox dispatch function. A message.deliver frame is handled
+// per agent target: one bad target does not stop the rest, and the joined
+// failures are returned. An execution.decision frame is applied to the held
+// work it names. The inbox never retries a failed dispatch, so a failure here
+// is final for the frame.
 func (d *Dispatcher) Dispatch(ctx context.Context, f contracts.Frame) error {
-	if f.Type != "message.deliver" {
-		return nil
+	switch f.Type {
+	case frameDeliver:
+		return d.deliver(ctx, f)
+	case frameDecision:
+		return d.decide(f)
 	}
+	return nil
+}
+
+func (d *Dispatcher) deliver(ctx context.Context, f contracts.Frame) error {
 	var msg contracts.MessageDeliver
 	if err := json.Unmarshal(f.Data, &msg); err != nil {
 		return fmt.Errorf("execution: decode message.deliver: %w", err)
 	}
 	var errs []error
 	for _, target := range msg.Deliveries {
-		if err := d.dispatchOne(ctx, f.ID, msg, target); err != nil {
+		if err := d.dispatchOne(ctx, f, msg, target); err != nil {
 			errs = append(errs, fmt.Errorf("delivery %s: %w", target.DeliveryID, err))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func (d *Dispatcher) dispatchOne(ctx context.Context, frameID string, msg contracts.MessageDeliver, target contracts.DeliveryTarget) error {
+// runsUnattended reports whether a delivery may start without an owner's
+// decision: the runtime is in auto mode and the server stamped it auto.
+func (d *Dispatcher) runsUnattended(target contracts.DeliveryTarget) bool {
+	return d.opts.Mode == ModeAuto && target.Approval != nil && *target.Approval == approvalAuto
+}
+
+func (d *Dispatcher) dispatchOne(ctx context.Context, f contracts.Frame, msg contracts.MessageDeliver, target contracts.DeliveryTarget) error {
 	in, err := adapters.InputFromDeliver(msg, target)
 	if err != nil {
 		return err
@@ -132,10 +178,7 @@ func (d *Dispatcher) dispatchOne(ctx context.Context, frameID string, msg contra
 	if err != nil {
 		return err
 	}
-	adapter := d.opts.Adapters[Key{Provider: agent.Provider, Name: agent.Name}]
-	if adapter == nil {
-		adapter = d.opts.Adapters[Key{Provider: agent.Provider}]
-	}
+	adapter := d.adapterFor(agent.Provider, agent.Name)
 	if adapter == nil {
 		return fmt.Errorf("%w: provider %q name %q", ErrNoAdapter, agent.Provider, agent.Name)
 	}
@@ -146,15 +189,152 @@ func (d *Dispatcher) dispatchOne(ctx context.Context, frameID string, msg contra
 		return nil
 	}
 	d.seen[in.DeliveryID] = struct{}{}
-	d.flight[in.DeliveryID] = frameID
-	if d.opts.Mode != ModeAuto {
-		d.held[in.DeliveryID] = held{in: in, adapter: adapter}
-		d.mu.Unlock()
-		d.opts.Logger.Info("execution held for approval", "delivery_id", in.DeliveryID, "message_id", in.MessageID)
+	d.flight[in.DeliveryID] = f.ID
+	d.mu.Unlock()
+
+	if d.runsUnattended(target) {
+		return d.start(in, adapter)
+	}
+	if err := d.persistHold(in.DeliveryID, holdRecord{Frame: f, Provider: agent.Provider, Name: agent.Name}); err != nil {
+		d.forgetSeen(in.DeliveryID)
+		return fmt.Errorf("hold for approval: %w", err)
+	}
+	d.mu.Lock()
+	d.held[in.DeliveryID] = held{in: in, adapter: adapter}
+	d.mu.Unlock()
+	d.opts.Logger.Info("execution held for approval", "delivery_id", in.DeliveryID, "message_id", in.MessageID)
+	return nil
+}
+
+// adapterFor finds the adapter for an agent: the one registered for its
+// provider and name, else the one for its provider.
+func (d *Dispatcher) adapterFor(provider, name string) adapters.AgentAdapter {
+	if a := d.opts.Adapters[Key{Provider: provider, Name: name}]; a != nil {
+		return a
+	}
+	return d.opts.Adapters[Key{Provider: provider}]
+}
+
+// persistHold stores a held delivery before it is held in memory, so a
+// failed write leaves nothing held: the run fails closed rather than running
+// without a record of its approval.
+func (d *Dispatcher) persistHold(deliveryID string, rec holdRecord) error {
+	if d.opts.Holds == nil {
 		return nil
 	}
+	raw, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	return d.opts.Holds.PutHold(deliveryID, raw)
+}
+
+func (d *Dispatcher) deleteHold(deliveryID string) {
+	if d.opts.Holds == nil {
+		return
+	}
+	if err := d.opts.Holds.DeleteHold(deliveryID); err != nil {
+		d.opts.Logger.Warn("held execution record not removed", "delivery_id", deliveryID, "error", err)
+	}
+}
+
+func (d *Dispatcher) forgetSeen(deliveryID string) {
+	d.mu.Lock()
+	delete(d.seen, deliveryID)
+	delete(d.flight, deliveryID)
 	d.mu.Unlock()
-	return d.start(in, adapter)
+}
+
+// Restore re-holds the executions a previous process held for approval, read
+// from the hold store. It needs no server call: each record carries the frame
+// and the adapter key. A record that cannot be restored (its adapter is gone,
+// or it does not decode) stays in the store and is logged.
+func (d *Dispatcher) Restore() error {
+	if d.opts.Holds == nil {
+		return nil
+	}
+	recs, err := d.opts.Holds.Holds()
+	if err != nil {
+		return fmt.Errorf("execution: read held executions: %w", err)
+	}
+	for deliveryID, raw := range recs {
+		h, frameID, err := d.restoreOne(deliveryID, raw)
+		if err != nil {
+			d.opts.Logger.Warn("held execution not restored", "delivery_id", deliveryID, "error", err)
+			continue
+		}
+		d.mu.Lock()
+		d.seen[deliveryID] = struct{}{}
+		d.flight[deliveryID] = frameID
+		d.held[deliveryID] = h
+		d.mu.Unlock()
+		d.opts.Logger.Info("held execution restored", "delivery_id", deliveryID, "message_id", h.in.MessageID)
+	}
+	return nil
+}
+
+func (d *Dispatcher) restoreOne(deliveryID string, raw []byte) (held, string, error) {
+	var rec holdRecord
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		return held{}, "", fmt.Errorf("decode record: %w", err)
+	}
+	var msg contracts.MessageDeliver
+	if err := json.Unmarshal(rec.Frame.Data, &msg); err != nil {
+		return held{}, "", fmt.Errorf("decode frame: %w", err)
+	}
+	for _, target := range msg.Deliveries {
+		if target.DeliveryID != deliveryID {
+			continue
+		}
+		in, err := adapters.InputFromDeliver(msg, target)
+		if err != nil {
+			return held{}, "", err
+		}
+		adapter := d.adapterFor(rec.Provider, rec.Name)
+		if adapter == nil {
+			return held{}, "", fmt.Errorf("%w: provider %q name %q", ErrNoAdapter, rec.Provider, rec.Name)
+		}
+		return held{in: in, adapter: adapter}, rec.Frame.ID, nil
+	}
+	return held{}, "", fmt.Errorf("record has no target %s", deliveryID)
+}
+
+// decide applies an owner's decision to the held execution for the message
+// and agent it names. A decision for work the runtime does not hold is not an
+// error: the run was already decided, or never reached this machine, and the
+// frame is acked either way. Only the local owner's decision reaches here, from
+// the server; no message content does.
+func (d *Dispatcher) decide(f contracts.Frame) error {
+	var dec contracts.ExecutionDecision
+	if err := json.Unmarshal(f.Data, &dec); err != nil {
+		return fmt.Errorf("execution: decode execution.decision: %w", err)
+	}
+	deliveryID, ok := d.heldFor(dec.MessageID, dec.AgentID)
+	if !ok {
+		d.opts.Logger.Info("decision for no held execution", "message_id", dec.MessageID, "decision", dec.Decision)
+		return nil
+	}
+	var err error
+	if dec.Decision == contracts.ExecutionDecisionDecisionApproved {
+		err = d.Approve(deliveryID)
+	} else {
+		err = d.Deny(deliveryID)
+	}
+	if err != nil {
+		d.opts.Logger.Warn("decision not applied", "delivery_id", deliveryID, "error", err)
+	}
+	return nil
+}
+
+func (d *Dispatcher) heldFor(messageID, agentID string) (string, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for id, h := range d.held {
+		if h.in.MessageID == messageID && h.in.AgentID == agentID {
+			return id, true
+		}
+	}
+	return "", false
 }
 
 // InFlight returns the frame ids of deliveries that are held for approval or
@@ -265,8 +445,8 @@ func (d *Dispatcher) Held() []HeldExecution {
 	return out
 }
 
-// Approve starts a held execution. Only the local owner calls this; nothing
-// in a message reaches it.
+// Approve starts a held execution. Only the local owner's decision, relayed by
+// the server, calls this; nothing in a message reaches it.
 func (d *Dispatcher) Approve(deliveryID string) error {
 	d.mu.Lock()
 	h, ok := d.held[deliveryID]
@@ -275,18 +455,21 @@ func (d *Dispatcher) Approve(deliveryID string) error {
 	if !ok {
 		return ErrNotHeld
 	}
+	d.deleteHold(deliveryID)
 	return d.start(h.in, h.adapter)
 }
 
 // Deny drops a held execution without running it.
 func (d *Dispatcher) Deny(deliveryID string) error {
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	if _, ok := d.held[deliveryID]; !ok {
+		d.mu.Unlock()
 		return ErrNotHeld
 	}
 	delete(d.held, deliveryID)
 	delete(d.flight, deliveryID)
+	d.mu.Unlock()
+	d.deleteHold(deliveryID)
 	return nil
 }
 
