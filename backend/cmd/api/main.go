@@ -21,6 +21,7 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/agents"
 	"github.com/iykeevans/konduite/backend/internal/agentsessions"
 	"github.com/iykeevans/konduite/backend/internal/api"
+	"github.com/iykeevans/konduite/backend/internal/approvals"
 	"github.com/iykeevans/konduite/backend/internal/audit"
 	"github.com/iykeevans/konduite/backend/internal/auth"
 	"github.com/iykeevans/konduite/backend/internal/authz"
@@ -134,6 +135,7 @@ func run() error {
 	memberHandler := members.NewHandler(members.NewService(members.NewPostgresRepository(pool), az))
 	blockerHandler := blockers.NewHandler(blockers.NewService(blockers.NewPostgresRepository(pool), az)).WithIdempotency(idem)
 	decisionHandler := decisions.NewHandler(decisions.NewService(decisions.NewPostgresRepository(pool), az)).WithIdempotency(idem)
+	approvalHandler := approvals.NewHandler(approvals.NewService(approvals.NewPostgresRepository(pool), az)).WithIdempotency(idem)
 	projectMemberHandler := projectmembers.NewHandler(projectmembers.NewService(projectmembers.NewPostgresRepository(pool), az))
 	projectAgentHandler := projectagents.NewHandler(projectagents.NewService(projectagents.NewPostgresRepository(pool), az))
 	activityHandler := activity.NewHandler(activity.NewService(az, activity.DefaultSources(pool)...))
@@ -173,8 +175,8 @@ func run() error {
 		return err
 	}
 
-	routes := []func(chi.Router){runtimeHandler.Routes, workspaceHandler.Routes, projectHandler.Routes, taskHandler.Routes, conversationHandler.Routes, messageHandler.Routes, memberHandler.Routes, projectMemberHandler.Routes, projectAgentHandler.Routes, activityHandler.Routes, dlqHandler.Routes, agentHandler.Routes, sessionHandler.Routes, blockerHandler.Routes, decisionHandler.Routes, executionHandler.Routes, notificationHandler.Routes, dashboard.TicketRoutes, auditHandler.Routes}
-	publicRoutes := []func(chi.Router){runtimeHandler.TokenRoutes, agentHandler.RuntimeRoutes, sessionHandler.RuntimeRoutes, executionRuntimeHandler.RuntimeRoutes, messageHandler.RuntimeRoutes(asAgent), taskHandler.RuntimeRoutes(asAgent), blockerHandler.RuntimeRoutes(asAgent), decisionHandler.RuntimeRoutes(asAgent), runtimeGateway.Routes, dashboard.Routes}
+	routes := []func(chi.Router){runtimeHandler.Routes, workspaceHandler.Routes, projectHandler.Routes, taskHandler.Routes, conversationHandler.Routes, messageHandler.Routes, memberHandler.Routes, projectMemberHandler.Routes, projectAgentHandler.Routes, activityHandler.Routes, dlqHandler.Routes, agentHandler.Routes, sessionHandler.Routes, blockerHandler.Routes, decisionHandler.Routes, approvalHandler.Routes, executionHandler.Routes, notificationHandler.Routes, dashboard.TicketRoutes, auditHandler.Routes}
+	publicRoutes := []func(chi.Router){runtimeHandler.TokenRoutes, agentHandler.RuntimeRoutes, sessionHandler.RuntimeRoutes, executionRuntimeHandler.RuntimeRoutes, messageHandler.RuntimeRoutes(asAgent), taskHandler.RuntimeRoutes(asAgent), blockerHandler.RuntimeRoutes(asAgent), decisionHandler.RuntimeRoutes(asAgent), approvalHandler.RuntimeRoutes(asAgent), runtimeGateway.Routes, dashboard.Routes}
 	if cfg.Slack.Enabled() {
 		cipher, err := integrations.NewCipher(cfg.Slack.EncryptionKey.Bytes())
 		if err != nil {

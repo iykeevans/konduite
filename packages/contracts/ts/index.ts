@@ -7,6 +7,8 @@ export type * from "./events.agent_execution.created.v1";
 export type * from "./events.agent_execution.updated.v1";
 export type * from "./events.agent_session.created.v1";
 export type * from "./events.agent_session.updated.v1";
+export type * from "./events.approval.decided.v1";
+export type * from "./events.approval.requested.v1";
 export type * from "./events.blocker.created.v1";
 export type * from "./events.blocker.resolved.v1";
 export type * from "./events.decision.created.v1";

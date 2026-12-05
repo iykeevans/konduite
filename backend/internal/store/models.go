@@ -91,6 +91,22 @@ type AgentSession struct {
 	UpdatedAt         time.Time
 }
 
+type ApprovalRequest struct {
+	ID              uuid.UUID
+	WorkspaceID     uuid.UUID
+	ProjectID       uuid.UUID
+	Kind            string
+	Status          string
+	Payload         json.RawMessage
+	RequestedByType string
+	RequestedByID   uuid.UUID
+	DecidedBy       *uuid.UUID
+	DecidedAt       *time.Time
+	ExpiresAt       time.Time
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
 type AuditLog struct {
 	ID           uuid.UUID
 	WorkspaceID  *uuid.UUID

@@ -140,7 +140,7 @@ func TestToolsListIsTheDeclaredSurface(t *testing.T) {
 	sort.Strings(got)
 	want := []string{
 		"create_task", "list_agents", "list_tasks", "post_message", "propose_decision",
-		"raise_blocker", "read_messages", "resolve_blocker", "resolve_decision", "update_task",
+		"raise_blocker", "read_messages", "request_approval", "resolve_blocker", "resolve_decision", "update_task",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("tools = %v, want %v", got, want)
@@ -220,6 +220,11 @@ func TestToolsCallTheRuntimeRoutes(t *testing.T) {
 			name: "resolve_decision", args: map[string]any{"decision_id": dec, "status": "accepted", "proposal_id": prop, "outcome": "Postgres"},
 			method: "POST", path: "/v1/runtime/decisions/" + dec + "/resolution",
 			body: map[string]any{"status": "accepted", "proposal_id": prop, "outcome": "Postgres"},
+		},
+		{
+			name: "request_approval", args: map[string]any{"project_id": proj, "kind": "external_action", "payload": map[string]any{"target": "slack"}, "idempotency_key": "k2"},
+			method: "POST", path: "/v1/runtime/projects/" + proj + "/approvals",
+			body: map[string]any{"kind": "external_action", "payload": map[string]any{"target": "slack"}}, idemKey: "k2",
 		},
 		{
 			name: "resolve_decision", args: map[string]any{"decision_id": dec, "status": "withdrawn"},
@@ -502,8 +507,8 @@ func TestStdioProtocol(t *testing.T) {
 	send(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
 	list := recv()
 	tools, _ := list["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 10 {
-		t.Errorf("tools/list returned %d tools, want 10", len(tools))
+	if len(tools) != 11 {
+		t.Errorf("tools/list returned %d tools, want 11", len(tools))
 	}
 
 	send(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_agents","arguments":{}}}`)

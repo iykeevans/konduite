@@ -61,12 +61,14 @@ const (
 	DeadLetterReplayed = "deadletter.replayed"
 )
 
-// Approval decisions (SEC-006) are written with the status change. The
-// execution kinds and approval.requested are reserved and nothing emits them yet.
+// Approval decisions (SEC-006, COL-005) are written with the status change.
+// The execution kinds are reserved and nothing emits them yet.
 const (
 	ApprovalRequested  = "approval.requested"
 	ApprovalGranted    = "approval.granted"
 	ApprovalDenied     = "approval.denied"
+	ApprovalCancelled  = "approval.cancelled"
+	ApprovalExpired    = "approval.expired"
 	ExecutionStarted   = "execution.started"
 	ExecutionCompleted = "execution.completed"
 	ExecutionCancelled = "execution.cancelled"
@@ -94,6 +96,7 @@ func All() []string {
 		IntegrationConnected, IntegrationDisconnected, IntegrationRevoked, IntegrationMappingCreated,
 		IntegrationMappingUpdated, IntegrationMappingDeleted,
 		ProjectAgentGranted, ProjectAgentPermissionsChanged, ProjectAgentRevoked, ApprovalRequested, ApprovalGranted, ApprovalDenied,
+		ApprovalCancelled, ApprovalExpired,
 		ExecutionStarted, ExecutionCompleted, ExecutionCancelled,
 		ConversationCreated, ConversationParticipantAdded, ConversationParticipantRemoved,
 		DeadLetterReplayed,
