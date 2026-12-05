@@ -70,6 +70,9 @@ func TestFrame(t *testing.T) {
 		{name: "event type sent as frame", raw: frame("runtime.connected", 1, `{"runtime_id":"`+rtID+`"}`), wantErr: true, wantUnknown: true},
 		{name: "hello missing agents", raw: frame("runtime.hello", 1, `{"runtime_version":"0.1.0"}`), wantErr: true},
 		{name: "hello bad provider", raw: frame("runtime.hello", 1, `{"runtime_version":"0.1.0","agents":[{"provider":"Claude Code","name":"c"}]}`), wantErr: true},
+		{name: "hello with announced capabilities", raw: frame("runtime.hello", 1, `{"runtime_version":"0.1.0","agents":[{"provider":"echo","name":"e","capabilities":{"supports_cancel":false,"supports_resume":false,"supports_streaming":false,"session_scope":"project"}}]}`)},
+		{name: "hello session scope at the limit", raw: frame("runtime.hello", 1, `{"runtime_version":"0.1.0","agents":[{"provider":"echo","name":"e","capabilities":{"session_scope":"`+strings.Repeat("x", 64)+`"}}]}`)},
+		{name: "hello session scope over the limit", raw: frame("runtime.hello", 1, `{"runtime_version":"0.1.0","agents":[{"provider":"echo","name":"e","capabilities":{"session_scope":"`+strings.Repeat("x", 65)+`"}}]}`), wantErr: true},
 		{name: "hello unknown capability", raw: frame("runtime.hello", 1, `{"runtime_version":"0.1.0","agents":[{"provider":"echo","name":"e","capabilities":{"root":true}}]}`), wantErr: true},
 		{name: "heartbeat extra field", raw: frame("runtime.heartbeat", 1, `{"x":1}`), wantErr: true},
 		{name: "deliver without deliveries", raw: frame("message.deliver", 1, strings.Replace(deliver, `"deliveries":[{"delivery_id":"`+frameID+`","recipient_type":"agent","recipient_id":"`+rtID+`"}]`, `"deliveries":[]`, 1)), wantErr: true},
@@ -79,6 +82,11 @@ func TestFrame(t *testing.T) {
 		{name: "deliver content too long", raw: frame("message.deliver", 1, strings.Replace(deliver, `"content":"hi"`, `"content":"`+strings.Repeat("x", 65537)+`"`, 1)), wantErr: true},
 		{name: "ack missing event id", raw: frame("runtime.event_ack", 1, `{}`), wantErr: true},
 		{name: "ack event id not a uuid", raw: frame("runtime.event_ack", 1, `{"event_id":"42"}`), wantErr: true},
+		{name: "reconcile with nothing in flight", raw: frame("runtime.reconcile", 1, `{"in_flight":[]}`)},
+		{name: "reconcile with frame ids", raw: frame("runtime.reconcile", 1, `{"in_flight":["`+eventID+`"]}`)},
+		{name: "reconcile missing in_flight", raw: frame("runtime.reconcile", 1, `{}`), wantErr: true},
+		{name: "reconcile id not a uuid", raw: frame("runtime.reconcile", 1, `{"in_flight":["42"]}`), wantErr: true},
+		{name: "reconcile repeats an id", raw: frame("runtime.reconcile", 1, `{"in_flight":["`+eventID+`","`+eventID+`"]}`), wantErr: true},
 	}
 
 	for _, tt := range tests {

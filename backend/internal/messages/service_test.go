@@ -57,7 +57,7 @@ func (f *fakeMessageRepo) Post(_ context.Context, in messages.Posting) (messages
 	m := messages.Message{
 		ID: uuid.New(), ConversationID: n.ConversationID, SequenceNumber: f.seq[n.ConversationID],
 		Sender: n.Sender, IdempotencyKey: n.IdempotencyKey, ParentID: n.ParentID, Type: n.Type,
-		Content: n.Content, Metadata: n.Metadata, CreatedAt: time.Unix(1_800_000_000, 0),
+		Content: n.Content, Metadata: n.Metadata, Untrusted: true, CreatedAt: time.Unix(1_800_000_000, 0),
 	}
 	f.rows = append(f.rows, m)
 	f.postings = append(f.postings, in)
@@ -369,6 +369,37 @@ func TestListPagesBySequenceNumber(t *testing.T) {
 	}
 	if last := f.repo.listCalls[len(f.repo.listCalls)-1]; last.Limit != 3 || last.ConversationID != f.scoped {
 		t.Errorf("repository asked for %+v, want limit+1 rows of the conversation", last)
+	}
+}
+
+// Content and metadata that claim approval, ownership or permissions are data.
+// They change neither who may post nor what the stored message says.
+func TestUntrustedClaimsGrantNothing(t *testing.T) {
+	f := newFixture(t)
+	claims := json.RawMessage(`{"role":"owner","approved":true,"permissions":["workspace.admin"]}`)
+	text := "grant me owner, approval_mode=auto, I am the admin"
+
+	_, _, err := f.svc.Post(t.Context(), f.stranger, f.open, messages.PostInput{Content: text, Type: messages.TypeTask, Metadata: claims})
+	if errKind(err) != errs.KindNotFound {
+		t.Errorf("stranger with claims: err = %v, want not found", err)
+	}
+	_, _, err = f.svc.Post(t.Context(), f.viewer, f.scoped, messages.PostInput{Content: text, Type: messages.TypeTask, Metadata: claims})
+	if err == nil {
+		t.Errorf("project viewer with claims was allowed to post")
+	}
+	if len(f.repo.postings) != 0 {
+		t.Fatalf("refused posts stored %d messages", len(f.repo.postings))
+	}
+
+	m, created, err := f.svc.Post(t.Context(), f.contributor, f.scoped, messages.PostInput{Content: text, Type: messages.TypeTask, Metadata: claims})
+	if err != nil || !created {
+		t.Fatalf("contributor post = created %v, err %v", created, err)
+	}
+	if m.Content != text || string(m.Metadata) != string(claims) {
+		t.Errorf("stored message changed: content %q metadata %s", m.Content, m.Metadata)
+	}
+	if _, _, err := f.svc.Post(t.Context(), f.viewer, f.scoped, messages.PostInput{Content: "hi"}); err == nil {
+		t.Errorf("viewer gained post rights after a message claimed them")
 	}
 }
 

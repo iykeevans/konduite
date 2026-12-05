@@ -72,6 +72,10 @@ type Options struct {
 	HTTPClient *http.Client
 	// Handler gets the server's frames; nil drops them.
 	Handler Handler
+	// InFlight lists the frame ids of work held or running on this runtime.
+	// When set, Dial reports them as runtime.reconcile right after
+	// runtime.hello, so the server stops treating them as unacked.
+	InFlight func() []string
 
 	HeartbeatInterval time.Duration // default 15s
 	PingInterval      time.Duration // default 30s
@@ -159,6 +163,17 @@ func Dial(ctx context.Context, opts Options) (*Conn, error) {
 		_ = ws.CloseNow()
 		return nil, fmt.Errorf("send runtime.hello: %w", err)
 	}
+	if opts.InFlight != nil {
+		rec, err := reconcileFrame(opts.InFlight())
+		if err != nil {
+			_ = ws.CloseNow()
+			return nil, err
+		}
+		if err := ws.Write(wctx, websocket.MessageText, rec); err != nil {
+			_ = ws.CloseNow()
+			return nil, fmt.Errorf("send runtime.reconcile: %w", err)
+		}
+	}
 	cctx, ccancel := context.WithCancel(context.WithoutCancel(ctx))
 	return &Conn{ws: ws, opts: opts, out: make(chan []byte, sendQueue), ctx: cctx, cancel: ccancel}, nil
 }
@@ -219,6 +234,26 @@ func (c *Conn) Send(ctx context.Context, f contracts.Frame) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// maxInFlight is the runtime.reconcile schema's limit. It keeps the frame
+// under the gateway's 64 KiB read limit: a longer list is dropped there, and
+// the reconnect would then loop. Ids cut off here are still unacked on the
+// server, so it resends them and the inbox re-acks them.
+const maxInFlight = 1000
+
+func reconcileFrame(ids []string) ([]byte, error) {
+	switch {
+	case ids == nil:
+		ids = []string{}
+	case len(ids) > maxInFlight:
+		ids = ids[:maxInFlight]
+	}
+	f, err := NewFrame("runtime.reconcile", contracts.RuntimeReconcile{InFlight: ids})
+	if err != nil {
+		return nil, err
+	}
+	return encode(f)
 }
 
 // NewFrame wraps a payload in a version 1 frame with a fresh id.

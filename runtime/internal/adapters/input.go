@@ -44,6 +44,7 @@ func InputFromDeliver(frame contracts.MessageDeliver, target contracts.DeliveryT
 		Sender:         Sender{Type: string(frame.Sender.Type), ID: frame.Sender.ID},
 		Kind:           kind,
 		Content:        frame.Content,
+		Untrusted:      true,
 	}
 	if frame.ParentID != nil {
 		in.ParentID = *frame.ParentID

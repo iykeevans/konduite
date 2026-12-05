@@ -55,6 +55,29 @@ func message(conversation uuid.UUID, sender uuid.UUID, key string) messages.NewM
 	}
 }
 
+func TestAppendStoresEverySenderKindAsUntrusted(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := t.Context()
+	c := seedConversation(t, pool)
+	repo := messages.NewPostgresRepository(pool)
+	senders := []conversations.ParticipantKind{conversations.KindUser, conversations.KindAgent, conversations.KindRuntime}
+	for _, kind := range senders {
+		n := message(c, uuid.New(), "k-"+string(kind))
+		n.Sender.Kind = kind
+		m, _, err := repo.Append(ctx, n)
+		if err != nil {
+			t.Fatalf("Append as %s: %v", kind, err)
+		}
+		got, err := repo.Get(ctx, m.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !got.Untrusted || !m.Untrusted {
+			t.Errorf("%s message untrusted = %v (returned %v), want true", kind, got.Untrusted, m.Untrusted)
+		}
+	}
+}
+
 func TestAppendNumbersMessagesFromOne(t *testing.T) {
 	pool := dbtest.New(t)
 	ctx := t.Context()

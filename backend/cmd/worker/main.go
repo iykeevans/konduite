@@ -12,7 +12,12 @@ import (
 
 	"go.opentelemetry.io/otel"
 
+	"github.com/iykeevans/konduite/backend/internal/auth"
+	"github.com/iykeevans/konduite/backend/internal/authz"
+	"github.com/iykeevans/konduite/backend/internal/conversations"
 	"github.com/iykeevans/konduite/backend/internal/deliveries"
+	"github.com/iykeevans/konduite/backend/internal/integrations"
+	"github.com/iykeevans/konduite/backend/internal/messages"
 	"github.com/iykeevans/konduite/backend/internal/notifications"
 	"github.com/iykeevans/konduite/backend/internal/outbox"
 	"github.com/iykeevans/konduite/backend/internal/platform/config"
@@ -24,6 +29,7 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/platform/natsmetrics"
 	"github.com/iykeevans/konduite/backend/internal/platform/telemetry"
 	"github.com/iykeevans/konduite/backend/internal/presence"
+	"github.com/iykeevans/konduite/backend/internal/store"
 	"github.com/iykeevans/konduite/backend/internal/worker"
 )
 
@@ -116,6 +122,15 @@ func run() error {
 	notifier := notifications.NewConsumer(pool, slog.Default())
 	if err := reg.Add("notifications", func(ctx context.Context) error {
 		return bus.Consume(ctx, notifications.ConsumerSpec(slog.Default()), notifier.Handle)
+	}); err != nil {
+		return err
+	}
+
+	az := authz.NewWithProjects(authz.StoreMemberships(store.New(pool)), authz.WithGrants(auth.KindAgent, authz.StoreGrants(store.New(pool))))
+	conversationService := conversations.NewService(conversations.NewPostgresRepository(pool), az)
+	inbound := integrations.NewInboundProcessor(integrations.NewPostgresProcessorStore(pool), messages.NewService(messages.NewPostgresRepository(pool), conversationService), slog.Default())
+	if err := reg.Add("slack-inbound", func(ctx context.Context) error {
+		return bus.Consume(ctx, integrations.InboundConsumerSpec(slog.Default()), inbound.Handle)
 	}); err != nil {
 		return err
 	}

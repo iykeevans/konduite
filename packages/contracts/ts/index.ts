@@ -25,5 +25,6 @@ export type * from "./frames.message.deliver.v1";
 export type * from "./frames.runtime.event_ack.v1";
 export type * from "./frames.runtime.heartbeat.v1";
 export type * from "./frames.runtime.hello.v1";
+export type * from "./frames.runtime.reconcile.v1";
 export type * from "./frames.runtime.session.discovered.v1";
 export type * from "./frames.runtime.session.updated.v1";

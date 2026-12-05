@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -433,7 +434,7 @@ func (s *Server) registerAgent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	a.ID, a.RuntimeID, a.Status = "agent-"+random(), s.RuntimeID, "offline"
+	a.ID, a.RuntimeID, a.Status = uuidV4(), s.RuntimeID, "offline"
 	s.agents = append(s.agents, a)
 	writeJSON(w, http.StatusCreated, map[string]any{"data": a})
 }
@@ -492,6 +493,16 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// uuidV4 returns a random RFC 4122 version 4 id. Agent ids are uuids on the
+// real server, and the runtime rejects a delivery whose recipient is not one.
+func uuidV4() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
 func random() string {
