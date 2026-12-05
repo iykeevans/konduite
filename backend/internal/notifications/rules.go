@@ -51,6 +51,8 @@ type Rule struct {
 var rules = map[string]Rule{
 	"message.created": {Resolve: resolveMessageCreated},
 	"task.assigned":   {Resolve: resolveTaskAssigned},
+
+	"message.delivery_failed": {Resolve: resolveDeliveryFailed},
 }
 
 func ruleSubjects() []string {

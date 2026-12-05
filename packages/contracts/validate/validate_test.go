@@ -113,6 +113,8 @@ func TestEvent(t *testing.T) {
 		{name: "connected", raw: event("runtime.connected", 1, `{"runtime_id":"`+rtID+`"}`)},
 		{name: "acknowledged", raw: event("message.acknowledged", 1, `{"delivery_id":"`+frameID+`","message_id":"`+eventID+`","conversation_id":"`+wsID+`","runtime_id":"`+rtID+`","recipient_type":"agent","recipient_id":"`+rtID+`"}`)},
 		{name: "acknowledged without delivery id", raw: event("message.acknowledged", 1, `{"message_id":"`+eventID+`","conversation_id":"`+wsID+`","runtime_id":"`+rtID+`","recipient_type":"agent","recipient_id":"`+rtID+`"}`), wantErr: true},
+		{name: "delivery failed", raw: event("message.delivery_failed", 1, `{"delivery_id":"`+frameID+`","message_id":"`+eventID+`","conversation_id":"`+wsID+`","runtime_id":"`+rtID+`","recipient_type":"agent","recipient_id":"`+rtID+`","reason":"max_attempts","attempts":5}`)},
+		{name: "delivery failed with an unknown reason", raw: event("message.delivery_failed", 1, `{"delivery_id":"`+frameID+`","message_id":"`+eventID+`","conversation_id":"`+wsID+`","runtime_id":"`+rtID+`","recipient_type":"agent","recipient_id":"`+rtID+`","reason":"bored","attempts":5}`), wantErr: true},
 		{name: "revoked", raw: event("runtime.revoked", 1, `{"runtime_id":"`+rtID+`"}`)},
 		{name: "revoked with a credential", raw: event("runtime.revoked", 1, `{"runtime_id":"`+rtID+`","refresh_credential":"x"}`), wantErr: true},
 		{name: "disconnected", raw: event("runtime.disconnected", 1, `{"runtime_id":"`+rtID+`","reason":"heartbeat_timeout"}`)},

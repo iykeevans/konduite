@@ -252,6 +252,10 @@ type MessageDelivery struct {
 	SentAt         *time.Time
 	AcknowledgedAt *time.Time
 	FrameID        *uuid.UUID
+	Attempts       int32
+	LastSentAt     *time.Time
+	FailedAt       *time.Time
+	FailureReason  *string
 }
 
 type Notification struct {

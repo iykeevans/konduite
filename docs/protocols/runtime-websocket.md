@@ -48,6 +48,7 @@ The runtime records each event it must act on in a local bbolt file (`runtime/in
 - A `message.deliver` frame id is derived from the runtime and the delivery ids it covers, and recorded on those rows (`message_deliveries.frame_id`) before the frame is sent. The ack finds the rows by `(runtime, frame id)`; the runtime comes from the verified token, so a runtime can only ack its own rows. A repeat or unknown ack changes nothing.
 - On connect the server pushes everything the runtime has not acknowledged, including rows sent on an earlier connection. Within a conversation, frames go out in sequence order.
 - Rows that join a message later (for example after a dead-letter replay) go out as a new frame with a new id, never under the old one.
+- The worker resends a delivery that stays unacknowledged for 30 seconds, under the same frame id, up to 5 pushes. After that the delivery is marked failed and the sender is notified (`message.delivery_failed`). A delivery that sits unsent for 7 days also fails. An ack that arrives after a failure for too many attempts still counts and clears the failure; an ack for an expired delivery does not.
 - A duplicate is acked again and not dispatched again.
 - If the ack could not be sent, the next copy of the frame is acked and dispatched.
 - If dispatch failed, the event is not retried automatically, since the work may have started. State reconciliation after a reconnect is RT-009.

@@ -101,6 +101,11 @@ func run() error {
 		return err
 	}
 
+	deliverySweeper := deliveries.NewSweeper(pool, deliveries.SweepConfig(cfg.DeliverySweep), slog.Default())
+	if err := reg.Add("delivery-sweeper", deliverySweeper.RunEvery); err != nil {
+		return err
+	}
+
 	idemStore := idempotency.NewPostgresStore(pool)
 	if err := reg.Add("idempotency-pruner", func(ctx context.Context) error {
 		return idempotency.RunPruner(ctx, idemStore, idempotency.PruneInterval, slog.Default())

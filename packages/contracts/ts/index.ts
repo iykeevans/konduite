@@ -11,6 +11,7 @@ export type * from "./events.decision.created.v1";
 export type * from "./events.decision.resolved.v1";
 export type * from "./events.message.acknowledged.v1";
 export type * from "./events.message.created.v1";
+export type * from "./events.message.delivery_failed.v1";
 export type * from "./events.runtime.connected.v1";
 export type * from "./events.runtime.deliver.v1";
 export type * from "./events.runtime.disconnected.v1";

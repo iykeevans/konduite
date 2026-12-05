@@ -398,6 +398,46 @@ const MessageDeliverSenderTypeAgent MessageDeliverSenderType = "agent"
 const MessageDeliverSenderTypeRuntime MessageDeliverSenderType = "runtime"
 const MessageDeliverSenderTypeUser MessageDeliverSenderType = "user"
 
+// The delivery sweeper gave up on a delivery: the runtime never acknowledged it
+// within the attempt limit, or it sat unsent past the pending TTL. Carries ids,
+// the reason and the attempt count only. One event per delivery that changed to
+// failed.
+type MessageDeliveryFailed struct {
+	// Attempts corresponds to the JSON schema field "attempts".
+	Attempts int `json:"attempts"`
+
+	// ConversationID corresponds to the JSON schema field "conversation_id".
+	ConversationID string `json:"conversation_id"`
+
+	// DeliveryID corresponds to the JSON schema field "delivery_id".
+	DeliveryID string `json:"delivery_id"`
+
+	// MessageID corresponds to the JSON schema field "message_id".
+	MessageID string `json:"message_id"`
+
+	// Reason corresponds to the JSON schema field "reason".
+	Reason MessageDeliveryFailedReason `json:"reason"`
+
+	// RecipientID corresponds to the JSON schema field "recipient_id".
+	RecipientID string `json:"recipient_id"`
+
+	// RecipientType corresponds to the JSON schema field "recipient_type".
+	RecipientType MessageDeliveryFailedRecipientType `json:"recipient_type"`
+
+	// RuntimeID corresponds to the JSON schema field "runtime_id".
+	RuntimeID string `json:"runtime_id"`
+}
+
+type MessageDeliveryFailedReason string
+
+const MessageDeliveryFailedReasonExpired MessageDeliveryFailedReason = "expired"
+const MessageDeliveryFailedReasonMaxAttempts MessageDeliveryFailedReason = "max_attempts"
+
+type MessageDeliveryFailedRecipientType string
+
+const MessageDeliveryFailedRecipientTypeAgent MessageDeliveryFailedRecipientType = "agent"
+const MessageDeliveryFailedRecipientTypeRuntime MessageDeliveryFailedRecipientType = "runtime"
+
 type MessageSender struct {
 	// ID corresponds to the JSON schema field "id".
 	ID string `json:"id"`
