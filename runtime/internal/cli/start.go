@@ -15,6 +15,7 @@ import (
 	"github.com/iykeevans/konduite/runtime/internal/auth"
 	"github.com/iykeevans/konduite/runtime/internal/config"
 	"github.com/iykeevans/konduite/runtime/internal/connection"
+	"github.com/iykeevans/konduite/runtime/internal/discovery"
 	"github.com/iykeevans/konduite/runtime/internal/execution"
 	"github.com/iykeevans/konduite/runtime/internal/inbox"
 	"github.com/iykeevans/konduite/runtime/internal/supervisor"
@@ -56,6 +57,7 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 			log := slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), &slog.HandlerOptions{Level: level}))
 			c := client(cmd)
 
+			echoAdapter := echo.New()
 			runCtx, stopRuns := context.WithCancel(cmd.Context())
 			disp := execution.New(execution.Options{
 				Resolver: agentmap.New(func(ctx context.Context) ([]agentmap.Agent, error) {
@@ -69,7 +71,7 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 					}
 					return out, nil
 				}),
-				Adapters: map[execution.Key]adapters.AgentAdapter{{Provider: echo.Provider}: echo.New()},
+				Adapters: map[execution.Key]adapters.AgentAdapter{{Provider: echo.Provider}: echoAdapter},
 				Mode:     execution.Mode(cfg.ApprovalMode),
 				Run:      runCtx,
 				Logger:   log,
@@ -80,7 +82,11 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 			handler := in.Handler(map[string]bool{"message.deliver": true},
 				func(ctx context.Context, f contracts.Frame) error { return sup.Send(ctx, f) },
 				disp.Dispatch)
-			hello := contracts.RuntimeHello{RuntimeVersion: ver.Version, Agents: []contracts.AnnouncedAgent{}}
+			hello := contracts.RuntimeHello{
+				RuntimeVersion: ver.Version,
+				Agents: discovery.Run(cmd.Context(), log, discovery.DefaultTimeout,
+					[]discovery.Detector{echoAdapter}),
+			}
 			sup = supervisor.New(supervisor.Options{
 				Token: func(ctx context.Context) (string, error) {
 					tok, err := c.AccessToken(ctx, cfg)

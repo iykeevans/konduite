@@ -43,7 +43,7 @@ func TestInputFromDeliver(t *testing.T) {
 			target: agent,
 			want: adapters.AgentInput{
 				MessageID: "m1", DeliveryID: "d1", AgentID: "a1", ConversationID: "c1",
-				Sender: user, Kind: adapters.KindText, Content: "hello",
+				Sender: user, Kind: adapters.KindText, Content: "hello", Untrusted: true,
 			},
 		},
 		{
@@ -55,7 +55,7 @@ func TestInputFromDeliver(t *testing.T) {
 			target: agent,
 			want: adapters.AgentInput{
 				MessageID: "m1", DeliveryID: "d1", AgentID: "a1", ConversationID: "c1", ParentID: "p1",
-				Sender: user, Kind: adapters.KindTask, Content: "hello",
+				Sender: user, Kind: adapters.KindTask, Content: "hello", Untrusted: true,
 			},
 		},
 		{
@@ -67,7 +67,7 @@ func TestInputFromDeliver(t *testing.T) {
 			target: agent,
 			want: adapters.AgentInput{
 				MessageID: "m1", DeliveryID: "d1", AgentID: "a1", ConversationID: "c1",
-				Sender: adapters.Sender{Type: "runtime", ID: "u1"}, Kind: adapters.KindSystem, Content: "hello",
+				Sender: adapters.Sender{Type: "runtime", ID: "u1"}, Kind: adapters.KindSystem, Content: "hello", Untrusted: true,
 			},
 		},
 		{
@@ -76,7 +76,7 @@ func TestInputFromDeliver(t *testing.T) {
 			target: agent,
 			want: adapters.AgentInput{
 				MessageID: "m1", DeliveryID: "d1", AgentID: "a1", ConversationID: "c1",
-				Sender: user, Kind: adapters.KindText,
+				Sender: user, Kind: adapters.KindText, Untrusted: true,
 			},
 		},
 		{
