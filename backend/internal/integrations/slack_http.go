@@ -113,23 +113,81 @@ func (c *SlackClient) Revoke(ctx context.Context, token string) error {
 	return nil
 }
 
+// Call implements SlackAPI. A 429 or a body error of "ratelimited" becomes a
+// RateLimitedError; revoked-token codes become ErrTokenRevoked. Other Slack
+// errors keep only Slack's code, as in exchange.
+func (c *SlackClient) Call(ctx context.Context, token, method string, params url.Values, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.APIBase+"/"+method, strings.NewReader(params.Encode())) //nolint:gosec // APIBase is server config; method is a constant
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	status, header, body, err := c.send(req)
+	if err != nil {
+		return err
+	}
+	if status == http.StatusTooManyRequests {
+		return &RateLimitedError{RetryAfter: ParseRetryAfter(header.Get("Retry-After"))}
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("slack responded %d", status)
+	}
+	var env struct {
+		OK    bool   `json:"ok"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(body, &env); err != nil {
+		return errors.New("slack returned an unreadable response")
+	}
+	if !env.OK {
+		switch env.Error {
+		case "ratelimited":
+			return &RateLimitedError{RetryAfter: ParseRetryAfter(header.Get("Retry-After"))}
+		case "token_revoked", "invalid_auth", "not_authed", "account_inactive", "token_expired":
+			return ErrTokenRevoked
+		}
+		return fmt.Errorf("slack %s: %s", method, sanitize(env.Error))
+	}
+	if out != nil {
+		if err := json.Unmarshal(body, out); err != nil {
+			return errors.New("slack returned an unreadable response")
+		}
+	}
+	return nil
+}
+
 func (c *SlackClient) do(req *http.Request, dst any) error {
+	status, _, body, err := c.send(req)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("slack responded %d", status)
+	}
+	if err := json.Unmarshal(body, dst); err != nil {
+		return errors.New("slack returned an unreadable response")
+	}
+	return nil
+}
+
+// send performs req and reads at most maxSlackResponseBytes of the body. The
+// transport error keeps only the URL error's cause, which never has the token.
+func (c *SlackClient) send(req *http.Request) (int, http.Header, []byte, error) {
 	res, err := c.cfg.HTTPClient.Do(req) //nolint:gosec // URL built from server config in the callers above
 	if err != nil {
 		var ue *url.Error
 		if errors.As(err, &ue) {
-			return fmt.Errorf("slack request failed: %w", ue.Err)
+			return 0, nil, nil, fmt.Errorf("slack request failed: %w", ue.Err)
 		}
-		return errors.New("slack request failed")
+		return 0, nil, nil, errors.New("slack request failed")
 	}
 	defer func() { _ = res.Body.Close() }()
-	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("slack responded %d", res.StatusCode)
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxSlackResponseBytes))
+	if err != nil {
+		return 0, nil, nil, errors.New("slack returned an unreadable response")
 	}
-	if err := json.NewDecoder(io.LimitReader(res.Body, maxSlackResponseBytes)).Decode(dst); err != nil {
-		return errors.New("slack returned an unreadable response")
-	}
-	return nil
+	return res.StatusCode, res.Header, body, nil
 }
 
 // sanitize keeps a Slack error code (snake_case words) and drops anything else.

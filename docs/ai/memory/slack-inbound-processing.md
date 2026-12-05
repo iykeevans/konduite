@@ -16,6 +16,6 @@ Built in SLACK-004 (#84), 2026-12-05. Code: `backend/internal/integrations/inbou
 - **Trigger mode** forwards a message only when its text starts with `/` or contains `<@`. The bot's user id is not stored, so any user mention counts. Mirror mode forwards every eligible message.
 - **Only `message` events are forwarded.** `app_mention` is skipped so a mention is not posted twice once the app subscribes to both. Bot and subtype messages are dropped so the platform does not echo its own posts.
 - **Metadata:** `source: slack`, `untrusted: true`, and `slack` with channel id, user id, ts and thread_ts. Logs carry the outcome only, never message text.
-- **Not built yet:** thread replies (thread_ts is stored in metadata but the reply is posted top level, since Slack ts is not mapped to a message id; SLACK-005), loop prevention beyond the bot and subtype filter (SLACK-007), rate limits and health (SLACK-008, SLACK-009), and metrics for outcomes.
+- **Not built yet:** thread replies (thread_ts is stored in metadata but the reply is posted top level, since Slack ts is not mapped to a message id; SLACK-005), loop prevention beyond the bot and subtype filter (SLACK-007), health surfacing (SLACK-009; revoked integrations are not yet refused, see [[slack-rate-limits]]), and metrics for outcomes.
 
 Related: [[slack-oauth]], [[message-ordering-and-idempotency]], [[consumer-retry-and-dlq]], [[workspace-authorization]]

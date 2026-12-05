@@ -93,6 +93,24 @@ func (r postgresRepository) Delete(ctx context.Context, id, actorID uuid.UUID) e
 	})
 }
 
+func (r postgresRepository) MarkRevoked(ctx context.Context, id uuid.UUID) error {
+	return db.WithTx(ctx, r.pool, func(ctx context.Context, tx pgx.Tx) error {
+		q := store.New(tx)
+		row, err := q.MarkIntegrationRevoked(ctx, id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return auditlog.Write(ctx, q, auditlog.Entry{
+			WorkspaceID: row.WorkspaceID, Actor: auditlog.Actor{Type: auditlog.ActorIntegration, ID: id},
+			Action: auditlog.IntegrationRevoked, Resource: auditlog.Resource{Type: "integration", ID: id},
+			Metadata: map[string]string{"provider": row.Provider, "external_id": row.ExternalID},
+		})
+	})
+}
+
 func audit(ctx context.Context, q *store.Queries, workspaceID, actorID uuid.UUID, action string, integrationID uuid.UUID, metadata any) error {
 	return auditlog.Write(ctx, q, auditlog.Entry{
 		WorkspaceID: workspaceID, Actor: auditlog.Actor{Type: auditlog.ActorUser, ID: actorID},
@@ -103,7 +121,7 @@ func audit(ctx context.Context, q *store.Queries, workspaceID, actorID uuid.UUID
 func fromRow(row store.Integration) Integration {
 	return Integration{
 		ID: row.ID, WorkspaceID: row.WorkspaceID, Provider: row.Provider, ExternalID: row.ExternalID,
-		ExternalName: row.ExternalName, BotUserID: row.BotUserID, Scopes: row.Scopes,
+		ExternalName: row.ExternalName, BotUserID: row.BotUserID, Scopes: row.Scopes, Health: row.Health,
 		InstalledBy: row.InstalledBy, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
 }
