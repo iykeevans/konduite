@@ -1,0 +1,312 @@
+package integrations
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/iykeevans/konduite/backend/internal/events"
+	"github.com/iykeevans/konduite/backend/internal/platform/nats"
+	"github.com/iykeevans/konduite/backend/internal/store"
+	"github.com/iykeevans/konduite/packages/contracts"
+	"github.com/iykeevans/konduite/packages/contracts/validate"
+)
+
+const (
+	outboundDurable   = "slack-outbound"
+	outboundEventType = "message.created"
+	outboundSource    = "slack"
+	outboundPending   = "pending"
+	outboundText      = "text"
+	slackUnavailable  = "slack_unavailable"
+	tokenUnreadable   = "token_unreadable"
+)
+
+// permanentSlackCodes are refusals a retry cannot fix: the channel is gone,
+// the bot is not in it, the message is too long, or the token is dead. Any
+// other Slack code is treated as transient, so it retries and then reaches
+// the DLQ.
+var permanentSlackCodes = map[string]bool{
+	"channel_not_found": true, "not_in_channel": true, "is_archived": true,
+	"msg_too_long": true, "no_text": true, "invalid_auth": true, "not_authed": true,
+	"token_revoked": true, "token_expired": true, "account_inactive": true, "missing_scope": true,
+}
+
+// OutboundMessage is a platform message as the outbound worker reads it.
+type OutboundMessage struct {
+	ID             uuid.UUID
+	ConversationID uuid.UUID
+	Type           string
+	Content        string
+	Metadata       []byte
+}
+
+// Destination is one Slack channel a conversation is mirrored to.
+type Destination struct {
+	IntegrationID uuid.UUID
+	WorkspaceID   uuid.UUID
+	ChannelID     string
+}
+
+// OutboundRow is the delivery record for one destination and message.
+type OutboundRow struct {
+	ID     uuid.UUID
+	Status string
+}
+
+// OutboundStore is what the outbound worker reads and writes.
+type OutboundStore interface {
+	// Message returns the message, or ErrNotFound.
+	Message(ctx context.Context, id uuid.UUID) (OutboundMessage, error)
+	// Destinations returns the Slack channels the conversation is mapped to.
+	Destinations(ctx context.Context, conversationID uuid.UUID) ([]Destination, error)
+	// Begin returns the delivery row for dest and messageID, creating it
+	// pending when it does not exist yet.
+	Begin(ctx context.Context, dest Destination, messageID uuid.UUID) (OutboundRow, error)
+	// MarkSent records Slack's ts for a pending row and makes it final.
+	MarkSent(ctx context.Context, id uuid.UUID, ts string) error
+	// MarkFailed makes a pending row final with a Slack error code.
+	MarkFailed(ctx context.Context, id uuid.UUID, code string) error
+	// RecordAttempt counts a transient failure on a pending row.
+	RecordAttempt(ctx context.Context, id uuid.UUID, code string) error
+}
+
+// ChatPoster posts text to a Slack channel as the bot. SlackClient satisfies it.
+type ChatPoster interface {
+	// PostMessage returns Slack's ts for the message.
+	PostMessage(ctx context.Context, token, channel, text string) (string, error)
+}
+
+type tokenGetter interface {
+	Get(ctx context.Context, id uuid.UUID) (Stored, error)
+}
+
+// Outbound posts platform messages to the Slack channels their conversations
+// are mapped to. Each (integration, message) is posted at most once: a row
+// that is sent or failed is final, and a redelivery finds it.
+type Outbound struct {
+	store  OutboundStore
+	tokens tokenGetter
+	cipher *Cipher
+	poster ChatPoster
+	logger *slog.Logger
+}
+
+// NewOutbound returns a worker that reads through store, decrypts tokens
+// from tokens with cipher, and posts through poster. A nil logger uses
+// slog.Default().
+func NewOutbound(store OutboundStore, tokens tokenGetter, cipher *Cipher, poster ChatPoster, logger *slog.Logger) *Outbound {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &Outbound{store: store, tokens: tokens, cipher: cipher, poster: poster, logger: logger}
+}
+
+// OutboundConsumerSpec is the durable consumer that runs the outbound worker.
+func OutboundConsumerSpec(logger *slog.Logger) nats.ConsumerSpec {
+	return nats.ConsumerSpec{Durable: outboundDurable, FilterSubjects: []string{events.Subject(outboundEventType)}, Logger: logger}
+}
+
+// Handle posts one message.created to every Slack channel its conversation
+// is mapped to. It is a nats.Handler.
+//
+// Destinations are handled one by one, so a failure on one does not stop the
+// others; a retry skips the ones already sent or failed. A transient failure
+// returns an error and retries. When only permanent failures remain the event
+// is permanent and goes to the DLQ, with the failed rows as the record.
+func (o *Outbound) Handle(ctx context.Context, d nats.Delivery) error {
+	env, err := validate.Event(d.Data)
+	if err != nil {
+		return nats.Permanent(err)
+	}
+	var data contracts.MessageCreated
+	if err := json.Unmarshal(env.Data, &data); err != nil {
+		return nats.Permanent(fmt.Errorf("event data: %w", err))
+	}
+	id, err := uuid.Parse(data.MessageID)
+	if err != nil {
+		return nats.Permanent(fmt.Errorf("message id: %w", err))
+	}
+	msg, err := o.store.Message(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return nats.Permanent(fmt.Errorf("message %s not found", id))
+	}
+	if err != nil {
+		return err
+	}
+	if reason := outboundSkip(msg); reason != "" {
+		o.logger.DebugContext(ctx, "slack outbound skipped", "message_id", msg.ID, "reason", reason)
+		return nil
+	}
+	dests, err := o.store.Destinations(ctx, msg.ConversationID)
+	if err != nil {
+		return err
+	}
+	var transient, permanent []error
+	for _, dest := range dests {
+		switch err := o.send(ctx, dest, msg); {
+		case err == nil:
+		case nats.IsPermanent(err):
+			permanent = append(permanent, err)
+		default:
+			transient = append(transient, err)
+		}
+	}
+	if len(transient) > 0 {
+		return errors.Join(transient...)
+	}
+	if len(permanent) > 0 {
+		return nats.Permanent(errors.Join(permanent...))
+	}
+	return nil
+}
+
+// send posts msg to one destination unless its row is already final. The
+// token is opened here and never logged or stored.
+func (o *Outbound) send(ctx context.Context, dest Destination, msg OutboundMessage) error {
+	row, err := o.store.Begin(ctx, dest, msg.ID)
+	if err != nil {
+		return err
+	}
+	if row.Status != outboundPending {
+		return nil
+	}
+	stored, err := o.tokens.Get(ctx, dest.IntegrationID)
+	if errors.Is(err, ErrNotFound) {
+		return nats.Permanent(fmt.Errorf("integration %s not found", dest.IntegrationID))
+	}
+	if err != nil {
+		return err
+	}
+	token, err := o.cipher.Open(stored.TokenCiphertext, tokenContext(stored.WorkspaceID, stored.ExternalID))
+	if err != nil {
+		if mErr := o.store.MarkFailed(ctx, row.ID, tokenUnreadable); mErr != nil {
+			return mErr
+		}
+		return nats.Permanent(errors.New("integration token unreadable"))
+	}
+
+	ts, err := o.poster.PostMessage(ctx, string(token), dest.ChannelID, slackText(msg.Content))
+	if err != nil {
+		var apiErr *SlackAPIError
+		if errors.As(err, &apiErr) && permanentSlackCodes[apiErr.Code] {
+			if mErr := o.store.MarkFailed(ctx, row.ID, apiErr.Code); mErr != nil {
+				return mErr
+			}
+			o.logger.WarnContext(ctx, "slack outbound refused", "message_id", msg.ID, "integration_id", dest.IntegrationID, "code", apiErr.Code)
+			return nats.Permanent(err)
+		}
+		code := slackUnavailable
+		if apiErr != nil {
+			code = apiErr.Code
+		}
+		if mErr := o.store.RecordAttempt(ctx, row.ID, code); mErr != nil {
+			return mErr
+		}
+		return err
+	}
+	if err := o.store.MarkSent(ctx, row.ID, ts); err != nil {
+		return err
+	}
+	o.logger.InfoContext(ctx, "slack outbound sent", "message_id", msg.ID, "integration_id", dest.IntegrationID)
+	return nil
+}
+
+// outboundSkip returns why a message must not go to Slack, or "" when it may.
+// Slack-origin messages are skipped so an inbound post is not echoed back.
+// Only text is mirrored; system and task messages stay on the platform.
+func outboundSkip(m OutboundMessage) string {
+	if m.Type != outboundText {
+		return "not_text"
+	}
+	var meta struct {
+		Source string `json:"source"`
+	}
+	if err := json.Unmarshal(m.Metadata, &meta); err != nil {
+		return "unreadable_metadata"
+	}
+	if meta.Source == outboundSource {
+		return "slack_origin"
+	}
+	return ""
+}
+
+// slackText escapes the three characters Slack parses as markup, so platform
+// text cannot ping a channel or inject a link.
+func slackText(s string) string {
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
+}
+
+type postgresOutboundStore struct {
+	pool *pgxpool.Pool
+}
+
+// NewPostgresOutboundStore returns an OutboundStore backed by Postgres.
+func NewPostgresOutboundStore(pool *pgxpool.Pool) OutboundStore {
+	return postgresOutboundStore{pool: pool}
+}
+
+func (s postgresOutboundStore) Message(ctx context.Context, id uuid.UUID) (OutboundMessage, error) {
+	row, err := store.New(s.pool).GetMessage(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return OutboundMessage{}, ErrNotFound
+	}
+	if err != nil {
+		return OutboundMessage{}, err
+	}
+	return OutboundMessage{
+		ID: row.ID, ConversationID: row.ConversationID, Type: row.MessageType,
+		Content: row.Content, Metadata: row.Metadata,
+	}, nil
+}
+
+func (s postgresOutboundStore) Destinations(ctx context.Context, conversationID uuid.UUID) ([]Destination, error) {
+	rows, err := store.New(s.pool).ListChannelMappingsForConversation(ctx, &conversationID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Destination, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, Destination{IntegrationID: r.IntegrationID, WorkspaceID: r.WorkspaceID, ChannelID: r.ExternalID})
+	}
+	return out, nil
+}
+
+func (s postgresOutboundStore) Begin(ctx context.Context, dest Destination, messageID uuid.UUID) (OutboundRow, error) {
+	q := store.New(s.pool)
+	// A row that exists already matches the unique key and returns no row.
+	if _, err := q.InsertIntegrationOutboundDelivery(ctx, store.InsertIntegrationOutboundDeliveryParams{
+		IntegrationID: dest.IntegrationID, WorkspaceID: dest.WorkspaceID, MessageID: messageID,
+	}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return OutboundRow{}, err
+	}
+	row, err := q.GetIntegrationOutboundDelivery(ctx, store.GetIntegrationOutboundDeliveryParams{
+		IntegrationID: dest.IntegrationID, MessageID: messageID,
+	})
+	if err != nil {
+		return OutboundRow{}, err
+	}
+	return OutboundRow{ID: row.ID, Status: row.Status}, nil
+}
+
+func (s postgresOutboundStore) MarkSent(ctx context.Context, id uuid.UUID, ts string) error {
+	_, err := store.New(s.pool).MarkIntegrationOutboundSent(ctx, store.MarkIntegrationOutboundSentParams{ID: id, ExternalTs: &ts})
+	return err
+}
+
+func (s postgresOutboundStore) MarkFailed(ctx context.Context, id uuid.UUID, code string) error {
+	_, err := store.New(s.pool).MarkIntegrationOutboundFailed(ctx, store.MarkIntegrationOutboundFailedParams{ID: id, LastError: &code})
+	return err
+}
+
+func (s postgresOutboundStore) RecordAttempt(ctx context.Context, id uuid.UUID, code string) error {
+	_, err := store.New(s.pool).RecordIntegrationOutboundAttempt(ctx, store.RecordIntegrationOutboundAttemptParams{ID: id, LastError: &code})
+	return err
+}

@@ -117,6 +117,38 @@ func TestRunAnnouncesVersionAndCapabilitiesButNoPath(t *testing.T) {
 	}
 }
 
+func TestRunAnnouncesEveryCapabilityFlag(t *testing.T) {
+	f := &fake{
+		provider: "codex",
+		det:      adapters.Detection{Installed: true},
+		caps:     adapters.Capabilities{SupportsCancel: true, SessionScope: "project", SupportsSessionList: true},
+	}
+	got := discovery.Run(t.Context(), quiet(), time.Second, []discovery.Detector{f})
+	if len(got) != 1 || got[0].Capabilities == nil {
+		t.Fatalf("announced %+v, want one agent with capabilities", got)
+	}
+	c := got[0].Capabilities
+	if c.SessionScope == nil || *c.SessionScope != "project" {
+		t.Errorf("session_scope = %v, want project", c.SessionScope)
+	}
+	if c.SupportsCancel == nil || !*c.SupportsCancel {
+		t.Errorf("supports_cancel = %v, want true", c.SupportsCancel)
+	}
+	if c.SupportsResume == nil || *c.SupportsResume || c.SupportsStreaming == nil || *c.SupportsStreaming {
+		t.Errorf("resume and streaming = %v, %v, want explicit false", c.SupportsResume, c.SupportsStreaming)
+	}
+}
+
+func TestRunLeavesOutAgentWithInvalidCapabilities(t *testing.T) {
+	yes := adapters.Detection{Installed: true}
+	bad := &fake{provider: "codex", det: yes, caps: adapters.Capabilities{SessionScope: strings.Repeat("x", 65)}}
+	ok := &fake{provider: "echo", det: yes}
+	got := discovery.Run(t.Context(), quiet(), time.Second, []discovery.Detector{bad, ok})
+	if len(got) != 1 || got[0].Provider != "echo" {
+		t.Fatalf("announced %+v, want only echo; an invalid capability must not fail the whole hello", got)
+	}
+}
+
 func TestRunCapsAnnouncedAgents(t *testing.T) {
 	var list []discovery.Detector
 	for i := 0; i < 70; i++ {
