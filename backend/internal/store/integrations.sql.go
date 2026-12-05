@@ -115,7 +115,7 @@ func (q *Queries) GetInboundEvent(ctx context.Context, id uuid.UUID) (GetInbound
 }
 
 const getIntegration = `-- name: GetIntegration :one
-SELECT id, workspace_id, provider, external_id, external_name, bot_user_id, scopes, token_ciphertext, installed_by, created_at, updated_at, health FROM integrations WHERE id = $1
+SELECT id, workspace_id, provider, external_id, external_name, bot_user_id, scopes, token_ciphertext, installed_by, created_at, updated_at, health, revoked_at, last_event_at, last_error_at, last_error_code FROM integrations WHERE id = $1
 `
 
 func (q *Queries) GetIntegration(ctx context.Context, id uuid.UUID) (Integration, error) {
@@ -134,6 +134,10 @@ func (q *Queries) GetIntegration(ctx context.Context, id uuid.UUID) (Integration
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Health,
+		&i.RevokedAt,
+		&i.LastEventAt,
+		&i.LastErrorAt,
+		&i.LastErrorCode,
 	)
 	return i, err
 }
@@ -474,27 +478,6 @@ func (q *Queries) MarkIntegrationOutboundSent(ctx context.Context, arg MarkInteg
 	return result.RowsAffected(), nil
 }
 
-const markIntegrationRevoked = `-- name: MarkIntegrationRevoked :one
-UPDATE integrations SET health = 'revoked', updated_at = now()
-WHERE id = $1 AND health <> 'revoked'
-RETURNING workspace_id, provider, external_id
-`
-
-type MarkIntegrationRevokedRow struct {
-	WorkspaceID uuid.UUID
-	Provider    string
-	ExternalID  string
-}
-
-// Matches no row when the integration is already revoked, so the caller can
-// audit only the real change.
-func (q *Queries) MarkIntegrationRevoked(ctx context.Context, id uuid.UUID) (MarkIntegrationRevokedRow, error) {
-	row := q.db.QueryRow(ctx, markIntegrationRevoked, id)
-	var i MarkIntegrationRevokedRow
-	err := row.Scan(&i.WorkspaceID, &i.Provider, &i.ExternalID)
-	return i, err
-}
-
 const purgeExpiredOAuthStates = `-- name: PurgeExpiredOAuthStates :exec
 DELETE FROM integration_oauth_states WHERE expires_at <= now()
 `
@@ -566,7 +549,7 @@ SET external_name = EXCLUDED.external_name,
     installed_by = EXCLUDED.installed_by,
     updated_at = now()
 WHERE integrations.workspace_id = EXCLUDED.workspace_id
-RETURNING id, workspace_id, provider, external_id, external_name, bot_user_id, scopes, token_ciphertext, installed_by, created_at, updated_at, health
+RETURNING id, workspace_id, provider, external_id, external_name, bot_user_id, scopes, token_ciphertext, installed_by, created_at, updated_at, health, revoked_at, last_event_at, last_error_at, last_error_code
 `
 
 type UpsertIntegrationParams struct {
@@ -607,6 +590,10 @@ func (q *Queries) UpsertIntegration(ctx context.Context, arg UpsertIntegrationPa
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Health,
+		&i.RevokedAt,
+		&i.LastEventAt,
+		&i.LastErrorAt,
+		&i.LastErrorCode,
 	)
 	return i, err
 }

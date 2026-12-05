@@ -61,6 +61,9 @@ func (r postgresRepository) Save(ctx context.Context, n NewIntegration) (Integra
 			return err
 		}
 		out = fromRow(row)
+		if err := updateHealth(ctx, q, row.ID, func(h *Health) { *h = Health{} }); err != nil {
+			return err
+		}
 		return audit(ctx, q, row.WorkspaceID, n.InstalledBy, actionConnected, row.ID,
 			map[string]string{"provider": row.Provider, "external_id": row.ExternalID, "external_name": row.ExternalName})
 	})
@@ -90,24 +93,6 @@ func (r postgresRepository) Delete(ctx context.Context, id, actorID uuid.UUID) e
 		}
 		return audit(ctx, q, row.WorkspaceID, actorID, actionDisconnected, id,
 			map[string]string{"provider": row.Provider, "external_id": row.ExternalID, "external_name": row.ExternalName})
-	})
-}
-
-func (r postgresRepository) MarkRevoked(ctx context.Context, id uuid.UUID) error {
-	return db.WithTx(ctx, r.pool, func(ctx context.Context, tx pgx.Tx) error {
-		q := store.New(tx)
-		row, err := q.MarkIntegrationRevoked(ctx, id)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		return auditlog.Write(ctx, q, auditlog.Entry{
-			WorkspaceID: row.WorkspaceID, Actor: auditlog.Actor{Type: auditlog.ActorIntegration, ID: id},
-			Action: auditlog.IntegrationRevoked, Resource: auditlog.Resource{Type: "integration", ID: id},
-			Metadata: map[string]string{"provider": row.Provider, "external_id": row.ExternalID},
-		})
 	})
 }
 

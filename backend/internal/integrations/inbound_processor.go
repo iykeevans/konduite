@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -60,6 +61,9 @@ type ProcessorStore interface {
 	BotUserID(ctx context.Context, integrationID uuid.UUID) (string, error)
 	// MarkProcessed records that the event needs no further work.
 	MarkProcessed(ctx context.Context, id uuid.UUID) error
+	// RecordHealth applies change to the integration's health in its own
+	// transaction.
+	RecordHealth(ctx context.Context, integrationID uuid.UUID, change func(*Health)) error
 }
 
 // Poster posts a message as a user. *messages.Service satisfies it.
@@ -124,6 +128,10 @@ func (p *InboundProcessor) Handle(ctx context.Context, d nats.Delivery) error {
 
 	outcome, err := p.process(ctx, rec)
 	if err != nil {
+		p.noteFailure(ctx, rec)
+		return err
+	}
+	if err := p.store.RecordHealth(ctx, rec.IntegrationID, func(h *Health) { h.RecordSuccess() }); err != nil {
 		return err
 	}
 	if err := p.store.MarkProcessed(ctx, rec.ID); err != nil {
@@ -131,6 +139,17 @@ func (p *InboundProcessor) Handle(ctx context.Context, d nats.Delivery) error {
 	}
 	p.logger.InfoContext(ctx, "slack inbound processed", "inbound_event_id", rec.ID, "integration_id", rec.IntegrationID, "outcome", outcome)
 	return nil
+}
+
+// noteFailure records a failed attempt in the integration's health. The
+// attempt's own error is what the consumer acts on, so a failure to record
+// it is logged and not returned.
+func (p *InboundProcessor) noteFailure(ctx context.Context, rec InboundRecord) {
+	at := time.Now().UTC()
+	err := p.store.RecordHealth(ctx, rec.IntegrationID, func(h *Health) { h.RecordFailure(at, ErrCodePostFailed) })
+	if err != nil {
+		p.logger.WarnContext(ctx, "slack integration health not recorded", "integration_id", rec.IntegrationID, "err", err)
+	}
 }
 
 // process decides what one stored event becomes and returns the outcome for
@@ -326,6 +345,10 @@ func (s postgresProcessorStore) mapping(ctx context.Context, integrationID uuid.
 		return row, ErrNotFound
 	}
 	return row, err
+}
+
+func (s postgresProcessorStore) RecordHealth(ctx context.Context, integrationID uuid.UUID, change func(*Health)) error {
+	return recordHealth(ctx, s.pool, integrationID, change)
 }
 
 func (s postgresProcessorStore) BotUserID(ctx context.Context, integrationID uuid.UUID) (string, error) {

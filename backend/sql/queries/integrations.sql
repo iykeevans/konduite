@@ -72,13 +72,6 @@ WHERE integration_id = @integration_id AND kind = @kind AND external_id = @exter
 -- name: MarkInboundEventProcessed :execrows
 UPDATE inbound_events SET processed_at = now() WHERE id = $1 AND processed_at IS NULL;
 
--- name: MarkIntegrationRevoked :one
--- Matches no row when the integration is already revoked, so the caller can
--- audit only the real change.
-UPDATE integrations SET health = 'revoked', updated_at = now()
-WHERE id = @id AND health <> 'revoked'
-RETURNING workspace_id, provider, external_id;
-
 -- name: ListChannelMappingsForConversation :many
 SELECT integration_id, workspace_id, external_id FROM integration_mappings
 WHERE conversation_id = @conversation_id AND kind = 'channel'

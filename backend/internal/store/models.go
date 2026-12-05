@@ -214,6 +214,10 @@ type Integration struct {
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
 	Health          string
+	RevokedAt       *time.Time
+	LastEventAt     *time.Time
+	LastErrorAt     *time.Time
+	LastErrorCode   *string
 }
 
 type IntegrationMapping struct {

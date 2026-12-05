@@ -23,6 +23,18 @@ type fakeProcessorStore struct {
 	marked    []uuid.UUID
 	markErr   error
 	lookupErr error
+	health    map[uuid.UUID]Health
+	healthErr error
+}
+
+func (f *fakeProcessorStore) RecordHealth(_ context.Context, integrationID uuid.UUID, change func(*Health)) error {
+	if f.healthErr != nil {
+		return f.healthErr
+	}
+	h := f.health[integrationID]
+	change(&h)
+	f.health[integrationID] = h
+	return nil
 }
 
 func (f *fakeProcessorStore) InboundEvent(_ context.Context, id uuid.UUID) (InboundRecord, error) {
@@ -103,6 +115,7 @@ func newInboundFixture(t *testing.T, mode Mode) inboundFixture {
 		inbound:   map[uuid.UUID]InboundRecord{},
 		channels:  map[string]ChannelMapping{"C1": {ConversationID: f.conversationID, Mode: mode}},
 		users:     map[string]uuid.UUID{"U1": f.userID},
+		health:    map[uuid.UUID]Health{},
 		botUserID: "UBOT",
 	}
 	f.poster = &fakePoster{}

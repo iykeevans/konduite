@@ -16,6 +16,6 @@ Built in SLACK-004 (#84), 2026-12-05. Code: `backend/internal/integrations/inbou
 - **Trigger mode** forwards a message only when its text starts with `/` or contains `<@`. The bot's user id is not stored, so any user mention counts. Mirror mode forwards every eligible message.
 - **Only `message` events are forwarded.** `app_mention` is skipped so a mention is not posted twice once the app subscribes to both. Bot and subtype messages, Konduite's own echoes and the bot user are dropped (see [[slack-loop-prevention]]).
 - **Metadata:** `source: slack`, `untrusted: true`, and `slack` with channel id, user id, ts and thread_ts. Logs carry the outcome only, never message text.
-- **Not built yet:** thread replies (thread_ts is stored in metadata but the reply is posted top level, since Slack ts is not mapped to a message id), health surfacing (SLACK-009; revoked integrations are not yet refused inbound, see [[slack-rate-limits]]), and metrics for outcomes. Outbound mirror guard: see [[slack-loop-prevention]].
+- **Not built yet:** thread replies (thread_ts is stored in metadata but the reply is posted top level, since Slack ts is not mapped to a message id), and metrics for outcomes. Health is recorded per attempt (see [[integration-health]]); revoked integrations are still processed inbound, as the ticket does not ask for a refusal. Outbound mirror guard: see [[slack-loop-prevention]].
 
 Related: [[slack-oauth]], [[message-ordering-and-idempotency]], [[consumer-retry-and-dlq]], [[workspace-authorization]]

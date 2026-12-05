@@ -43,6 +43,12 @@ type Integration struct {
 	UpdatedAt    time.Time
 }
 
+// IntegrationStatus is an installed integration with its recorded health.
+type IntegrationStatus struct {
+	Integration
+	Health Health
+}
+
 // Stored is an Integration with its encrypted token, for code that must use
 // the token.
 type Stored struct {
@@ -166,6 +172,8 @@ type Repository interface {
 	Save(ctx context.Context, n NewIntegration) (Integration, error)
 	// Get returns integration id with its encrypted token, or ErrNotFound.
 	Get(ctx context.Context, id uuid.UUID) (Stored, error)
+	// ListWithHealth returns the workspace's integrations with their health.
+	ListWithHealth(ctx context.Context, workspaceID uuid.UUID) ([]IntegrationStatus, error)
 	// Delete removes integration id and records the audit entry by actorID,
 	// or returns ErrNotFound.
 	Delete(ctx context.Context, id, actorID uuid.UUID) error
