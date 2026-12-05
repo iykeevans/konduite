@@ -1,6 +1,6 @@
 ---
 name: m1-roundtrip-gate
-description: "What the M1 gate (MSG-013, backend/e2e) wires, what is real and what is re-implemented, and the rules for keeping it non-polling: read before editing the gate or the delivery path it covers"
+description: "What the M1 gate (MSG-013, backend/e2e) wires, what is real and what is still simulated, how it counts adapter runs, and what the mutation checks showed: read before editing the gate or the delivery path it covers"
 metadata:
   type: project
   modified: 2026-12-05
@@ -8,12 +8,21 @@ metadata:
 
 # M1 round-trip gate
 
-Built in MSG-013 (#63), 2026-12-05. Code: `backend/e2e/{harness,roundtrip}_test.go` (build tag `integration`, `doc.go` keeps the package visible to `go vet`).
+Built in MSG-013 (#63). Code: `backend/e2e/{harness,roundtrip}_test.go` (build tag `integration`, `doc.go` keeps the package visible to `go vet`). The runtime side is `runtime/runtimetest`.
 
 - **Real:** Postgres and NATS containers, the API router (`api.NewRouter`) with the conversation and message handlers and the runtime token routes, the gateway with the production pusher, `gateway.Mux`, acknowledger and presence, `runtimes.Service`, the outbox relay (`Run`, LISTEN driven), the router consumer on `bus.Consume`, the delivery sweeper (`SweepOnce`). Wiring mirrors `cmd/api` and `cmd/worker`: change one, check the harness.
-- **Faked:** user auth (a token map into `auth.Middleware`), and the runtime. `runtime/internal` cannot be imported from the backend module (Go internal rule), so `runtimeClient` speaks the real frames over a real WebSocket and re-implements the inbox rules (record, ack, dispatch once, re-ack a done frame). Real inbox and connection behaviour stay covered by the runtime module's tests. A shared public test client in the runtime module would close this gap.
-- **Echo is simulated:** agents cannot post yet (the message API takes user principals only), so runtime B's handler replies as user bob through the API.
-- **No polling:** every wait is a channel receive under `waitFor` (`await`): the gateway `Connected` hook, `message.acknowledged` off the bus, the pusher's frames, the runtime's wake-up subject. Ordering assertions use a sentinel message posted after the action under test.
+- **Runtime is real (since the MSG-013 follow-up):** `runtimeClient` wraps `runtime/runtimetest`, which is the same wiring as `agenthub start` (`runtime/internal/cli/start.go`): `connection.Dial`, the bbolt inbox `Handler`, `execution.Dispatcher` and the echo adapter, in auto approval mode. The harness supplies only the token (refresh credential exchange), the agent list (a DB lookup standing in for `GET /v1/runtime/agents`) and the fault. Faults go in at the inbox's ack send: `DropAcks` makes the send fail, so the connection closes before the ack leaves; `MuteAcks` drops the ack silently.
+- **Still simulated:** user auth (a token map into `auth.Middleware`), and the echo reply. Agents cannot post yet (the message API takes user principals only), so runtime B's `OnDeliver` replies as user bob through the API. That is the open part of MSG-013.
+- **Ack before dispatch:** the inbox acks a frame, then runs it. A test that has seen an ack must call `rtm.Quiesce` (the `invocations` helper does) before it counts adapter runs, or it reads 0.
+- **Crash is a clean close:** `Disconnect` cancels the connection context, so the server sees a normal close, not a cut network.
+- **No polling:** every wait is a channel receive under `waitFor` (`await`): the gateway `Connected` hook, `message.acknowledged` off the bus, the pusher's frames (via `Observe`), the runtime's wake-up subject. Ordering assertions use a sentinel message posted after the action under test.
 - **Cases:** round trip with acks, same-key resend, offline then reconnect, dropped connection (same frame id, inbox dedupes, later duplicate only re-acked), sweeper re-push, replayed `message.created`, revoked runtime (4004, no exchange, 401 at upgrade).
 
-Related: [[message-routing]], [[delivery-push-and-ack]], [[delivery-sweeper]], [[runtime-inbox]], [[runtime-reconnection]]
+## Mutation checks (2026-12-05)
+
+- Removing only the inbox's done-state dedupe (`prior == stateDone`) does NOT fail the gate. `execution.Dispatcher` keeps its own `seen` map by delivery id, so a re-dispatched frame is not run twice. The two dedupes are a defence in depth; the gate can only see them together.
+- Removing both the inbox done-state dedupe and the dispatcher `seen` check fails the gate (dropped-connection and sweeper cases run the adapter 2 times).
+- Skipping the ack send entirely fails six of six cases (timeouts on `message.acknowledged`, or on the drop).
+- Ignoring ack-send errors fails the dropped-connection case.
+
+Related: [[message-routing]], [[delivery-push-and-ack]], [[delivery-sweeper]], [[runtime-inbox]], [[runtime-reconnection]], [[task-execution-dispatch]]
