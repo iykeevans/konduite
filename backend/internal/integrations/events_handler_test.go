@@ -336,3 +336,17 @@ func TestEventsNeverLogBodySignatureOrSecret(t *testing.T) {
 		}
 	}
 }
+
+func TestEventsDropsEventsOfARevokedIntegrationWith200(t *testing.T) {
+	f := newFakeInbound()
+	f.team.Revoked = true
+	h := eventsHandler(f, nil)
+	for _, id := range []string{"Ev1", "Ev2"} {
+		if rec := post(t, h, callback(id), true); rec.Code != http.StatusOK {
+			t.Errorf("status = %d, want 200 so Slack does not retry", rec.Code)
+		}
+	}
+	if len(f.events) != 0 {
+		t.Error("stored an event for a revoked integration")
+	}
+}

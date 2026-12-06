@@ -8,6 +8,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -72,6 +73,13 @@ func await[T any](t *testing.T, ch <-chan T, what string) T {
 	}
 }
 
+func runtimeVerifier(svc *runtimes.Service) agents.RuntimeVerifier {
+	return func(ctx context.Context, token string) (agents.Runtime, error) {
+		c, err := svc.VerifyActive(ctx, token)
+		return agents.Runtime{ID: c.RuntimeID, WorkspaceID: c.WorkspaceID}, err
+	}
+}
+
 type tokenVerifier map[string]auth.Principal
 
 func (v tokenVerifier) Verify(_ context.Context, token string) (auth.Principal, error) {
@@ -129,8 +137,23 @@ func newStack(t *testing.T) *stack {
 // link between the stack and the bus.
 func newStackOn(t *testing.T, bus *natstest.Server, proxy *natstest.Proxy) *stack {
 	t.Helper()
+	return newStackWith(t, bus, proxy, nil, true)
+}
+
+// newStackWith is newStackOn with an optional database behind a fault proxy.
+// The code under test uses faulty.App; s.pool and the runtimes' lookups use
+// faulty.Direct, so assertions work while the link is cut. withRelay false
+// leaves the outbox relay to the test.
+func newStackWith(t *testing.T, bus *natstest.Server, proxy *natstest.Proxy, faulty *dbtest.Faulty, withRelay bool) *stack {
+	t.Helper()
 	ctx := t.Context()
-	pool := dbtest.New(t)
+	var pool, app *pgxpool.Pool
+	if faulty != nil {
+		pool, app = faulty.Direct, faulty.App
+	} else {
+		pool = dbtest.New(t)
+		app = pool
+	}
 	if err := bus.Client.EnsureStreams(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -172,34 +195,34 @@ func newStackOn(t *testing.T, bus *natstest.Server, proxy *natstest.Proxy) *stac
 		}
 	}
 
-	s.rts = runtimes.NewService(runtimes.NewPostgresRepository(pool), az, key)
-	conversationService := conversations.NewService(conversations.NewPostgresRepository(pool), az)
-	pusher := connectedPusher{Pusher: deliveries.NewPusher(pool, nil), connected: s.connected}
+	s.rts = runtimes.NewService(runtimes.NewPostgresRepository(app), az, key)
+	conversationService := conversations.NewService(conversations.NewPostgresRepository(app), az)
+	pusher := connectedPusher{Pusher: deliveries.NewPusher(app, nil), connected: s.connected}
 	mux := gateway.NewMux()
-	mux.Handle(deliveries.FrameEventAck, deliveries.NewAcknowledger(pool).HandleEventAck)
-	executionService := executions.NewService(executions.NewPostgresRepository(pool), conversationService, messages.NewPostgresRepository(pool), az)
+	mux.Handle(deliveries.FrameEventAck, deliveries.NewAcknowledger(app).HandleEventAck)
+	executionService := executions.NewService(executions.NewPostgresRepository(app), conversationService, messages.NewPostgresRepository(app), az)
 	mux.Handle(executions.FrameStatus, executionService.HandleStatus)
-	acknowledger := deliveries.NewAcknowledger(pool)
+	acknowledger := deliveries.NewAcknowledger(app)
 	mux.Handle(deliveries.FrameReconcile, func(ctx context.Context, c *gateway.Conn, f contracts.Frame) error {
 		if err := acknowledger.HandleReconcile(ctx, c, f); err != nil {
 			return err
 		}
 		return executionService.HandleReconcile(ctx, c, f)
 	})
-	presenceService := presence.NewService(pool, presence.DefaultTimeout)
+	presenceService := presence.NewService(app, presence.DefaultTimeout)
 	mux.Handle(presence.FrameHeartbeat, presenceService.HandleHeartbeat)
 	gw := gateway.New(gateway.Config{
 		Deliverer:   pusher,
 		Receiver:    mux,
 		Presence:    presenceService,
 		Verify:      func(token string) (runtimes.Claims, error) { return runtimes.VerifyAccessToken(pub, token) },
-		Agents:      agents.NewService(agents.NewPostgresRepository(pool)),
+		Agents:      agents.NewService(agents.NewPostgresRepository(app)),
 		Subscriber:  bus.Client,
 		Credentials: s.rts,
 	})
 	t.Cleanup(func() { _ = gw.Shutdown(context.Background()) })
 
-	messageHandler := messages.NewHandler(messages.NewService(messages.NewPostgresRepository(pool), conversationService))
+	messageHandler := messages.NewHandler(messages.NewService(messages.NewPostgresRepository(app), conversationService))
 	asAgent := runtimeauth.Middleware(s.rts.VerifyActive, runtimeauth.StoreAgents(q))
 	s.srv = httptest.NewServer(api.NewRouter(api.Deps{
 		Authenticate: auth.Middleware(tokenVerifier{"alice": s.alice, "bob": s.bob}),
@@ -210,15 +233,16 @@ func newStackOn(t *testing.T, bus *natstest.Server, proxy *natstest.Proxy) *stac
 		},
 		PublicRoutes: []func(chi.Router){
 			runtimes.NewHandler(s.rts).TokenRoutes, messageHandler.RuntimeRoutes(asAgent),
-			tasks.NewHandler(tasks.NewService(tasks.NewPostgresRepository(pool), az)).RuntimeRoutes(asAgent),
-			blockers.NewHandler(blockers.NewService(blockers.NewPostgresRepository(pool), az)).RuntimeRoutes(asAgent),
-			decisions.NewHandler(decisions.NewService(decisions.NewPostgresRepository(pool), az)).RuntimeRoutes(asAgent),
+			agents.NewHandler(agents.NewRegistry(agents.NewPostgresRegistryRepository(app), az), runtimeVerifier(s.rts)).RuntimeRoutes,
+			tasks.NewHandler(tasks.NewService(tasks.NewPostgresRepository(app), az)).RuntimeRoutes(asAgent),
+			blockers.NewHandler(blockers.NewService(blockers.NewPostgresRepository(app), az)).RuntimeRoutes(asAgent),
+			decisions.NewHandler(decisions.NewService(decisions.NewPostgresRepository(app), az)).RuntimeRoutes(asAgent),
 			gw.Routes,
 		},
 	}))
 	t.Cleanup(s.srv.Close)
 
-	s.sweeper = deliveries.NewSweeper(pool, deliveries.SweepConfig{
+	s.sweeper = deliveries.NewSweeper(app, deliveries.SweepConfig{
 		Interval: time.Hour, AckTimeout: 30 * time.Second, MaxAttempts: 5, PendingTTL: 7 * 24 * time.Hour,
 	}, nil)
 
@@ -271,8 +295,10 @@ func newStackOn(t *testing.T, bus *natstest.Server, proxy *natstest.Proxy) *stac
 			}
 		}()
 	}
-	run("outbox-relay", outbox.NewRelay(pool, bus.Client, outbox.Config{}).Run)
-	s.router = deliveries.NewRouter(pool, nil, deliveries.WithExecutionStarter(executions.NewRouteStarter()))
+	if withRelay {
+		run("outbox-relay", outbox.NewRelay(app, bus.Client, outbox.Config{}).Run)
+	}
+	s.router = deliveries.NewRouter(app, nil, deliveries.WithExecutionStarter(executions.NewRouteStarter()))
 	s.startRouter(s.router.Handle)
 	t.Cleanup(workers.Wait)
 	return s
@@ -281,11 +307,17 @@ func newStackOn(t *testing.T, bus *natstest.Server, proxy *natstest.Proxy) *stac
 // startRouter runs the message router consumer until stopRouter. handle is
 // the router's Handle, optionally wrapped for fault injection.
 func (s *stack) startRouter(handle nats.Handler) {
+	s.startRouterWith(deliveries.ConsumerSpec(nil), handle)
+}
+
+// startRouterWith is startRouter on a given consumer spec, for tests that
+// shorten the ack wait.
+func (s *stack) startRouterWith(spec nats.ConsumerSpec, handle nats.Handler) {
 	ctx, cancel := context.WithCancel(s.t.Context())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		if err := s.bus.Client.Consume(ctx, deliveries.ConsumerSpec(nil), handle); err != nil && ctx.Err() == nil {
+		if err := s.bus.Client.Consume(ctx, spec, handle); err != nil && ctx.Err() == nil {
 			s.t.Errorf("message-router exited: %v", err)
 		}
 	}()
@@ -481,6 +513,9 @@ type runtimeClient struct {
 	// the inbox handles it.
 	OnDeliver func(contracts.MessageDeliver)
 
+	// serverURL, when set, is where the runtime dials instead of the API's own
+	// address: a cutProxy in front of it.
+	serverURL string
 	// approval is the runtime's local mode; empty means auto. Set it before
 	// the first connect.
 	approval runtimetest.Mode
@@ -570,40 +605,16 @@ func ptrTo[T any](v T) *T { return &v }
 func (c *runtimeClient) newClient() {
 	s := c.s
 	rtm, err := runtimetest.New(runtimetest.Options{
-		ServerURL: s.srv.URL,
-		Token: func(ctx context.Context) (string, error) {
-			tok, err := s.rts.Exchange(ctx, c.rt.RefreshCredential)
-			if err != nil {
-				return "", err
-			}
-			c.mu.Lock()
-			c.token = tok.Token
-			c.mu.Unlock()
-			return tok.Token, nil
-		},
-		Approval: c.approval,
-		Blocking: c.blocking,
+		ServerURL: c.baseURL(),
+		Token:     c.exchange,
+		Approval:  c.approval,
+		Blocking:  c.blocking,
 		Hello: contracts.RuntimeHello{
 			RuntimeVersion: "e2e",
 			ApprovalMode:   ptrTo(helloMode(c.approval)),
 			Agents:         []contracts.AnnouncedAgent{{Provider: "echo", Name: "echo"}},
 		},
-		Agents: func(ctx context.Context) ([]runtimetest.Agent, error) {
-			rows, err := s.pool.Query(ctx, `SELECT id FROM agents WHERE runtime_id = $1 AND provider = 'echo' AND name = 'echo'`, c.rt.RuntimeID)
-			if err != nil {
-				return nil, err
-			}
-			defer rows.Close()
-			var out []runtimetest.Agent
-			for rows.Next() {
-				var id uuid.UUID
-				if err := rows.Scan(&id); err != nil {
-					return nil, err
-				}
-				out = append(out, runtimetest.Agent{ID: id.String(), Provider: "echo", Name: "echo"})
-			}
-			return out, rows.Err()
-		},
+		Agents:    c.listAgents,
 		InboxPath: c.inboxFile(),
 		Observe:   c.observe,
 		Acked:     func(id string) { offer(c.acked, id) },
@@ -618,6 +629,88 @@ func (c *runtimeClient) newClient() {
 	c.decided = make(chan string, 32)
 	c.cancels = make(chan string, 32)
 	c.acked = make(chan string, 32)
+}
+
+func (c *runtimeClient) baseURL() string {
+	if c.serverURL != "" {
+		return c.serverURL
+	}
+	return c.s.srv.URL
+}
+
+// runtimeCall is a plain HTTP request to a runtime route. It closes its
+// connection so a cut never leaves a stale keep-alive socket behind.
+func (c *runtimeClient) runtimeCall(ctx context.Context, method, path string, body, out any, token string) error {
+	var rd io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		rd = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL()+path, rd)
+	if err != nil {
+		return err
+	}
+	req.Close = true
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s %s = %d: %s", method, path, resp.StatusCode, raw)
+	}
+	var env struct {
+		Data json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return err
+	}
+	return json.Unmarshal(env.Data, out)
+}
+
+// exchange trades the refresh credential for an access token on the real
+// POST /v1/runtime/token route.
+func (c *runtimeClient) exchange(ctx context.Context) (string, error) {
+	var out struct {
+		AccessToken string `json:"access_token"`
+	}
+	err := c.runtimeCall(ctx, http.MethodPost, "/v1/runtime/token", map[string]string{"refresh_credential": c.rt.RefreshCredential}, &out, "")
+	if err != nil {
+		return "", err
+	}
+	c.mu.Lock()
+	c.token = out.AccessToken
+	c.mu.Unlock()
+	return out.AccessToken, nil
+}
+
+// listAgents reads GET /v1/runtime/agents with a fresh runtime token.
+func (c *runtimeClient) listAgents(ctx context.Context) ([]runtimetest.Agent, error) {
+	tok, err := c.exchange(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var list []struct {
+		ID       string `json:"id"`
+		Provider string `json:"provider"`
+		Name     string `json:"name"`
+	}
+	if err := c.runtimeCall(ctx, http.MethodGet, "/v1/runtime/agents", nil, &list, tok); err != nil {
+		return nil, err
+	}
+	out := make([]runtimetest.Agent, len(list))
+	for i, a := range list {
+		out[i] = runtimetest.Agent{ID: a.ID, Provider: a.Provider, Name: a.Name}
+	}
+	return out, nil
 }
 
 func offer(ch chan string, v string) {

@@ -181,6 +181,8 @@ type Repository interface {
 	// change in the same transaction. An integration already revoked, or
 	// one that no longer exists, is a no-op.
 	MarkRevoked(ctx context.Context, id uuid.UUID) error
+	// MarkDegraded records a permanent outbound refusal with a fixed code.
+	MarkDegraded(ctx context.Context, id uuid.UUID, code string) error
 	// CreateMapping stores n and its audit entry. It returns
 	// ErrMappingExists when the external entity or the platform entity is
 	// already mapped by the integration, ErrConversationNotInWorkspace or

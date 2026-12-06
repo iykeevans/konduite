@@ -1,8 +1,10 @@
 package claudecode
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os/exec"
 	"reflect"
 	"strings"
@@ -65,7 +67,7 @@ func TestContract(t *testing.T) {
 
 func TestCapabilities(t *testing.T) {
 	a, _ := newFake()
-	want := adapters.Capabilities{SupportsCancel: true, SupportsStreaming: true}
+	want := adapters.Capabilities{SupportsCancel: true, SupportsStreaming: true, SupportsSessionList: true}
 	if got := a.Capabilities(); got != want {
 		t.Errorf("Capabilities() = %+v, want %+v", got, want)
 	}
@@ -308,5 +310,58 @@ func TestCancelInterruptsThenKills(t *testing.T) {
 				t.Errorf("interrupts, kills = %d, %d; want %d, %d", interrupts, kills, tt.wantInt, tt.wantKill)
 			}
 		})
+	}
+}
+
+func TestDefaultWorkDir(t *testing.T) {
+	tests := []struct {
+		name    string
+		def     string
+		inDir   string
+		wantDir string
+	}{
+		{"input wins", "/default", "/work/project", "/work/project"},
+		{"default fills empty input", "/default", "", "/default"},
+		{"neither set", "", "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a, r := newFake(resultOK)
+			a.WithWorkDir(tt.def)
+			in := input("m1")
+			in.WorkDir = tt.inDir
+			h, err := a.Start(context.Background(), in)
+			if err != nil {
+				t.Fatalf("Start() error = %v", err)
+			}
+			collect(t, h)
+			if r.dir != tt.wantDir {
+				t.Errorf("dir = %q, want %q", r.dir, tt.wantDir)
+			}
+		})
+	}
+}
+
+func TestLogsOmitContent(t *testing.T) {
+	var buf bytes.Buffer
+	a, _ := newFake(initLine, textLine, resultOK)
+	a.WithLogger(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	in := input("m-log")
+	in.Content = "SECRET-PROMPT"
+	h, err := a.Start(context.Background(), in)
+	if err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+	collect(t, h)
+	got := buf.String()
+	for _, want := range []string{"claudecode run started", "claudecode run finished", "m-log", "completed"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("log missing %q:\n%s", want, got)
+		}
+	}
+	for _, leak := range []string{"SECRET-PROMPT", "hi there"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("log leaks %q:\n%s", leak, got)
+		}
 	}
 }
