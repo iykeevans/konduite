@@ -43,6 +43,35 @@ validation, idempotency and authz are the user routes' own.
 `propose_decision` opens the decision and then adds each option in its own
 request. If an option fails, the error names the decision that now exists.
 
+## Logs and metrics
+
+Each tool call writes one log line to stderr (stdout is the protocol channel)
+with `tool`, `outcome`, `duration` and, for an API refusal, `status` and
+`code`. Arguments, results, ids and the token are never logged; the backend's
+error message is not logged either, since it can echo what the agent sent.
+`agenthub mcp` logs at the runtime's `log_level`.
+
+Metrics use the OpenTelemetry API (global meter provider by default, or
+`mcpserver.WithMeterProvider`):
+
+- `konduite.mcp.tool.calls` counter and `konduite.mcp.tool.duration` histogram
+  (seconds), both by `tool` and `outcome`: `ok`, `invalid` (refused before any
+  request), `refused` (backend 4xx) or `error` (5xx, transport, credential).
+- Arguments the SDK rejects against the tool schema never reach a handler and
+  are not counted.
+- The runtime installs no metrics exporter yet, so outside tests these are
+  no-ops until it does.
+
+## Tests
+
+`go test ./...` runs the tools against an in-memory transport and a recording
+HTTP server. `go test -tags integration ./...` also re-executes the test binary
+as a real stdio server process and drives it with the SDK's `CommandTransport`
+against a fake API (a stateful stand-in for the runtime routes). The fake
+checks the wire contract (bearer token, `X-Agent-ID`, paths, bodies,
+`Idempotency-Key`, error envelope) and relays a non-participant refusal. It
+does not run the real handlers or `authz.Can`; `backend/e2e` covers those.
+
 ## Use
 
 Log in once (`agenthub login`), then point the agent's MCP configuration at the
