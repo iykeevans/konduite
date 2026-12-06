@@ -230,6 +230,11 @@ func TestSet(t *testing.T) {
 		{key: "hold_ttl", value: "soon", wantErr: ErrInvalid},
 		{key: "hold_ttl", value: "-1h", wantErr: ErrInvalid},
 		{key: "hold_ttl", value: "0s", wantErr: ErrInvalid},
+		{key: "otlp_endpoint", value: "http://localhost:4318", check: func(c Config) bool { return c.OTLPEndpoint == "http://localhost:4318" }},
+		{key: "otlp_endpoint", value: "https://otel.example.com", check: func(c Config) bool { return c.OTLPEndpoint == "https://otel.example.com" }},
+		{key: "otlp_endpoint", value: "", check: func(c Config) bool { return c.OTLPEndpoint == "" }},
+		{key: "otlp_endpoint", value: "grpc://localhost:4317", wantErr: ErrInvalid},
+		{key: "otlp_endpoint", value: "http://ada:pw@localhost:4318", wantErr: ErrSecret}, //nolint:gosec // fake credential that Set must refuse
 	}
 	for _, tt := range tests {
 		t.Run(tt.key+"="+tt.value, func(t *testing.T) {
@@ -380,5 +385,14 @@ func TestSaveKeepsCustomAdapters(t *testing.T) {
 func TestHoldTTLDefaultsToAWeek(t *testing.T) {
 	if got := Default().HoldTTLDuration(); got != 7*24*time.Hour {
 		t.Fatalf("default hold ttl = %s, want 168h", got)
+	}
+}
+
+func TestOTLPEndpointIsOffByDefaultAndListed(t *testing.T) {
+	if got := Default().OTLPEndpoint; got != "" {
+		t.Errorf("Default().OTLPEndpoint = %q, want empty so metrics stay off", got)
+	}
+	if !strings.Contains(Keys, "otlp_endpoint") {
+		t.Errorf("Keys = %q, want it to list otlp_endpoint", Keys)
 	}
 }

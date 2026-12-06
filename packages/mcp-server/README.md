@@ -59,8 +59,8 @@ Metrics use the OpenTelemetry API (global meter provider by default, or
   request), `refused` (backend 4xx) or `error` (5xx, transport, credential).
 - Arguments the SDK rejects against the tool schema never reach a handler and
   are not counted.
-- The runtime installs no metrics exporter yet, so outside tests these are
-  no-ops until it does.
+- `agenthub mcp` exports these over OTLP/HTTP when `otlp_endpoint` is set in
+  the runtime config; without it they are no-ops.
 
 ## Tests
 

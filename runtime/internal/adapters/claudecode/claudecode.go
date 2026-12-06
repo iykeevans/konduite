@@ -17,7 +17,10 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/metric"
+
 	"github.com/iykeevans/konduite/runtime/internal/adapters"
+	"github.com/iykeevans/konduite/runtime/internal/adapters/runmetrics"
 )
 
 // Provider is the name announced in runtime.hello.
@@ -65,6 +68,10 @@ type Adapter struct {
 	workDir string
 	log     *slog.Logger
 	store   sessionStore
+
+	mp          metric.MeterProvider
+	metricsOnce sync.Once
+	metrics     *runmetrics.Metrics
 }
 
 // New returns an adapter that drives the CLI through r.
@@ -85,6 +92,21 @@ func (a *Adapter) WithLogger(l *slog.Logger) *Adapter {
 		a.log = l
 	}
 	return a
+}
+
+// WithMeterProvider sets where execution metrics go. The default is the global
+// provider, read when the first run starts so one installed after New still
+// applies. Metrics carry only a bounded outcome, never ids or text.
+func (a *Adapter) WithMeterProvider(mp metric.MeterProvider) *Adapter {
+	if mp != nil {
+		a.mp = mp
+	}
+	return a
+}
+
+func (a *Adapter) observe(outcome string, elapsed time.Duration) {
+	a.metricsOnce.Do(func() { a.metrics = runmetrics.New(a.mp, Provider) })
+	a.metrics.Observe(outcome, elapsed)
 }
 
 // NewSystem returns an adapter that runs the claude binary from PATH.
@@ -135,6 +157,17 @@ func (a *Adapter) Start(ctx context.Context, in adapters.AgentInput) (adapters.E
 	if strings.HasPrefix(in.SessionID, "-") {
 		return nil, ErrInvalidSessionID
 	}
+	began := time.Now()
+	h, err := a.launch(ctx, in, began)
+	if err != nil {
+		a.observe(runmetrics.StartFailed, time.Since(began))
+		a.log.Warn("claudecode run not started", "message_id", in.MessageID, "delivery_id", in.DeliveryID, "error", err)
+		return nil, err
+	}
+	return h, nil
+}
+
+func (a *Adapter) launch(ctx context.Context, in adapters.AgentInput, began time.Time) (adapters.ExecutionHandle, error) {
 	path, err := a.runner.LookPath(Binary)
 	if err != nil {
 		return nil, fmt.Errorf("claudecode: look up %s: %w", Binary, err)
@@ -167,7 +200,7 @@ func (a *Adapter) Start(ctx context.Context, in adapters.AgentInput) (adapters.E
 		}
 	}
 	a.log.Info("claudecode run started", "execution_id", id, "message_id", in.MessageID, "delivery_id", in.DeliveryID, "resume", in.SessionID != "")
-	go a.run(ctx, proc, h, reader, pre, done, in.MessageID, in.DeliveryID)
+	go a.run(ctx, proc, h, reader, pre, done, in.MessageID, in.DeliveryID, began)
 	return h, nil
 }
 
@@ -203,13 +236,14 @@ func peekFirst(ctx context.Context, p Process, r *bufio.Reader, done chan struct
 	}
 }
 
-func (a *Adapter) run(ctx context.Context, p Process, h *handle, reader *bufio.Reader, pre [][]byte, done chan struct{}, msgID, deliveryID string) {
+func (a *Adapter) run(ctx context.Context, p Process, h *handle, reader *bufio.Reader, pre [][]byte, done chan struct{}, msgID, deliveryID string, began time.Time) {
 	r := &execution{h: h, msgID: msgID, ctxErr: ctx.Err}
 	defer close(h.events)
-	began := time.Now()
 	defer func() {
+		elapsed := time.Since(began)
+		a.observe(string(r.outcome), elapsed)
 		a.log.Info("claudecode run finished", "execution_id", h.id, "message_id", msgID, "delivery_id", deliveryID,
-			"outcome", string(r.outcome), "events", r.seq, "duration", time.Since(began))
+			"outcome", string(r.outcome), "events", r.seq, "duration", elapsed)
 	}()
 
 	r.send(adapters.EventStarted, "", nil)

@@ -40,6 +40,9 @@ type Config struct {
 	// runtime drops it, as a Go duration such as "72h". Empty means 7 days, the
 	// server's pending-delivery TTL.
 	HoldTTL string `yaml:"hold_ttl,omitempty"`
+	// OTLPEndpoint is the base URL of an OTLP/HTTP collector, such as
+	// http://localhost:4318. Empty means the runtime exports no metrics.
+	OTLPEndpoint string `yaml:"otlp_endpoint,omitempty"`
 	// Adapters registers third-party agents that run as child processes.
 	Adapters []CustomAdapter `yaml:"adapters,omitempty"`
 }
@@ -64,7 +67,7 @@ type CustomCapabilities struct {
 }
 
 // Keys lists the settings Set accepts.
-const Keys = "server_url, runtime_id, workspace_id, log_level, supabase_url, supabase_publishable_key, auth_provider, approval_mode, hold_ttl"
+const Keys = "server_url, runtime_id, workspace_id, log_level, supabase_url, supabase_publishable_key, auth_provider, approval_mode, hold_ttl, otlp_endpoint"
 
 // DefaultHoldTTL is how long a held run waits when hold_ttl is not set.
 const DefaultHoldTTL = 7 * 24 * time.Hour
@@ -216,6 +219,8 @@ func (c *Config) Set(key, value string) error {
 		next.ApprovalMode = value
 	case "hold_ttl":
 		next.HoldTTL = value
+	case "otlp_endpoint":
+		next.OTLPEndpoint = value
 	default:
 		return fmt.Errorf("%w %q (known: %s)", ErrUnknownKey, key, Keys)
 	}
@@ -239,6 +244,11 @@ func (c Config) Validate() error {
 	}
 	if c.SupabaseURL != "" {
 		if err := validateURL("supabase_url", c.SupabaseURL); err != nil {
+			return err
+		}
+	}
+	if c.OTLPEndpoint != "" {
+		if err := validateURL("otlp_endpoint", c.OTLPEndpoint); err != nil {
 			return err
 		}
 	}

@@ -11,7 +11,7 @@ AI coding agents (Claude Code, Codex, Cursor, custom) run on developers' own mac
 ## Decision
 
 - Each developer runs `agenthub`, a Go CLI built with cobra from the `runtime/` module.
-- Configuration lives at `~/.config/agenthub/config.yaml` and never contains plaintext secrets.
+- Configuration lives at `~/.config/agenthub/config.yaml` and never contains plaintext secrets. The optional `otlp_endpoint` (an http(s) base URL, no credentials) turns on OTLP/HTTP metrics export; it is empty by default.
 - Credentials are stored in the OS keychain. `agenthub login` and `agenthub logout` manage them, and logout also revokes the runtime credential.
 - Local durable state (the runtime id, processed event and message ids) is kept in a bbolt file, so dedupe survives restarts (ADR-006).
 - A runtime has its own identity, separate from the user's. It registers with a user token and receives a refresh credential, which the server stores hashed. It exchanges that credential for short-lived access tokens (planned in SEC-004: 15 minutes, Ed25519-signed, carrying the runtime, workspace and owner ids).

@@ -19,10 +19,10 @@ import (
 	"unicode/utf8"
 
 	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/iykeevans/konduite/runtime/internal/adapters"
+	"github.com/iykeevans/konduite/runtime/internal/adapters/runmetrics"
 )
 
 // Provider is the name the Codex adapter announces in runtime.hello.
@@ -62,7 +62,7 @@ type Runner interface {
 type Adapter struct {
 	runner  Runner
 	log     *slog.Logger
-	metrics *metrics
+	metrics *runmetrics.Metrics
 }
 
 // New returns a Codex adapter that starts processes with runner.
@@ -71,7 +71,7 @@ func New(runner Runner, opts ...Option) *Adapter {
 	for _, opt := range opts {
 		opt(&o)
 	}
-	return &Adapter{runner: runner, log: o.log, metrics: newMetrics(o.meterProvider)}
+	return &Adapter{runner: runner, log: o.log, metrics: runmetrics.New(o.meterProvider, Provider)}
 }
 
 // NewExec returns a Codex adapter that runs the codex binary from PATH.
@@ -104,33 +104,6 @@ func WithMeterProvider(mp metric.MeterProvider) Option {
 			o.meterProvider = mp
 		}
 	}
-}
-
-const meterName = "github.com/iykeevans/konduite/runtime/internal/adapters/codex"
-
-const outcomeStartFailed = "start_failed"
-
-// metrics carry only a bounded outcome: message and session ids would make
-// every series unbounded.
-type metrics struct {
-	executions metric.Int64Counter
-	duration   metric.Float64Histogram
-}
-
-func newMetrics(mp metric.MeterProvider) *metrics {
-	m := mp.Meter(meterName)
-	executions, _ := m.Int64Counter("konduite.runtime.codex.executions",
-		metric.WithDescription("Codex executions that ended, by outcome."))
-	duration, _ := m.Float64Histogram("konduite.runtime.codex.execution.duration",
-		metric.WithDescription("Seconds from start to the terminal event of a Codex execution, by outcome."),
-		metric.WithUnit("s"))
-	return &metrics{executions: executions, duration: duration}
-}
-
-func (m *metrics) observe(outcome string, elapsed time.Duration) {
-	attrs := metric.WithAttributes(attribute.String("outcome", outcome))
-	m.executions.Add(context.Background(), 1, attrs)
-	m.duration.Record(context.Background(), elapsed.Seconds(), attrs)
 }
 
 // Provider returns "codex".
@@ -180,7 +153,7 @@ func (a *Adapter) Start(ctx context.Context, in adapters.AgentInput) (adapters.E
 	began := time.Now()
 	p, err := a.runner.Run(ctx, Spec{Name: binary, Args: buildArgs(in), Dir: in.WorkDir})
 	if err != nil {
-		a.metrics.observe(outcomeStartFailed, time.Since(began))
+		a.metrics.Observe(runmetrics.StartFailed, time.Since(began))
 		a.log.Warn("codex execution not started", "message_id", in.MessageID, "error", err)
 		return nil, err
 	}
@@ -279,19 +252,19 @@ func (h *handle) run(ctx context.Context, p Process) {
 	elapsed := time.Since(h.began)
 	switch {
 	case ctx.Err() != nil:
-		h.finished("canceled", elapsed)
+		h.finished(runmetrics.Canceled, elapsed)
 		emit(adapters.EventCanceled, "", ctx.Err())
 	case failed || scanErr != nil || waitErr != nil:
-		h.finished("failed", elapsed)
+		h.finished(runmetrics.Failed, elapsed)
 		emit(adapters.EventFailed, "", errExecutionFailed)
 	default:
-		h.finished("completed", elapsed)
+		h.finished(runmetrics.Completed, elapsed)
 		emit(adapters.EventCompleted, "", nil)
 	}
 }
 
 func (h *handle) finished(outcome string, elapsed time.Duration) {
-	h.adapter.metrics.observe(outcome, elapsed)
+	h.adapter.metrics.Observe(outcome, elapsed)
 	h.adapter.log.Info("codex execution finished", "execution_id", h.id, "message_id", h.messageID, "outcome", outcome, "duration", elapsed)
 }
 
