@@ -92,9 +92,9 @@ func (r postgresRepository) List(ctx context.Context, projectID uuid.UUID, statu
 	return out, nil
 }
 
-func (r postgresRepository) Transition(ctx context.Context, t Transition) (Request, error) {
+func (r postgresRepository) Transition(ctx context.Context, t Transition) (Request, bool, error) {
 	var out Request
-	expired := false
+	expired, applied := false, false
 	err := db.WithTx(ctx, r.pool, func(ctx context.Context, tx pgx.Tx) error {
 		q := store.New(tx)
 		row, err := q.LockApprovalRequest(ctx, t.ID)
@@ -116,18 +116,19 @@ func (r postgresRepository) Transition(ctx context.Context, t Transition) (Reque
 		if !t.Now.Before(cur.ExpiresAt) {
 			// The expiry is recorded and committed; the caller gets ErrExpired
 			// after the transaction, so the write is not rolled back.
-			expired = true
+			expired, applied = true, true
 			return settleRow(ctx, q, &out, cur, StatusExpired, Actor{Type: auditlog.ActorSystem})
 		}
+		applied = true
 		return settleRow(ctx, q, &out, cur, t.To, t.Actor)
 	})
 	if err != nil {
-		return Request{}, translate(err)
+		return Request{}, false, translate(err)
 	}
 	if expired {
-		return out, ErrExpired
+		return out, true, ErrExpired
 	}
-	return out, nil
+	return out, applied, nil
 }
 
 // settleRow stores the new status, then writes its audit row and its

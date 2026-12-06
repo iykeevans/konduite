@@ -88,10 +88,10 @@ type Repository interface {
 	// only unexpired requests, expired also matches pending past their expiry.
 	List(ctx context.Context, projectID uuid.UUID, status Status, limit int, now time.Time) ([]Request, error)
 	// Transition applies t under a row lock. A request already in t is
-	// returned unchanged with no writes. A pending request past its expiry is
-	// moved to expired and that commits, then ErrExpired is returned. Other
-	// statuses give ErrNotPending.
-	Transition(ctx context.Context, t Transition) (Request, error)
+	// returned unchanged with no writes and changed false. A pending request
+	// past its expiry is moved to expired and that commits (changed true),
+	// then ErrExpired is returned. Other statuses give ErrNotPending.
+	Transition(ctx context.Context, t Transition) (r Request, changed bool, err error)
 }
 
 // Authorizer is the part of *authz.Authorizer the service uses.

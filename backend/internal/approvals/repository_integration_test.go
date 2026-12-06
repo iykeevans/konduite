@@ -94,16 +94,16 @@ func TestPostgresApprovalLifecycleWritesAuditAndEvents(t *testing.T) {
 		t.Fatalf("created = %+v, want pending with payload", r)
 	}
 
-	decided, err := repo.Transition(t.Context(), approvals.Transition{
+	decided, changed, err := repo.Transition(t.Context(), approvals.Transition{
 		ID: r.ID, To: approvals.StatusApproved, Actor: approvals.Actor{Type: "user", ID: owner}, Now: now,
 	})
-	if err != nil || decided.Status != approvals.StatusApproved || decided.DecidedBy == nil || *decided.DecidedBy != owner {
+	if err != nil || !changed || decided.Status != approvals.StatusApproved || decided.DecidedBy == nil || *decided.DecidedBy != owner {
 		t.Fatalf("Transition(approve) = %+v, %v; want approved by owner", decided, err)
 	}
-	if _, err := repo.Transition(t.Context(), approvals.Transition{
+	if _, changed, err := repo.Transition(t.Context(), approvals.Transition{
 		ID: r.ID, To: approvals.StatusApproved, Actor: approvals.Actor{Type: "user", ID: owner}, Now: now,
-	}); err != nil {
-		t.Fatalf("repeated approve error = %v, want none", err)
+	}); err != nil || changed {
+		t.Fatalf("repeated approve = changed %v, error %v; want unchanged and no error", changed, err)
 	}
 
 	if got := auditActions(t, pool, r.ID); !slices.Equal(got, []string{"approval.requested", "approval.granted"}) {
@@ -128,7 +128,7 @@ func TestPostgresExpiryIsCommittedBeforeTheDecisionFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = repo.Transition(t.Context(), approvals.Transition{
+	_, _, err = repo.Transition(t.Context(), approvals.Transition{
 		ID: r.ID, To: approvals.StatusApproved, Actor: approvals.Actor{Type: "user", ID: uuid.New()}, Now: now,
 	})
 	if !errors.Is(err, approvals.ErrExpired) {
