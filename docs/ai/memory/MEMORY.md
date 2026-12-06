@@ -33,7 +33,7 @@ Read this index at task startup, then load the notes relevant to the work. Proje
 - [Agent discovery](agent-discovery.md) — startup Detect under a 5 s budget, only installed valid providers in runtime.hello, name = provider, local paths never announced.
 - [Approvals follow-up](approvals-followup.md) — the router creates the run row with each agent delivery, runtime execution.status reports and their ack, hold expiry, when a decision stops resending; COL-005 generic approvals still open.
 - [Runtime presence](runtime-presence.md) — online/offline from connect, heartbeat, close and sweep; a replaced connection stays online; a heartbeat can revive an offline runtime.
-- [Claude Code adapter](claude-code-adapter.md) — claude -p stream-json, prompt on stdin, output and terminal mapping, SIGINT then kill on cancel, capabilities cancel+streaming only; stream shape not yet live-verified.
+- [Claude Code adapter](claude-code-adapter.md) — claude -p stream-json, prompt on stdin, output and terminal mapping, SIGINT then kill on cancel, capabilities cancel+streaming only; stream shape live-verified on 2.1.337; registered in agenthub start; empty WorkDir falls back to start's cwd; token-spending real-CLI tests gated by KONDUITE_CLAUDE_INTEGRATION=1.
 - [Adapter interface](adapter-interface.md) — AgentAdapter contract: Start/handle/events, cancel by context, resume in Start, shared adaptertest suite.
 - [Agent sessions](agent-sessions.md) — runtime.session.* frames, upsert rules, nothing on the bus, read routes, session discovery on connect (ADP-004).
 - [Codex adapter](codex-adapter.md) — codex exec --json per message, read-only sandbox pinned, prompt after `--`, resume by session id, fake-runner seam; live CLI flags unverified.

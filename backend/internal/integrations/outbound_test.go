@@ -110,7 +110,13 @@ func (f *fakeOutboundStore) RecordAttempt(_ context.Context, id uuid.UUID, code 
 }
 
 type fakeTokens struct {
-	stored map[uuid.UUID]Stored
+	stored   map[uuid.UUID]Stored
+	degraded map[uuid.UUID]string
+}
+
+func (f fakeTokens) MarkDegraded(_ context.Context, id uuid.UUID, code string) error {
+	f.degraded[id] = code
+	return nil
 }
 
 func (f fakeTokens) MarkRevoked(_ context.Context, id uuid.UUID) error {
@@ -184,7 +190,7 @@ func newOutboundFixture(t *testing.T, msg OutboundMessage, token string) outboun
 	f := outboundFixture{
 		t: t, ws: ws, integ: integ, conv: uuid.New(), msgID: uuid.New(), cipher: c,
 		poster: &chatRecorder{},
-		tokens: fakeTokens{stored: map[uuid.UUID]Stored{integ: {
+		tokens: fakeTokens{degraded: map[uuid.UUID]string{}, stored: map[uuid.UUID]Stored{integ: {
 			Integration:     Integration{ID: integ, WorkspaceID: ws, ExternalID: "T1"},
 			TokenCiphertext: sealed,
 		}}},
@@ -522,5 +528,34 @@ func TestOutboundRateLimitOnOneDestinationStillDeliversTheRest(t *testing.T) {
 	}
 	if len(f.store.sent) != 1 {
 		t.Errorf("sent %v, want the unthrottled workspace delivered", f.store.sent)
+	}
+}
+
+func TestOutboundPermanentRefusalDegradesTheIntegration(t *testing.T) {
+	for _, code := range []string{"channel_not_found", "not_in_channel", "is_archived", "missing_scope"} {
+		t.Run(code, func(t *testing.T) {
+			f := newOutboundFixture(t, OutboundMessage{Type: "text", Content: "hi", Metadata: []byte(`{}`)}, "xoxb-token")
+			f.poster.errs = []error{&SlackAPIError{Code: code}}
+			err := f.handler().Handle(t.Context(), messageCreatedDelivery(t, f.msgID))
+			if !nats.IsPermanent(err) {
+				t.Fatalf("Handle() = %v, want permanent", err)
+			}
+			if got := f.tokens.degraded[f.integ]; got != ErrCodeSendRefused {
+				t.Errorf("degraded code = %q, want %q", got, ErrCodeSendRefused)
+			}
+		})
+	}
+}
+
+func TestOutboundMessageSpecificRefusalDoesNotDegrade(t *testing.T) {
+	for _, code := range []string{"msg_too_long", "no_text"} {
+		t.Run(code, func(t *testing.T) {
+			f := newOutboundFixture(t, OutboundMessage{Type: "text", Content: "hi", Metadata: []byte(`{}`)}, "xoxb-token")
+			f.poster.errs = []error{&SlackAPIError{Code: code}}
+			_ = f.handler().Handle(t.Context(), messageCreatedDelivery(t, f.msgID))
+			if len(f.tokens.degraded) != 0 {
+				t.Errorf("degraded = %v, want none", f.tokens.degraded)
+			}
+		})
 	}
 }
