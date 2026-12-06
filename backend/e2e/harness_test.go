@@ -129,8 +129,23 @@ func newStack(t *testing.T) *stack {
 // link between the stack and the bus.
 func newStackOn(t *testing.T, bus *natstest.Server, proxy *natstest.Proxy) *stack {
 	t.Helper()
+	return newStackWith(t, bus, proxy, nil, true)
+}
+
+// newStackWith is newStackOn with an optional database behind a fault proxy.
+// The code under test uses faulty.App; s.pool and the runtimes' lookups use
+// faulty.Direct, so assertions work while the link is cut. withRelay false
+// leaves the outbox relay to the test.
+func newStackWith(t *testing.T, bus *natstest.Server, proxy *natstest.Proxy, faulty *dbtest.Faulty, withRelay bool) *stack {
+	t.Helper()
 	ctx := t.Context()
-	pool := dbtest.New(t)
+	var pool, app *pgxpool.Pool
+	if faulty != nil {
+		pool, app = faulty.Direct, faulty.App
+	} else {
+		pool = dbtest.New(t)
+		app = pool
+	}
 	if err := bus.Client.EnsureStreams(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -172,34 +187,34 @@ func newStackOn(t *testing.T, bus *natstest.Server, proxy *natstest.Proxy) *stac
 		}
 	}
 
-	s.rts = runtimes.NewService(runtimes.NewPostgresRepository(pool), az, key)
-	conversationService := conversations.NewService(conversations.NewPostgresRepository(pool), az)
-	pusher := connectedPusher{Pusher: deliveries.NewPusher(pool, nil), connected: s.connected}
+	s.rts = runtimes.NewService(runtimes.NewPostgresRepository(app), az, key)
+	conversationService := conversations.NewService(conversations.NewPostgresRepository(app), az)
+	pusher := connectedPusher{Pusher: deliveries.NewPusher(app, nil), connected: s.connected}
 	mux := gateway.NewMux()
-	mux.Handle(deliveries.FrameEventAck, deliveries.NewAcknowledger(pool).HandleEventAck)
-	executionService := executions.NewService(executions.NewPostgresRepository(pool), conversationService, messages.NewPostgresRepository(pool), az)
+	mux.Handle(deliveries.FrameEventAck, deliveries.NewAcknowledger(app).HandleEventAck)
+	executionService := executions.NewService(executions.NewPostgresRepository(app), conversationService, messages.NewPostgresRepository(app), az)
 	mux.Handle(executions.FrameStatus, executionService.HandleStatus)
-	acknowledger := deliveries.NewAcknowledger(pool)
+	acknowledger := deliveries.NewAcknowledger(app)
 	mux.Handle(deliveries.FrameReconcile, func(ctx context.Context, c *gateway.Conn, f contracts.Frame) error {
 		if err := acknowledger.HandleReconcile(ctx, c, f); err != nil {
 			return err
 		}
 		return executionService.HandleReconcile(ctx, c, f)
 	})
-	presenceService := presence.NewService(pool, presence.DefaultTimeout)
+	presenceService := presence.NewService(app, presence.DefaultTimeout)
 	mux.Handle(presence.FrameHeartbeat, presenceService.HandleHeartbeat)
 	gw := gateway.New(gateway.Config{
 		Deliverer:   pusher,
 		Receiver:    mux,
 		Presence:    presenceService,
 		Verify:      func(token string) (runtimes.Claims, error) { return runtimes.VerifyAccessToken(pub, token) },
-		Agents:      agents.NewService(agents.NewPostgresRepository(pool)),
+		Agents:      agents.NewService(agents.NewPostgresRepository(app)),
 		Subscriber:  bus.Client,
 		Credentials: s.rts,
 	})
 	t.Cleanup(func() { _ = gw.Shutdown(context.Background()) })
 
-	messageHandler := messages.NewHandler(messages.NewService(messages.NewPostgresRepository(pool), conversationService))
+	messageHandler := messages.NewHandler(messages.NewService(messages.NewPostgresRepository(app), conversationService))
 	asAgent := runtimeauth.Middleware(s.rts.VerifyActive, runtimeauth.StoreAgents(q))
 	s.srv = httptest.NewServer(api.NewRouter(api.Deps{
 		Authenticate: auth.Middleware(tokenVerifier{"alice": s.alice, "bob": s.bob}),
@@ -210,15 +225,15 @@ func newStackOn(t *testing.T, bus *natstest.Server, proxy *natstest.Proxy) *stac
 		},
 		PublicRoutes: []func(chi.Router){
 			runtimes.NewHandler(s.rts).TokenRoutes, messageHandler.RuntimeRoutes(asAgent),
-			tasks.NewHandler(tasks.NewService(tasks.NewPostgresRepository(pool), az)).RuntimeRoutes(asAgent),
-			blockers.NewHandler(blockers.NewService(blockers.NewPostgresRepository(pool), az)).RuntimeRoutes(asAgent),
-			decisions.NewHandler(decisions.NewService(decisions.NewPostgresRepository(pool), az)).RuntimeRoutes(asAgent),
+			tasks.NewHandler(tasks.NewService(tasks.NewPostgresRepository(app), az)).RuntimeRoutes(asAgent),
+			blockers.NewHandler(blockers.NewService(blockers.NewPostgresRepository(app), az)).RuntimeRoutes(asAgent),
+			decisions.NewHandler(decisions.NewService(decisions.NewPostgresRepository(app), az)).RuntimeRoutes(asAgent),
 			gw.Routes,
 		},
 	}))
 	t.Cleanup(s.srv.Close)
 
-	s.sweeper = deliveries.NewSweeper(pool, deliveries.SweepConfig{
+	s.sweeper = deliveries.NewSweeper(app, deliveries.SweepConfig{
 		Interval: time.Hour, AckTimeout: 30 * time.Second, MaxAttempts: 5, PendingTTL: 7 * 24 * time.Hour,
 	}, nil)
 
@@ -271,8 +286,10 @@ func newStackOn(t *testing.T, bus *natstest.Server, proxy *natstest.Proxy) *stac
 			}
 		}()
 	}
-	run("outbox-relay", outbox.NewRelay(pool, bus.Client, outbox.Config{}).Run)
-	s.router = deliveries.NewRouter(pool, nil, deliveries.WithExecutionStarter(executions.NewRouteStarter()))
+	if withRelay {
+		run("outbox-relay", outbox.NewRelay(app, bus.Client, outbox.Config{}).Run)
+	}
+	s.router = deliveries.NewRouter(app, nil, deliveries.WithExecutionStarter(executions.NewRouteStarter()))
 	s.startRouter(s.router.Handle)
 	t.Cleanup(workers.Wait)
 	return s
