@@ -75,6 +75,7 @@ func deliverFrame(t *testing.T) contracts.Frame {
 }
 
 func TestStartAcksAPushedFrameAndShutsDownCleanly(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
 	e := newLoginEnv(t)
 	e.login(t)
 	push := deliverFrame(t)
@@ -132,7 +133,12 @@ func TestStartAcksAPushedFrameAndShutsDownCleanly(t *testing.T) {
 
 	select {
 	case h := <-hello:
-		if h.RuntimeVersion != "1.2.3" || len(h.Agents) != 1 || h.Agents[0].Provider != "echo" || h.Agents[0].Name != "echo" {
+		// claude_code is announced only when claude is installed on the host.
+		okAgents := len(h.Agents) >= 1 && len(h.Agents) <= 2 && h.Agents[0].Provider == "echo" && h.Agents[0].Name == "echo"
+		if len(h.Agents) == 2 && h.Agents[1].Provider != "claude_code" {
+			okAgents = false
+		}
+		if h.RuntimeVersion != "1.2.3" || !okAgents {
 			t.Errorf("hello = %+v, want the version and the built-in echo agent", h)
 		}
 	case <-time.After(startWait):
@@ -336,5 +342,61 @@ func TestStartWithARevokedCredentialAsksForLogin(t *testing.T) {
 	err := finished(t, done)
 	if err == nil || !strings.Contains(err.Error(), "agenthub login") {
 		t.Errorf("start err = %v, want it to ask for agenthub login", err)
+	}
+}
+
+func TestStartAnnouncesCodexWhenInstalled(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if err := os.Symlink(self, filepath.Join(bin, "codex")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	e := newLoginEnv(t)
+	e.login(t)
+	hello := make(chan contracts.RuntimeHello, 1)
+	e.srv.HandleFunc("GET "+connection.Path, func(w http.ResponseWriter, r *http.Request) {
+		ws, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = ws.CloseNow() }()
+		_, raw, err := ws.Read(r.Context())
+		if err != nil {
+			return
+		}
+		f, err := validate.Frame(raw)
+		if err != nil {
+			return
+		}
+		var h contracts.RuntimeHello
+		_ = json.Unmarshal(f.Data, &h)
+		hello <- h
+		_, _, _ = ws.Read(r.Context())
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	out, done := e.start(ctx, t.TempDir())
+
+	select {
+	case h := <-hello:
+		var got *contracts.AnnouncedAgent
+		for i := range h.Agents {
+			if h.Agents[i].Provider == "codex" {
+				got = &h.Agents[i]
+			}
+		}
+		if got == nil {
+			t.Fatalf("hello agents = %+v, want a codex agent", h.Agents)
+		}
+	case <-time.After(startWait):
+		t.Fatalf("no hello\n%s", out)
+	}
+	cancel()
+	if err := finished(t, done); err != nil {
+		t.Fatalf("start: %v\n%s", err, out)
 	}
 }
