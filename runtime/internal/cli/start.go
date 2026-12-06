@@ -11,6 +11,7 @@ import (
 
 	"github.com/iykeevans/konduite/packages/contracts"
 	"github.com/iykeevans/konduite/runtime/internal/adapters"
+	"github.com/iykeevans/konduite/runtime/internal/adapters/claudecode"
 	"github.com/iykeevans/konduite/runtime/internal/adapters/echo"
 	"github.com/iykeevans/konduite/runtime/internal/agentmap"
 	"github.com/iykeevans/konduite/runtime/internal/auth"
@@ -69,6 +70,9 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 			}
 			adapterMap := map[execution.Key]adapters.AgentAdapter{{Provider: echo.Provider}: echoAdapter}
 			detectors := []discovery.Detector{echoAdapter}
+			claudeAdapter := newClaudeCodeAdapter(log)
+			adapterMap[execution.Key{Provider: claudecode.Provider}] = claudeAdapter
+			detectors = append(detectors, claudeAdapter)
 			for _, a := range custom {
 				adapterMap[execution.Key{Provider: a.Provider()}] = a
 				detectors = append(detectors, a)
