@@ -30,3 +30,4 @@ Read this index at task startup, then load the notes relevant to the work. Proje
 - [Audit logs](audit-logs.md) — audit.Write, allowed metadata, append-only trigger, owner/admin read API.
 - [Delivery sweeper](delivery-sweeper.md) — worker retries unacked deliveries and fails stale ones: attempts, TTL, late-ack revival.
 - [Runtime reconnection](runtime-reconnection.md) — agenthub start supervisor, backoff, which close codes stop it.
+- [Execution approval policy](execution-approval-policy.md) — stricter-of modes, owner/admin approve, CLI acts as registering user, queued runs keep creation-time authorization.
