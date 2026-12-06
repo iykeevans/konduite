@@ -65,7 +65,7 @@ func TestContract(t *testing.T) {
 
 func TestCapabilities(t *testing.T) {
 	a, _ := newFake()
-	want := adapters.Capabilities{SupportsCancel: true, SupportsStreaming: true}
+	want := adapters.Capabilities{SupportsCancel: true, SupportsStreaming: true, SupportsSessionList: true}
 	if got := a.Capabilities(); got != want {
 		t.Errorf("Capabilities() = %+v, want %+v", got, want)
 	}

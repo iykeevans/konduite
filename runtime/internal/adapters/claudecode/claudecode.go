@@ -53,6 +53,7 @@ type Runner interface {
 type Adapter struct {
 	runner Runner
 	grace  time.Duration
+	store  sessionStore
 }
 
 // New returns an adapter that drives the CLI through r.
@@ -68,10 +69,10 @@ func NewSystem() *Adapter {
 // Provider returns "claude_code".
 func (a *Adapter) Provider() string { return Provider }
 
-// Capabilities declares cancel and streaming. Resume and session listing are
-// not implemented, so they are not declared.
+// Capabilities declares cancel, streaming and session listing. Resume is not
+// implemented, so it is not declared.
 func (a *Adapter) Capabilities() adapters.Capabilities {
-	return adapters.Capabilities{SupportsCancel: true, SupportsStreaming: true}
+	return adapters.Capabilities{SupportsCancel: true, SupportsStreaming: true, SupportsSessionList: true}
 }
 
 // Detect reports the CLI as installed when claude is on PATH and runs
