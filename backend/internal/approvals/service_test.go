@@ -40,7 +40,7 @@ func (f *fakeRepo) Create(_ context.Context, n NewRequest) (Request, error) {
 	r := Request{
 		ID: uuid.New(), WorkspaceID: n.WorkspaceID, ProjectID: n.ProjectID, Kind: n.Kind,
 		Status: StatusPending, Payload: n.Payload, RequestedByType: n.Requester.Type,
-		RequestedByID: n.Requester.ID, ExpiresAt: n.ExpiresAt,
+		RequestedByID: n.Requester.ID, ExpiresAt: n.ExpiresAt, CreatedAt: n.ExpiresAt.Add(-TTL),
 	}
 	f.rows[r.ID] = &r
 	return r, nil
@@ -79,28 +79,32 @@ func (f *fakeRepo) List(_ context.Context, projectID uuid.UUID, status Status, l
 	return out, nil
 }
 
-func (f *fakeRepo) Transition(_ context.Context, t Transition) (Request, error) {
+func (f *fakeRepo) Transition(_ context.Context, t Transition) (Request, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	r, ok := f.rows[t.ID]
 	if !ok {
-		return Request{}, ErrNotFound
+		return Request{}, false, ErrNotFound
 	}
 	changed, err := Settle(r.Status, t.To)
 	if err != nil {
-		return Request{}, err
+		return Request{}, false, err
 	}
 	if !changed {
-		return *r, nil
+		return *r, false, nil
 	}
 	if !t.Now.Before(r.ExpiresAt) {
 		r.Status = StatusExpired
-		return *r, ErrExpired
+		decidedAt := t.Now
+		r.DecidedAt = &decidedAt
+		return *r, true, ErrExpired
 	}
 	r.Status = t.To
 	actor := t.Actor.ID
 	r.DecidedBy = &actor
-	return *r, nil
+	decidedAt := t.Now
+	r.DecidedAt = &decidedAt
+	return *r, true, nil
 }
 
 // fakeAuthz answers each check with the rule for its principal, action and
@@ -127,7 +131,7 @@ type harness struct {
 	agent     auth.Principal
 }
 
-func newHarness(t *testing.T) *harness {
+func newHarness(t *testing.T, opts ...Option) *harness {
 	t.Helper()
 	h := &harness{
 		repo:      newFakeRepo(),
@@ -150,7 +154,7 @@ func newHarness(t *testing.T) *harness {
 			return errs.Forbidden("you do not have permission to do this")
 		}
 		return errs.NotFound("workspace not found")
-	}})
+	}}, opts...)
 	h.svc.now = func() time.Time { return h.now }
 	return h
 }

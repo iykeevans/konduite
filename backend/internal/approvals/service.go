@@ -20,15 +20,16 @@ const MaxListLimit = 100
 // Service is the approval use cases. The caller comes from the verified
 // token. Payloads are data for the owner to read; they never reach authz.
 type Service struct {
-	repo Repository
-	az   Authorizer
-	now  func() time.Time
+	repo    Repository
+	az      Authorizer
+	now     func() time.Time
+	metrics *metrics
 }
 
 // NewService returns a Service storing requests in repo and checking
 // permissions with az.
-func NewService(repo Repository, az Authorizer) *Service {
-	return &Service{repo: repo, az: az, now: time.Now}
+func NewService(repo Repository, az Authorizer, opts ...Option) *Service {
+	return &Service{repo: repo, az: az, now: time.Now, metrics: newMetrics(newOptions(opts...).meterProvider)}
 }
 
 // CreateInput asks for an approval of Kind on a project.
@@ -69,7 +70,11 @@ func (s *Service) Create(ctx context.Context, p auth.Principal, projectID uuid.U
 		Requester:   Actor{Type: requester, ID: p.ID},
 		ExpiresAt:   s.now().Add(TTL),
 	})
-	return r, err
+	if err != nil {
+		return Request{}, err
+	}
+	s.observeRequested(ctx, r)
+	return r, nil
 }
 
 // Get returns request id if p may view its project. A pending request past
@@ -164,9 +169,12 @@ func (s *Service) decide(ctx context.Context, p auth.Principal, id uuid.UUID, to
 }
 
 func (s *Service) settle(ctx context.Context, p auth.Principal, id uuid.UUID, to Status) (Request, error) {
-	r, err := s.repo.Transition(ctx, Transition{
+	r, changed, err := s.repo.Transition(ctx, Transition{
 		ID: id, To: to, Actor: Actor{Type: string(p.Kind), ID: p.ID}, Now: s.now(),
 	})
+	if changed {
+		s.observeDecided(ctx, r)
+	}
 	switch {
 	case errors.Is(err, ErrNotFound):
 		return Request{}, notFound()
