@@ -42,6 +42,7 @@ Read this index at task startup, then load the notes relevant to the work. Proje
 - [Audit logs](audit-logs.md) — audit.Write, allowed metadata, append-only trigger, owner/admin read API, platform-scope rows (WritePlatform) for dead-letter replay.
 - [Delivery sweeper](delivery-sweeper.md) — worker retries unacked deliveries and fails stale ones: attempts, TTL, late-ack revival.
 - [Runtime reconnection](runtime-reconnection.md) — agenthub start supervisor, backoff, which close codes stop it.
+- [Execution approval policy](execution-approval-policy.md) — stricter-of modes, owner/admin approve, CLI acts as registering user, queued runs keep creation-time authorization.
 - [Runtime agent id mapping](runtime-agent-id-mapping.md) — deliver recipient agent uuid → (provider, name) via a runtime-side cache over GET /v1/runtime/agents, refresh on miss; frame schema unchanged.
 - [M1 round-trip gate](m1-roundtrip-gate.md) — MSG-013 e2e in backend/e2e on runtime/runtimetest (real connection, inbox, echo); echo reply still a user post; Quiesce before counting runs and before flipping a fault (sweeper re-push flake); mutation results.
 - [M1 round-trip gate](m1-roundtrip-gate.md) — MSG-013 e2e in backend/e2e: what is real vs a frame-level test client, no polling rules, cases covered.
