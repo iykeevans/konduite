@@ -20,7 +20,7 @@ Decided in ADP-007 (#78), 2026-12-05. Code: `runtime/internal/adapters/codex`. I
 ## Registration, observability, live test (ADP-007 finish, 2026-12-06)
 
 - **Built-in registration.** `start.go` registers `codex.NewExec` next to echo. A custom adapter named `codex` is rejected as a duplicate provider. Not installed means not announced.
-- **Metrics** (OTel, global provider unless `WithMeterProvider`): `konduite.runtime.codex.executions` (counter) and `konduite.runtime.codex.execution.duration` (histogram, seconds), label `outcome` only: `completed`, `failed`, `canceled`, `start_failed`. The runtime has no exporter yet, so they are no-ops until one is added.
+- **Metrics** (OTel, global provider unless `WithMeterProvider`): `konduite.runtime.codex.executions` (counter) and `konduite.runtime.codex.execution.duration` (histogram, seconds), label `outcome` only: `completed`, `failed`, `canceled`, `start_failed`. The recorder is shared with the Claude Code adapter ([[runtime-metrics]]); the runtime exports it when `otlp_endpoint` is set.
 - **Logs** carry execution id, message id, resume flag, outcome and duration; never prompt text, agent output or stream lines.
 - **Live check.** `TestRealCodexRunAndResume` (tag `integration`, env `KONDUITE_CODEX_E2E=1`) runs a real run and resume; skipped otherwise. Ran green on 2026-12-06. The test `git init`s its work dir: codex refuses a non-git dir ("Not inside a trusted directory"), which is why a bare `t.TempDir()` failed in 32 ms.
 - **Pitfall.** The first exec of a newly written script can take 20-40s on macOS; CLI tests stand in for the binary with a symlink to `echo`, not a script.

@@ -18,6 +18,7 @@ type fakeRunner struct {
 	hang       bool
 	ignoreInt  bool
 	exitErr    error
+	startErr   error
 	onInt      []string
 
 	starts int
@@ -42,6 +43,9 @@ func (r *fakeRunner) Version(ctx context.Context, _ string) (string, error) {
 }
 
 func (r *fakeRunner) Start(_ string, args []string, dir string, stdin io.Reader) (Process, error) {
+	if r.startErr != nil {
+		return nil, r.startErr
+	}
 	in, err := io.ReadAll(stdin)
 	if err != nil {
 		return nil, err

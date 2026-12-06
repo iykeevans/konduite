@@ -61,6 +61,7 @@ func newMCPCmd(configPath func() (string, error), client func(*cobra.Command) au
 				level = slog.LevelInfo
 			}
 			log := slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), &slog.HandlerOptions{Level: level}))
+			defer setupMetrics(cmd.Context(), log, cfg, ver)()
 			return mcpserver.Serve(cmd.Context(), &mcpserver.Client{
 				BaseURL: cfg.ServerURL, AgentID: agentID, Token: tokens.get, HTTP: c.HTTP,
 			}, ver.Version, cmd.InOrStdin(), cmd.OutOrStdout(), mcpserver.WithLogger(log))

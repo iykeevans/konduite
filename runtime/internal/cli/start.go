@@ -62,6 +62,7 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 				level = slog.LevelInfo
 			}
 			log := slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), &slog.HandlerOptions{Level: level}))
+			defer setupMetrics(cmd.Context(), log, cfg, ver)()
 			c := client(cmd)
 
 			echoAdapter := echo.New()
