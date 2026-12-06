@@ -1,5 +1,6 @@
 import { api, type ApiResult } from "./client";
-import type { Execution, ExecutionEvent, ExecutionFilters } from "./execution-types";
+import { runOutputFrom, type Execution, type ExecutionEvent, type ExecutionFilters } from "./execution-types";
+import type { Message } from "./conversations";
 
 export { executionStatuses, type ExecutionFilters } from "./execution-types";
 export type AgentOption = { id: string; label: string };
@@ -71,4 +72,26 @@ export async function listAgentOptions(workspaceId: string): Promise<AgentOption
   const res = await api<Agent[]>(`/agents?workspace_id=${encodeURIComponent(workspaceId)}&limit=100`);
   if (!res.ok) return [];
   return res.data.map((a) => ({ id: a.id, label: `${a.display_name ?? a.name} (${a.provider})` }));
+}
+
+const outputPageSize = 100;
+const maxOutputPages = 5;
+
+// Reads the summary reply the runtime posted when the run ended: a reply to the
+// message that started the run, sent by the run's agent. Returns null for a run
+// without one, and for any error, because the page must show nothing then.
+export async function getRunOutput(execution: Execution): Promise<string | null> {
+  if (execution.status !== "succeeded") return null;
+  let cursor: string | null = null;
+  for (let page = 0; page < maxOutputPages; page++) {
+    const q = new URLSearchParams({ parent_id: execution.message_id, limit: String(outputPageSize) });
+    if (cursor) q.set("cursor", cursor);
+    const res = await api<Message[]>(`/conversations/${encodeURIComponent(execution.conversation_id)}/messages?${q}`);
+    if (!res.ok) return null;
+    const text = runOutputFrom(res.data, execution.agent_id);
+    if (text) return text;
+    cursor = res.meta?.has_more ? (res.meta.next_cursor ?? null) : null;
+    if (!cursor) return null;
+  }
+  return null;
 }
