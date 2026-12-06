@@ -24,6 +24,11 @@ const (
 // message. Codes are fixed here; provider text never becomes one.
 const ErrCodePostFailed = "post_failed"
 
+// ErrCodeSendRefused is recorded when Slack permanently refused an outbound
+// post because of how the integration is set up (channel gone, bot not in it,
+// missing scope).
+const ErrCodeSendRefused = "send_refused"
+
 // Health is the recorded state of one integration. Status is derived from
 // it; nothing stores the status itself.
 type Health struct {

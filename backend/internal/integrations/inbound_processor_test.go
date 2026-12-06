@@ -519,3 +519,27 @@ func TestInboundConsumerSubscribesToTheReceivedEvent(t *testing.T) {
 		t.Error("consumer needs a durable name")
 	}
 }
+
+func TestProcessorDropsEventsOfARevokedIntegrationWithoutSideEffects(t *testing.T) {
+	f := newInboundFixture(t, ModeMirror)
+	id := f.record(t, message("hello"))
+	rec := f.store.inbound[id]
+	rec.IntegrationRevoked = true
+	f.store.inbound[id] = rec
+
+	if err := f.processor.Handle(t.Context(), deliveryFor(t, id)); err != nil {
+		t.Fatalf("Handle() = %v, want nil so the event is not redelivered", err)
+	}
+	if len(f.poster.calls) != 0 {
+		t.Errorf("posted %d messages for a revoked integration", len(f.poster.calls))
+	}
+	if len(f.store.recorded) != 0 {
+		t.Errorf("recorded thread roots %v", f.store.recorded)
+	}
+	if len(f.store.health) != 0 {
+		t.Errorf("health written: %v", f.store.health)
+	}
+	if len(f.store.marked) != 1 || f.store.marked[0] != id {
+		t.Errorf("marked = %v, want the event marked processed", f.store.marked)
+	}
+}

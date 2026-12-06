@@ -19,6 +19,7 @@ import (
 type Team struct {
 	IntegrationID uuid.UUID
 	WorkspaceID   uuid.UUID
+	Revoked       bool
 }
 
 // NewInboundEvent is a verified provider event to store. Payload is the
@@ -59,7 +60,7 @@ func (s postgresInbound) WorkspaceForTeam(ctx context.Context, provider, teamID 
 	if err != nil {
 		return Team{}, err
 	}
-	return Team{IntegrationID: row.ID, WorkspaceID: row.WorkspaceID}, nil
+	return Team{IntegrationID: row.ID, WorkspaceID: row.WorkspaceID, Revoked: row.Revoked}, nil
 }
 
 func (s postgresInbound) RecordEvent(ctx context.Context, e NewInboundEvent) (bool, error) {
