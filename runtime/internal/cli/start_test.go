@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -347,12 +346,12 @@ func TestStartWithARevokedCredentialAsksForLogin(t *testing.T) {
 }
 
 func TestStartAnnouncesCodexWhenInstalled(t *testing.T) {
-	echoBin, err := exec.LookPath("echo")
+	self, err := os.Executable()
 	if err != nil {
-		t.Skip("no echo binary to stand in for codex")
+		t.Fatal(err)
 	}
 	bin := t.TempDir()
-	if err := os.Symlink(echoBin, filepath.Join(bin, "codex")); err != nil {
+	if err := os.Symlink(self, filepath.Join(bin, "codex")); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin)
