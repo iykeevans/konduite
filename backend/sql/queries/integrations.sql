@@ -52,7 +52,7 @@ RETURNING *;
 DELETE FROM integration_mappings WHERE id = @id AND integration_id = @integration_id RETURNING *;
 
 -- name: GetIntegrationByExternal :one
-SELECT id, workspace_id FROM integrations WHERE provider = @provider AND external_id = @external_id;
+SELECT id, workspace_id, (revoked_at IS NOT NULL)::boolean AS revoked FROM integrations WHERE provider = @provider AND external_id = @external_id;
 
 -- name: InsertInboundEvent :one
 -- A retry or replay of an event the provider already delivered matches the
@@ -63,7 +63,10 @@ ON CONFLICT (provider, external_event_id) DO NOTHING
 RETURNING id;
 
 -- name: GetInboundEvent :one
-SELECT id, workspace_id, integration_id, event_type, payload, processed_at FROM inbound_events WHERE id = $1;
+SELECT e.id, e.workspace_id, e.integration_id, e.event_type, e.payload, e.processed_at,
+       (i.revoked_at IS NOT NULL)::boolean AS integration_revoked
+FROM inbound_events e JOIN integrations i ON i.id = e.integration_id
+WHERE e.id = $1;
 
 -- name: GetMappingByExternalID :one
 SELECT conversation_id, user_id, mode FROM integration_mappings

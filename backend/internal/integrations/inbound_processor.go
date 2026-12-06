@@ -43,6 +43,8 @@ type InboundRecord struct {
 	EventType     string
 	Payload       []byte
 	Processed     bool
+	// IntegrationRevoked is set when the integration's token was revoked.
+	IntegrationRevoked bool
 }
 
 // ChannelMapping is the conversation a provider channel feeds and how.
@@ -152,6 +154,13 @@ func (p *InboundProcessor) Handle(ctx context.Context, d nats.Delivery) error {
 		return err
 	}
 	if rec.Processed {
+		return nil
+	}
+	if rec.IntegrationRevoked {
+		if err := p.store.MarkProcessed(ctx, rec.ID); err != nil {
+			return err
+		}
+		p.logger.InfoContext(ctx, "slack inbound dropped", "inbound_event_id", rec.ID, "integration_id", rec.IntegrationID, "outcome", "skipped:revoked")
 		return nil
 	}
 
@@ -376,6 +385,7 @@ func (s postgresProcessorStore) InboundEvent(ctx context.Context, id uuid.UUID) 
 	return InboundRecord{
 		ID: row.ID, WorkspaceID: row.WorkspaceID, IntegrationID: row.IntegrationID,
 		EventType: row.EventType, Payload: row.Payload, Processed: row.ProcessedAt != nil,
+		IntegrationRevoked: row.IntegrationRevoked,
 	}, nil
 }
 

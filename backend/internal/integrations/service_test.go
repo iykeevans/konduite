@@ -122,6 +122,8 @@ func (f *fakeRepo) Delete(_ context.Context, id, _ uuid.UUID) error {
 	return nil
 }
 
+func (f *fakeRepo) MarkDegraded(context.Context, uuid.UUID, string) error { return nil }
+
 func (f *fakeRepo) MarkRevoked(_ context.Context, id uuid.UUID) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
