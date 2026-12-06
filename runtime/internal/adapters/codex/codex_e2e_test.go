@@ -26,6 +26,11 @@ func TestRealCodexRunAndResume(t *testing.T) {
 	defer cancel()
 	a := NewExec()
 
+	workDir := t.TempDir()
+	if out, err := exec.Command("git", "-C", workDir, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, out)
+	}
+
 	run := func(in adapters.AgentInput) (adapters.ExecutionHandle, []adapters.ExecutionEvent) {
 		h, err := a.Start(ctx, in)
 		if err != nil {
@@ -38,7 +43,7 @@ func TestRealCodexRunAndResume(t *testing.T) {
 		return h, events
 	}
 
-	h, events := run(adapters.AgentInput{MessageID: "e2e-1", WorkDir: t.TempDir(), Content: "Reply with the single word: pong"})
+	h, events := run(adapters.AgentInput{MessageID: "e2e-1", WorkDir: workDir, Content: "Reply with the single word: pong"})
 	if last := events[len(events)-1]; last.Type != adapters.EventCompleted {
 		t.Fatalf("last event = %s, want completed", last.Type)
 	}
@@ -46,7 +51,7 @@ func TestRealCodexRunAndResume(t *testing.T) {
 		t.Fatal("SessionID() empty after a fresh run, want the thread id")
 	}
 
-	_, events = run(adapters.AgentInput{MessageID: "e2e-2", SessionID: h.SessionID(), Content: "Reply with the single word: pong"})
+	_, events = run(adapters.AgentInput{MessageID: "e2e-2", SessionID: h.SessionID(), WorkDir: workDir, Content: "Reply with the single word: pong"})
 	if last := events[len(events)-1]; last.Type != adapters.EventCompleted {
 		t.Fatalf("resume last event = %s, want completed", last.Type)
 	}
