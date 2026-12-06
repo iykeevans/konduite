@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -31,8 +32,25 @@ func (e *loginEnv) login(t *testing.T) {
 	}
 }
 
-func (e *loginEnv) start(ctx context.Context, state string) (*bytes.Buffer, <-chan error) {
-	out := &bytes.Buffer{}
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+func (e *loginEnv) start(ctx context.Context, state string) (*syncBuffer, <-chan error) {
+	out := &syncBuffer{}
 	cmd := New(Options{
 		Version:     version.Info{Version: "1.2.3"},
 		Getenv:      func(k string) string { return map[string]string{"XDG_STATE_HOME": state}[k] },
