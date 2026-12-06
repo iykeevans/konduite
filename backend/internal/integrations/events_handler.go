@@ -163,6 +163,10 @@ func (h *EventsHandler) callback(ctx context.Context, w http.ResponseWriter, r *
 		h.fail(ctx, w, r, err, l)
 		return
 	}
+	if team.Revoked {
+		h.finish(ctx, w, http.StatusOK, "revoked", l)
+		return
+	}
 	if !h.limiter(env.TeamID).Allow() {
 		h.finish(ctx, w, http.StatusOK, "rate_limited", l)
 		return

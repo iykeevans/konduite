@@ -52,7 +52,7 @@ RETURNING *;
 DELETE FROM integration_mappings WHERE id = @id AND integration_id = @integration_id RETURNING *;
 
 -- name: GetIntegrationByExternal :one
-SELECT id, workspace_id FROM integrations WHERE provider = @provider AND external_id = @external_id;
+SELECT id, workspace_id, (revoked_at IS NOT NULL)::boolean AS revoked FROM integrations WHERE provider = @provider AND external_id = @external_id;
 
 -- name: InsertInboundEvent :one
 -- A retry or replay of an event the provider already delivered matches the
@@ -63,11 +63,29 @@ ON CONFLICT (provider, external_event_id) DO NOTHING
 RETURNING id;
 
 -- name: GetInboundEvent :one
-SELECT id, workspace_id, integration_id, event_type, payload, processed_at FROM inbound_events WHERE id = $1;
+SELECT e.id, e.workspace_id, e.integration_id, e.event_type, e.payload, e.processed_at,
+       (i.revoked_at IS NOT NULL)::boolean AS integration_revoked
+FROM inbound_events e JOIN integrations i ON i.id = e.integration_id
+WHERE e.id = $1;
 
 -- name: GetMappingByExternalID :one
 SELECT conversation_id, user_id, mode FROM integration_mappings
 WHERE integration_id = @integration_id AND kind = @kind AND external_id = @external_id;
+
+-- name: ExistsOwnSlackPost :one
+-- True when Konduite posted the message at this ts into this channel: a sent
+-- delivery whose message is in the conversation the channel is mapped to.
+SELECT EXISTS (
+    SELECT 1
+    FROM integration_outbound_deliveries d
+    JOIN messages m ON m.id = d.message_id
+    JOIN integration_mappings im ON im.integration_id = d.integration_id
+        AND im.kind = 'channel' AND im.conversation_id = m.conversation_id
+    WHERE d.integration_id = @integration_id
+      AND d.status = 'sent'
+      AND d.external_ts = @ts
+      AND im.external_id = @channel_id
+) AS own;
 
 -- name: MarkInboundEventProcessed :execrows
 UPDATE inbound_events SET processed_at = now() WHERE id = $1 AND processed_at IS NULL;
