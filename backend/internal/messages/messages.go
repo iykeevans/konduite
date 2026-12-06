@@ -11,6 +11,7 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/conversations"
 	"github.com/iykeevans/konduite/backend/internal/events"
 	"github.com/iykeevans/konduite/backend/internal/platform/errs"
+	"github.com/iykeevans/konduite/backend/internal/trust"
 	"github.com/iykeevans/konduite/packages/contracts"
 )
 
@@ -32,7 +33,7 @@ func (n NewMessage) Validate() error {
 	switch l := utf8.RuneCountInString(n.IdempotencyKey); {
 	case l == 0:
 		fields["idempotency_key"] = "required"
-	case l > MaxIdempotencyKeyLen:
+	case l > trust.MaxKeyChars:
 		fields["idempotency_key"] = "must be at most 255 characters"
 	}
 	if n.ParentID != nil && *n.ParentID == uuid.Nil {
@@ -46,8 +47,11 @@ func (n NewMessage) Validate() error {
 	switch {
 	case strings.TrimSpace(n.Content) == "":
 		fields["content"] = "required"
-	case utf8.RuneCountInString(n.Content) > MaxContentLen:
+	case utf8.RuneCountInString(n.Content) > trust.MaxTextChars:
 		fields["content"] = "must be at most 65536 characters"
+	case strings.ContainsRune(n.Content, 0):
+		// Postgres text cannot hold NUL, so the write would fail as a 500.
+		fields["content"] = "must not contain NUL bytes"
 	}
 	if n.Metadata != nil && !isObject(n.Metadata) {
 		fields["metadata"] = "must be a JSON object"
@@ -56,6 +60,29 @@ func (n NewMessage) Validate() error {
 		return errs.Invalid("invalid message", fields)
 	}
 	return nil
+}
+
+// originOf is the trust origin of a sender's content. Every sender kind is
+// untrusted, and an unknown kind maps to no origin, which is untrusted too.
+func originOf(kind conversations.ParticipantKind) trust.Origin {
+	switch kind {
+	case conversations.KindUser:
+		return trust.User
+	case conversations.KindAgent:
+		return trust.Agent
+	case conversations.KindRuntime:
+		return trust.Runtime
+	}
+	return ""
+}
+
+// untrusted reports whether n's content must be treated as data. An origin
+// set by the writer wins over the sender's kind.
+func (n NewMessage) untrusted() bool {
+	if n.Origin != "" {
+		return n.Origin.Untrusted()
+	}
+	return originOf(n.Sender.Kind).Untrusted()
 }
 
 func isObject(raw json.RawMessage) bool {

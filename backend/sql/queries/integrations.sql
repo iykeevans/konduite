@@ -61,3 +61,63 @@ INSERT INTO inbound_events (provider, external_event_id, workspace_id, integrati
 VALUES (@provider, @external_event_id, @workspace_id, @integration_id, @event_type, @payload)
 ON CONFLICT (provider, external_event_id) DO NOTHING
 RETURNING id;
+
+-- name: GetInboundEvent :one
+SELECT id, workspace_id, integration_id, event_type, payload, processed_at FROM inbound_events WHERE id = $1;
+
+-- name: GetMappingByExternalID :one
+SELECT conversation_id, user_id, mode FROM integration_mappings
+WHERE integration_id = @integration_id AND kind = @kind AND external_id = @external_id;
+
+-- name: MarkInboundEventProcessed :execrows
+UPDATE inbound_events SET processed_at = now() WHERE id = $1 AND processed_at IS NULL;
+
+-- name: ListChannelMappingsForConversation :many
+SELECT integration_id, workspace_id, external_id FROM integration_mappings
+WHERE conversation_id = @conversation_id AND kind = 'channel'
+ORDER BY integration_id;
+
+-- name: InsertIntegrationOutboundDelivery :one
+-- A redelivered event matches the unique key and returns no row.
+INSERT INTO integration_outbound_deliveries (integration_id, workspace_id, message_id)
+VALUES (@integration_id, @workspace_id, @message_id)
+ON CONFLICT (integration_id, message_id) DO NOTHING
+RETURNING id;
+
+-- name: GetIntegrationOutboundDelivery :one
+SELECT id, status FROM integration_outbound_deliveries
+WHERE integration_id = @integration_id AND message_id = @message_id;
+
+-- name: MarkIntegrationOutboundSent :execrows
+UPDATE integration_outbound_deliveries
+SET status = 'sent', external_ts = @external_ts, sent_at = now(), attempts = attempts + 1,
+    last_error = NULL, updated_at = now()
+WHERE id = @id AND status = 'pending';
+
+-- name: MarkIntegrationOutboundFailed :execrows
+UPDATE integration_outbound_deliveries
+SET status = 'failed', attempts = attempts + 1, last_error = @last_error, updated_at = now()
+WHERE id = @id AND status = 'pending';
+
+-- name: RecordIntegrationOutboundAttempt :execrows
+UPDATE integration_outbound_deliveries
+SET attempts = attempts + 1, last_error = @last_error, updated_at = now()
+WHERE id = @id AND status = 'pending';
+
+-- name: InsertSlackThreadRoot :execrows
+-- A root already mapped (a retry, or a second writer) matches a unique key and inserts nothing.
+INSERT INTO slack_thread_mappings (integration_id, workspace_id, channel_id, thread_ts, message_id)
+VALUES (@integration_id, @workspace_id, @channel_id, @thread_ts, @message_id)
+ON CONFLICT DO NOTHING;
+
+-- name: GetSlackThreadRootInConversation :one
+-- The root only counts when it is in the conversation the channel feeds, so a
+-- reply cannot attach to a message from another conversation.
+SELECT t.message_id FROM slack_thread_mappings t
+JOIN messages m ON m.id = t.message_id
+WHERE t.integration_id = @integration_id AND t.channel_id = @channel_id
+  AND t.thread_ts = @thread_ts AND m.conversation_id = @conversation_id;
+
+-- name: GetSlackThreadTS :one
+SELECT thread_ts FROM slack_thread_mappings
+WHERE integration_id = @integration_id AND message_id = @message_id;

@@ -55,7 +55,7 @@ func (s *Service) Create(ctx context.Context, p auth.Principal, in CreateInput) 
 		}
 	}
 	c, err := s.repo.Create(ctx, NewConversation{
-		WorkspaceID: in.WorkspaceID, ProjectID: in.ProjectID, Title: title, CreatedBy: p.ID,
+		WorkspaceID: in.WorkspaceID, ProjectID: in.ProjectID, Title: title, CreatedBy: p.ID, Actor: p,
 	})
 	if errors.Is(err, ErrProjectNotFound) {
 		return Conversation{}, projectNotFound
@@ -83,23 +83,25 @@ func (s *Service) Get(ctx context.Context, p auth.Principal, id uuid.UUID) (Conv
 	return c, nil
 }
 
-// canView checks that p may read c: any workspace member for a
-// workspace-wide conversation, ActionViewProject for one in a project.
+// canView checks that p may read c. authz applies the workspace rule to a
+// workspace-wide conversation and the project rule to one in a project; an
+// agent needs to participate in c.
 func (s *Service) canView(ctx context.Context, p auth.Principal, c Conversation) error {
-	if c.ProjectID != nil {
-		return s.az.Can(ctx, p, authz.ActionViewProject, authz.Resource{WorkspaceID: c.WorkspaceID, ProjectID: *c.ProjectID})
-	}
-	return s.az.Can(ctx, p, authz.ActionViewConversations, authz.Workspace(c.WorkspaceID))
+	return s.az.Can(ctx, p, authz.ActionViewConversation, conversationResource(c))
 }
 
-// canContribute checks that p may change c: the project.contribute action
-// for a conversation in a project, and starting a conversation in its
-// workspace (every member) for a workspace-wide one.
+// canContribute checks that p may change c, under the same rule as canView
+// for users, and participation for an agent.
 func (s *Service) canContribute(ctx context.Context, p auth.Principal, c Conversation) error {
+	return s.az.Can(ctx, p, authz.ActionContributeConversation, conversationResource(c))
+}
+
+func conversationResource(c Conversation) authz.Resource {
+	var projectID uuid.UUID
 	if c.ProjectID != nil {
-		return s.az.Can(ctx, p, authz.ActionContribute, authz.Resource{WorkspaceID: c.WorkspaceID, ProjectID: *c.ProjectID})
+		projectID = *c.ProjectID
 	}
-	return s.az.Can(ctx, p, authz.ActionCreateConversation, authz.Workspace(c.WorkspaceID))
+	return authz.Conversation(c.ID, c.WorkspaceID, projectID)
 }
 
 // AddParticipant adds a user, agent or runtime to the conversation. It
@@ -125,7 +127,7 @@ func (s *Service) AddParticipant(ctx context.Context, p auth.Principal, conversa
 			return Participant{}, false, err
 		}
 	}
-	added, created, err := s.repo.AddParticipant(ctx, c.ID, c.WorkspaceID, in.Kind, in.ID)
+	added, created, err := s.repo.AddParticipant(ctx, p, c.ID, c.WorkspaceID, in.Kind, in.ID)
 	if errors.Is(err, ErrParticipantNotInWorkspace) {
 		return Participant{}, false, notInWorkspace
 	}
@@ -145,7 +147,7 @@ func (s *Service) RemoveParticipant(ctx context.Context, p auth.Principal, conve
 	if err != nil {
 		return err
 	}
-	return s.repo.RemoveParticipant(ctx, c.ID, kind, id)
+	return s.repo.RemoveParticipant(ctx, p, c.ID, c.WorkspaceID, kind, id)
 }
 
 // Changeable returns the conversation if p may contribute to it (post

@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/iykeevans/konduite/backend/internal/conversations"
+	"github.com/iykeevans/konduite/backend/internal/trust"
 )
 
 // Type says what a message is for.
@@ -29,10 +30,10 @@ const (
 
 // MaxContentLen is the longest content in characters. The migration's
 // CHECK holds the same limit.
-const MaxContentLen = 65536
+const MaxContentLen = trust.MaxTextChars
 
 // MaxIdempotencyKeyLen is the longest idempotency key in characters.
-const MaxIdempotencyKeyLen = 255
+const MaxIdempotencyKeyLen = trust.MaxKeyChars
 
 // Sender is the participant that wrote a message.
 type Sender struct {
@@ -49,6 +50,9 @@ type NewMessage struct {
 	Type           Type
 	Content        string
 	Metadata       json.RawMessage
+	// Origin is where the content came from. Empty means the sender's own
+	// kind. Only server code sets it: no request field maps to it.
+	Origin trust.Origin
 }
 
 // Message is a stored message.
@@ -62,7 +66,10 @@ type Message struct {
 	Type           Type
 	Content        string
 	Metadata       json.RawMessage
-	CreatedAt      time.Time
+	// Untrusted is true for every message a person, agent or runtime wrote.
+	// Clients show it as data; nothing in the content grants permission.
+	Untrusted bool
+	CreatedAt time.Time
 }
 
 var (

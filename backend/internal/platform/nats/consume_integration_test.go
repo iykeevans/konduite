@@ -205,8 +205,12 @@ func TestReplayDeliversTheEventAgainAndRemovesTheEntry(t *testing.T) {
 	}
 
 	close(failing)
-	if err := srv.Client.ReplayDeadLetter(t.Context(), list[0].Seq); err != nil {
+	replayed, err := srv.Client.ReplayDeadLetter(t.Context(), list[0].Seq)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if replayed.Seq != list[0].Seq || replayed.EventID != "evt-5" || replayed.Subject != list[0].Subject {
+		t.Errorf("ReplayDeadLetter returned %+v, want the replayed entry %+v", replayed, list[0])
 	}
 	d := recv(t, deliveries)
 	if d.EventID != "evt-5" || string(d.Data) != "again" || d.Attempt != 1 {
@@ -215,7 +219,7 @@ func TestReplayDeliversTheEventAgainAndRemovesTheEntry(t *testing.T) {
 	if list, _ := srv.Client.DeadLetters(t.Context(), 0, 10); len(list) != 0 {
 		t.Errorf("DLQ still lists %+v after replay", list)
 	}
-	if err := srv.Client.ReplayDeadLetter(t.Context(), meta.Sequence.Stream); !errors.Is(err, nats.ErrDeadLetterNotFound) {
+	if _, err := srv.Client.ReplayDeadLetter(t.Context(), meta.Sequence.Stream); !errors.Is(err, nats.ErrDeadLetterNotFound) {
 		t.Errorf("second replay = %v, want ErrDeadLetterNotFound", err)
 	}
 }
@@ -249,7 +253,7 @@ func TestDeadLettersIsEmptyBeforeTheStreamExists(t *testing.T) {
 	if err != nil || len(list) != 0 {
 		t.Errorf("DeadLetters without a stream = %v, %v; want empty, nil", list, err)
 	}
-	if err := srv.Client.ReplayDeadLetter(t.Context(), 1); !errors.Is(err, nats.ErrDeadLetterNotFound) {
+	if _, err := srv.Client.ReplayDeadLetter(t.Context(), 1); !errors.Is(err, nats.ErrDeadLetterNotFound) {
 		t.Errorf("ReplayDeadLetter without a stream = %v, want ErrDeadLetterNotFound", err)
 	}
 }

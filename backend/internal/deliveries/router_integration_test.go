@@ -18,6 +18,7 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/conversations"
 	"github.com/iykeevans/konduite/backend/internal/deliveries"
 	"github.com/iykeevans/konduite/backend/internal/events"
+	"github.com/iykeevans/konduite/backend/internal/executions"
 	"github.com/iykeevans/konduite/backend/internal/messages"
 	"github.com/iykeevans/konduite/backend/internal/outbox"
 	"github.com/iykeevans/konduite/backend/internal/platform/db"
@@ -45,7 +46,7 @@ type world struct {
 	agentB       uuid.UUID
 }
 
-func setup(t *testing.T) *world {
+func setup(t *testing.T, opts ...deliveries.RouterOption) *world {
 	t.Helper()
 	w := &world{t: t, pool: dbtest.New(t), srv: natstest.New(t), handled: make(chan error, 16),
 		alice: uuid.New(), bob: uuid.New()}
@@ -68,7 +69,7 @@ func setup(t *testing.T) *world {
 	w.join(conversations.KindAgent, w.agentB)
 	w.join(conversations.KindRuntime, w.rt2)
 
-	router := deliveries.NewRouter(w.pool, nil)
+	router := deliveries.NewRouter(w.pool, nil, opts...)
 	spec := deliveries.ConsumerSpec(nil)
 	spec.Backoff = []time.Duration{10 * time.Millisecond}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -393,5 +394,38 @@ func TestDeletedConversationIsDeadLettered(t *testing.T) {
 	}
 	if n := w.wakeUpRows(); n != 0 {
 		t.Errorf("runtime.deliver events = %d, want 0", n)
+	}
+}
+
+func TestRouterRecordsOneRunPerAgentDeliveryAndNoneOnReplay(t *testing.T) {
+	w := setup(t, deliveries.WithExecutionStarter(executions.NewRouteStarter()))
+	msg, payload := w.send(conversations.KindUser, w.alice)
+	w.relayAll()
+	if err := w.handledOnce(); err != nil {
+		t.Fatalf("Handle = %v", err)
+	}
+	count := func() (n int, awaiting int) {
+		if err := w.pool.QueryRow(t.Context(),
+			`SELECT count(*), count(*) FILTER (WHERE status = 'awaiting_approval') FROM agent_executions WHERE message_id = $1`, msg).Scan(&n, &awaiting); err != nil {
+			t.Fatal(err)
+		}
+		return n, awaiting
+	}
+	if n, awaiting := count(); n != 2 || awaiting != 2 {
+		t.Fatalf("runs = %d (%d awaiting), want one awaiting run for each of the two agents and none for users or runtimes", n, awaiting)
+	}
+
+	if err := w.srv.Client.Publish(t.Context(), events.Subject("message.created"), "redelivery-"+uuid.NewString(), payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.handledOnce(); err != nil {
+		t.Fatalf("replay Handle = %v", err)
+	}
+	if n, _ := count(); n != 2 {
+		t.Fatalf("runs after a replay = %d, want 2", n)
+	}
+	var created int
+	if err := w.pool.QueryRow(t.Context(), `SELECT count(*) FROM outbox_events WHERE event_type = 'agent_execution.created'`).Scan(&created); err != nil || created != 2 {
+		t.Fatalf("agent_execution.created rows = %d (%v), want 2", created, err)
 	}
 }

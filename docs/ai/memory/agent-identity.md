@@ -24,6 +24,6 @@ Code: `backend/internal/projectagents`, migration 00065. `agent_project_access.p
 - `GET /projects/{id}/agents` (project.view), `PUT .../{agentID}` `{permissions}` (201 new, 200 replace; same permissions writes nothing), `DELETE` (204, idempotent). Grant and change need `project.agents.manage`; the agent must be in the project's workspace (422 on PUT, 404 on DELETE).
 - **The runtime's owner may revoke but not grant**, and only while still in the workspace (`Service.isRuntimeOwner`). No runtime-owner consent is needed to grant for MVP; the audit row and event give visibility. No cap by the owner's role: that is SEC-003.
 - Write tx: lock the agent row, upsert/delete, audit (`project.agent_granted`, `project.agent_permissions_changed {from,to}`, `project.agent_revoked`), outbox `agent.access.granted` / `agent.access.revoked` (ids and permissions only).
-- **Nothing mints a `KindAgent` principal yet.** AGENT-005 registered the grants hook in production, so the moment something does, that principal is live. SEC-003 must build it from a verified runtime credential, never from a request body.
+- **Only `runtimeauth.MintAgent` mints a `KindAgent` principal**, from a verified runtime access token and an agent of that runtime and workspace (see [[agent-posting]]). Never build one from a request body.
 
 Related: [[workspace-authorization]], [[user-ids-have-no-auth-fk]]

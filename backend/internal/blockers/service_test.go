@@ -49,7 +49,7 @@ func (f *fakeRepo) Create(_ context.Context, n blockers.NewBlocker) (blockers.Bl
 	if n.ConversationID != nil && f.convProject[*n.ConversationID] != n.ProjectID {
 		return blockers.Blocker{}, blockers.ErrConversationNotInProject
 	}
-	now := time.Now()
+	now := time.Now().Truncate(time.Microsecond)
 	b := &blockers.Blocker{
 		ID: uuid.New(), WorkspaceID: ws, ProjectID: n.ProjectID, ConversationID: n.ConversationID,
 		Title: n.Title, Description: n.Description, Status: blockers.StatusOpen, RaisedBy: n.RaisedBy,

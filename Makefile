@@ -1,8 +1,8 @@
 SHELL := /bin/bash
-GO_MODULES := backend runtime packages/contracts
+GO_MODULES := backend runtime packages/contracts packages/mcp-server
 BIN := $(CURDIR)/bin
 
-.PHONY: help tools sqlc-check dev infra-up infra-down test test-integration lint lint-go lint-web vet sqlc migrate contracts contracts-check web-dev tidy
+.PHONY: help tools sqlc-check dev infra-up infra-down test test-integration load-test lint lint-go lint-web vet sqlc migrate contracts contracts-check web-dev tidy
 
 help: ## List targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  %-18s %s\n", $$1, $$2}'
@@ -40,6 +40,9 @@ test: ## Unit tests for every Go module
 
 test-integration: ## Integration tests (testcontainers; build tag 'integration')
 	@for m in $(GO_MODULES); do echo "== $$m"; (cd $$m && go test -tags integration ./...) || exit 1; done
+
+load-test: ## Load test runtime connections and delivery (opt-in, not in CI; LOAD_RUNTIMES, LOAD_MESSAGES, LOAD_CONCURRENCY)
+	cd backend && go test -tags 'integration load' -run '^TestRuntimeLoad$$' -count=1 -timeout 30m -v ./e2e/
 
 vet: ## go vet every module
 	@for m in $(GO_MODULES); do (cd $$m && go vet ./...) || exit 1; done

@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/iykeevans/konduite/packages/contracts/schemas/frames/runtime.reconcile.v1.json",
+  "title": "RuntimeReconcile",
+  "description": "Sent once per connection, right after runtime.hello. Lists the frame ids of deliveries the runtime holds for approval or is running. The server treats each as received, so it stops resending or failing them. It says nothing about outcome. The optional running list is the runs this runtime still has (running, or finished with a status report not yet acked): the server fails every other run it has as running for this runtime.",
+  "type": "object",
+  "required": ["in_flight"],
+  "additionalProperties": false,
+  "properties": {
+    "in_flight": {
+      "description": "Frame ids of deliveries held or running on this runtime. Empty when there are none.",
+      "type": "array",
+      "maxItems": 1000,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "running_complete": {
+      "description": "True when running is the runtime's whole set, empty included: the server fails every run it has as running for this runtime that is not listed. Absent or false means the runtime cannot say (an older runtime, or more runs than the cap) and the server fails nothing.",
+      "type": "boolean"
+    },
+    "running": {
+      "description": "Runs this runtime is running or has an unacked status report for, by message and agent id. Authoritative only when running_complete is true.",
+      "type": "array",
+      "maxItems": 200,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "required": ["message_id", "agent_id"],
+        "additionalProperties": false,
+        "properties": {
+          "message_id": { "type": "string", "format": "uuid" },
+          "agent_id": { "type": "string", "format": "uuid" }
+        }
+      }
+    }
+  }
+}

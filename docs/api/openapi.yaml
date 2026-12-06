@@ -1918,6 +1918,311 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/workspaces/{workspaceID}/executions:
+    get:
+      summary: List a workspace's agent executions, newest first.
+      description: |
+        Workspace members see runs outside projects. A run in a project is
+        listed only to workspace owners and admins and to members of that
+        project; the rest are filtered out in the query, so a page can hold
+        fewer rows than the viewer's total. `project_id` for a project the
+        caller cannot view is 404. Items carry `receipt: null`; read one
+        execution for its receipt.
+      parameters:
+        - { name: workspaceID, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: project_id, in: query, schema: { type: string, format: uuid } }
+        - { name: agent_id, in: query, schema: { type: string, format: uuid } }
+        - { name: status, in: query, schema: { type: string, enum: [queued, awaiting_approval, running, succeeded, failed, cancelled] } }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of executions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/AgentExecution" }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: The workspace does not exist, a malformed id, or the caller is not a member (or cannot view the project).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: A bad project_id, agent_id, status, limit or cursor (`details.fields`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/executions:
+    post:
+      summary: Queue an agent to run on a task message.
+      description: |
+        The caller must be a user who may contribute to the message's
+        conversation. The message must be a `task` message and the agent must
+        be a participant of that conversation. A run for the same message and
+        agent already exists: 200 with it, nothing new is written. Otherwise
+        201 with the new execution in `queued`.
+
+        The insert, its first history row and an `agent_execution.created`
+        event (ids and status only) commit together.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message_id, agent_id]
+              properties:
+                message_id: { type: string, format: uuid }
+                agent_id: { type: string, format: uuid }
+      responses:
+        "201":
+          description: Queued.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/AgentExecution" }
+        "200":
+          description: The execution already exists for this message and agent.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/AgentExecution" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The caller can read the conversation but not contribute to it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No such message, or the caller cannot read its conversation. Agent principals always get this.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: Missing ids, a message that is not a task, or an agent that is not a participant (`details.fields`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/executions/{id}:
+    get:
+      summary: Read an execution and the receipt state of its message for the agent.
+      description: |
+        `receipt` is the delivery state of the message for the agent, from the
+        runtime's receipt ack (`pending`, `sent`, `acknowledged`, `failed`). It
+        is `null` when the agent never received the message. It moves
+        separately from `status`, which is the execution's own lifecycle.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The execution.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/AgentExecution" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: No such execution, the caller cannot read its conversation, or the id is not a UUID.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/executions/{id}/events:
+    get:
+      summary: Page through an execution's status history.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: after_seq, in: query, required: false, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        "200":
+          description: One page of history rows, in seq order. `next_after_seq` is null on the last page.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [items, next_after_seq]
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          required: [seq, from_status, to_status, occurred_at, reason]
+                          properties:
+                            seq: { type: integer }
+                            from_status: { type: string, nullable: true }
+                            to_status: { type: string }
+                            occurred_at: { type: string, format: date-time }
+                            reason:
+                              type: string
+                              enum: [runtime_lost, runtime_restarted]
+                              nullable: true
+                              description: Why the run failed, on the row that moved it to failed; null otherwise.
+                      next_after_seq: { type: integer, nullable: true }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: No such execution, or the caller cannot read its conversation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: A bad after_seq or limit (`details.fields`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/executions/{id}/cancel:
+    post:
+      summary: Cancel an execution that has not finished.
+      description: |
+        Needs the right to contribute to the conversation. Cancelling a
+        cancelled execution returns it unchanged. An execution that succeeded
+        or failed gets 409. A queued or running execution also gets an
+        execution.cancel frame to its runtime, which stops the adapter; the
+        frame is resent on every connect until the runtime acks it.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The cancelled execution.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/AgentExecution" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The caller can read the conversation but not contribute to it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No such execution, or the caller cannot read its conversation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The execution already succeeded or failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/executions/{id}/approve:
+    post:
+      summary: Approve an execution that is waiting for approval.
+      description: |
+        Owners and admins of the workspace only. Moves the execution from
+        awaiting_approval to queued and writes an approval.granted audit row in
+        the same transaction. Approving an execution already queued returns it
+        unchanged with no audit row. Message content never grants approval.
+        The runtime does not yet act on an approval.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The execution, queued or unchanged.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/AgentExecution" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The caller is a workspace member without the approval right.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No such execution, the caller cannot read its conversation, or the caller is not a workspace member.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The execution is not awaiting approval (it was denied, cancelled or already finished).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/executions/{id}/deny:
+    post:
+      summary: Deny an execution that is waiting for approval.
+      description: |
+        Owners and admins of the workspace only. Moves the execution from
+        awaiting_approval to cancelled and writes an approval.denied audit row
+        in the same transaction. Denying an execution already cancelled returns
+        it unchanged with no audit row.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The execution, cancelled or unchanged.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/AgentExecution" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The caller is a workspace member without the approval right.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No such execution, the caller cannot read its conversation, or the caller is not a workspace member.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The execution is not awaiting approval.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /api/v1/admin/dlq:
     get:
       summary: List dead-lettered events, oldest first. Platform admins only.
@@ -1956,10 +2261,52 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/admin/audit-logs:
+    get:
+      summary: List platform-scope audit rows, newest first. Platform admins only.
+      description: |
+        Rows with no workspace, written by operator actions such as
+        `deadletter.replayed` (metadata: seq, subject, event_id, consumer; never
+        the payload). Only users in PLATFORM_ADMIN_USER_IDS may call it;
+        everyone else gets 404. An empty list denies everyone. Workspace audit
+        rows are not returned here.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - { name: action, in: query, schema: { type: string }, description: "Exact action, for example deadletter.replayed." }
+        - { name: actor_id, in: query, schema: { type: string, format: uuid } }
+        - { name: resource_type, in: query, schema: { type: string } }
+        - { name: resource_id, in: query, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: One page of platform audit entries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/AuditLog" }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: The caller is not a platform admin.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          $ref: "#/components/responses/Invalid"
   /api/v1/admin/dlq/{seq}/replay:
     post:
       summary: Republish a dead letter to its original subject and remove it from the DLQ. Platform admins only.
       description: |
+        Writes a platform-scope `deadletter.replayed` audit row after the
+        republish. If that write fails the call returns 500 although the event
+        was republished; the failure is logged.
         Every consumer on the original subject receives the event again and
         dedupes by event id, so consumers that already handled it skip it.
         The replay is published with Nats-Msg-Id `replay:<seq>` and the
@@ -2136,6 +2483,131 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "422":
           description: Body is not JSON, or refresh_credential is missing.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/runtime/approvals:
+    get:
+      summary: List the runs waiting for approval on this runtime's agents.
+      description: |
+        Used by `agenthub approvals list`. Authenticated with the runtime access
+        token (checked against the live credential, so a revoked runtime gets
+        401). Lists up to 200 runs of this runtime's agents in
+        `awaiting_approval`, oldest first. Ids and status only.
+      security: []
+      parameters:
+        - { name: Authorization, in: header, required: true, schema: { type: string }, description: "Bearer runtime access token" }
+      responses:
+        "200":
+          description: The waiting runs, in `data`.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AgentExecution"
+        "401":
+          description: Missing, invalid or revoked runtime access token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/runtime/executions/{executionID}/approve:
+    post:
+      summary: Approve a run on this runtime's agent.
+      description: |
+        Used by `agenthub approvals approve`. The approval is made as the user
+        who registered this runtime, so `authz.Can` decides it from that user's
+        current role: only a workspace owner or admin may approve (ADR-009). A
+        run on another runtime's agent gets 404. On success the server queues
+        an `execution.decision` frame to this runtime, which releases the held
+        delivery when the runtime is connected.
+      security: []
+      parameters:
+        - { name: Authorization, in: header, required: true, schema: { type: string }, description: "Bearer runtime access token" }
+        - { name: executionID, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The run, now queued. Repeating the approval returns it unchanged.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AgentExecution"
+        "401":
+          description: Missing, invalid or revoked runtime access token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The registering user is no longer a workspace owner or admin.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No such run on this runtime.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The run is no longer awaiting approval.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/runtime/executions/{executionID}/deny:
+    post:
+      summary: Deny a run on this runtime's agent.
+      description: |
+        Used by `agenthub approvals deny`. Same authorization as approve. The run
+        is cancelled and an `execution.decision` frame tells the runtime to drop
+        the held delivery.
+      security: []
+      parameters:
+        - { name: Authorization, in: header, required: true, schema: { type: string }, description: "Bearer runtime access token" }
+        - { name: executionID, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The run, now cancelled. Repeating the denial returns it unchanged.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AgentExecution"
+        "401":
+          description: Missing, invalid or revoked runtime access token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The registering user is no longer a workspace owner or admin.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No such run on this runtime.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The run is no longer awaiting approval.
           content:
             application/json:
               schema:
@@ -2599,6 +3071,369 @@ paths:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
         "422":
           $ref: "#/components/responses/Invalid"
+  /api/v1/projects/{projectId}/approvals:
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      summary: Ask for an approval of an action on a project.
+      description: |
+        Any user or agent who can view the project may ask (COL-005). The
+        request starts `pending` and expires 24 hours later; the server sets
+        the expiry and a request cannot choose a longer one. The request, an
+        `approval.requested` audit row and an `approval.requested` outbox event
+        are written in one transaction. The payload describes the action as a
+        flat object of strings: at most 16 fields, keys matching
+        `^[a-z][a-z0-9_]*$` (at most 64 characters), values at most 256 bytes,
+        at most 2048 bytes in all. The payload never grants approval. Only an
+        owner or admin decides, and the requester performs the action after the
+        decision; Konduite does not run it.
+
+        Send an `Idempotency-Key` header to make a retry safe, as for decisions.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind]
+              properties:
+                kind: { type: string, enum: [external_action, data_export] }
+                payload:
+                  type: object
+                  additionalProperties: { type: string }
+      responses:
+        "201":
+          description: The pending request.
+          headers:
+            Location:
+              schema: { type: string, example: /api/v1/approvals/0b6f3c2a-1d4e-4f6b-8a9c-3e2d1f0a9b8c }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/ApprovalRequest" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/ProjectNotFound"
+        "422":
+          $ref: "#/components/responses/Invalid"
+    get:
+      summary: List a project's approval requests, newest first.
+      description: |
+        Anyone who can view the project may list its requests. `status` filters
+        on the status shown: `pending` leaves out requests past their expiry,
+        and `expired` includes them. `limit` is 1 to 100 and is refused, not
+        clamped, above that. This is one page with no cursor yet.
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: "#/components/schemas/ApprovalStatus" }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        "200":
+          description: Up to `limit` requests.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/ApprovalRequest" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/ProjectNotFound"
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /api/v1/approvals/{approvalId}:
+    parameters:
+      - name: approvalId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      summary: Get an approval request.
+      description: |
+        Anyone who can view the request's project may read it. This is how a
+        requester learns the decision; the `approval.decided` event carries ids
+        and status for consumers. A pending request past its expiry is shown as
+        `expired` even before the stored row is moved.
+      responses:
+        "200":
+          description: The request.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/ApprovalRequest" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: No such request, or the caller cannot view its project. All look the same.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/approvals/{approvalId}/approve:
+    parameters:
+      - name: approvalId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      summary: Approve a pending request.
+      description: |
+        Owners and admins of the workspace only (`workspace.approvals.decide`).
+        Writes an `approval.granted` audit row and an `approval.decided` event
+        in the same transaction. Approving a request already approved returns it
+        unchanged. A request that is denied, cancelled or expired gets 409, and
+        so does a pending request past its expiry (it is marked expired first).
+      responses:
+        "200":
+          description: The request, approved or unchanged.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/ApprovalRequest" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The caller is a workspace member without the approval right.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No such request, the caller is not a workspace member, or the caller is an agent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The request is no longer pending, or it has expired.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/approvals/{approvalId}/deny:
+    parameters:
+      - name: approvalId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      summary: Deny a pending request.
+      description: As for approve, with an `approval.denied` audit row and status `denied`.
+      responses:
+        "200":
+          description: The request, denied or unchanged.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/ApprovalRequest" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The caller is a workspace member without the approval right.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No such request, the caller is not a workspace member, or the caller is an agent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The request is no longer pending, or it has expired.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/approvals/{approvalId}/cancel:
+    parameters:
+      - name: approvalId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      summary: Cancel a pending request you made.
+      description: |
+        Only the user or agent that made the request may cancel it, and it must
+        still be pending and viewable. Writes an `approval.cancelled` audit row
+        and an `approval.decided` event. Cancelling a request already cancelled
+        returns it unchanged.
+      responses:
+        "200":
+          description: The request, cancelled or unchanged.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/ApprovalRequest" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The caller is not the requester.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          $ref: "#/components/responses/ProjectNotFound"
+        "409":
+          description: The request is no longer pending, or it has expired.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/runtime/projects/{projectId}/approvals:
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      summary: Agent asks for an approval on a project.
+      description: |
+        The agent principal comes from the runtime access token and `X-Agent-ID`,
+        as for agent posting. Same rules and body as
+        `POST /api/v1/projects/{projectId}/approvals`; the agent must be able to
+        view the project through its grant. An agent cannot decide, so the
+        request waits for an owner or admin. The agent reads the outcome with
+        `GET /v1/runtime/approvals/{approvalId}`.
+      security: []
+      parameters:
+        - { name: Authorization, in: header, required: true, schema: { type: string }, description: "Bearer runtime access token" }
+        - { name: X-Agent-ID, in: header, required: true, schema: { type: string, format: uuid } }
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind]
+              properties:
+                kind: { type: string, enum: [external_action, data_export] }
+                payload:
+                  type: object
+                  additionalProperties: { type: string }
+      responses:
+        "201":
+          description: The pending request.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/ApprovalRequest" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/ProjectNotFound"
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /v1/runtime/approvals/{approvalId}:
+    parameters:
+      - name: approvalId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      summary: Agent reads an approval request.
+      description: Same visibility as `GET /api/v1/approvals/{approvalId}`, for the agent principal.
+      security: []
+      parameters:
+        - { name: Authorization, in: header, required: true, schema: { type: string }, description: "Bearer runtime access token" }
+        - { name: X-Agent-ID, in: header, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The request.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/ApprovalRequest" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: No such request, or the agent cannot view its project.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /api/v1/integrations:
+    get:
+      summary: List a workspace's integrations with their health.
+      description: |
+        Owners and admins of the workspace may read; other members get 403,
+        and non-members 404. `status` is `revoked` once Slack revoked the
+        token (a `tokens_revoked` or `app_uninstalled` event), `degraded`
+        while the last inbound event failed to become a message, and
+        `healthy` otherwise. A later successful forward clears `degraded`.
+        The token and the Slack team id are never returned.
+      parameters:
+        - { name: workspace_id, in: query, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The workspace's integrations.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/IntegrationStatus" }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The caller's role cannot manage integrations.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: The caller is not a member of the workspace.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: workspace_id is not a workspace id.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /api/v1/integrations/slack/connect:
     post:
       summary: Start installing the Slack app into a workspace.
@@ -2919,6 +3754,95 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /v1/runtime/conversations/{id}/messages:
+    post:
+      tags: [Agent routes]
+      summary: Post a message as the agent (POST /api/v1/conversations/{id}/messages).
+      description: &agentRoute |
+        Agent route. Same handler, body, `Idempotency-Key` rules and responses as the user
+        route named in the summary, but authenticated with a runtime access token plus
+        `X-Agent-ID`. The agent principal is minted only from those two, and the agent must
+        belong to the token's runtime and workspace (else 404 `agent not found`). `authz.Can`
+        then limits the agent to `project.view` and `project.contribute` on projects it is
+        granted, and to conversations it participates in. Used by `agenthub mcp`.
+      security: [{ runtimeAuth: [] }]
+      parameters: &agentParams
+        - { name: X-Agent-ID, in: header, required: true, schema: { type: string, format: uuid }, description: The agent to act as. }
+      responses: &agentResponses
+        "2XX": { description: As the user route. }
+        "401": { description: "Missing, invalid or revoked runtime access token.", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "403": { description: "The agent cannot do this in the project.", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "404": { description: "Unknown agent, or the agent cannot see the resource.", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+    get:
+      tags: [Agent routes]
+      summary: Read messages as the agent (GET /api/v1/conversations/{id}/messages).
+      description: *agentRoute
+      security: [{ runtimeAuth: [] }]
+      parameters: *agentParams
+      responses: *agentResponses
+  /v1/runtime/projects/{projectID}/tasks:
+    post:
+      tags: [Agent routes]
+      summary: Create a task as the agent (POST /api/v1/projects/{projectId}/tasks).
+      description: *agentRoute
+      security: [{ runtimeAuth: [] }]
+      parameters: *agentParams
+      responses: *agentResponses
+    get:
+      tags: [Agent routes]
+      summary: List tasks as the agent (GET /api/v1/projects/{projectId}/tasks).
+      description: *agentRoute
+      security: [{ runtimeAuth: [] }]
+      parameters: *agentParams
+      responses: *agentResponses
+  /v1/runtime/tasks/{taskID}:
+    patch:
+      tags: [Agent routes]
+      summary: Update a task as the agent (PATCH /api/v1/tasks/{taskId}).
+      description: *agentRoute
+      security: [{ runtimeAuth: [] }]
+      parameters: *agentParams
+      responses: *agentResponses
+  /v1/runtime/projects/{projectID}/blockers:
+    post:
+      tags: [Agent routes]
+      summary: Raise a blocker as the agent (POST /api/v1/projects/{projectId}/blockers).
+      description: *agentRoute
+      security: [{ runtimeAuth: [] }]
+      parameters: *agentParams
+      responses: *agentResponses
+  /v1/runtime/blockers/{blockerID}/resolve:
+    post:
+      tags: [Agent routes]
+      summary: Resolve a blocker as the agent (POST /api/v1/blockers/{blockerId}/resolve).
+      description: *agentRoute
+      security: [{ runtimeAuth: [] }]
+      parameters: *agentParams
+      responses: *agentResponses
+  /v1/runtime/projects/{projectID}/decisions:
+    post:
+      tags: [Agent routes]
+      summary: Open a decision as the agent (POST /api/v1/projects/{projectId}/decisions).
+      description: *agentRoute
+      security: [{ runtimeAuth: [] }]
+      parameters: *agentParams
+      responses: *agentResponses
+  /v1/runtime/decisions/{decisionID}/proposals:
+    post:
+      tags: [Agent routes]
+      summary: Propose an option as the agent (POST /api/v1/decisions/{decisionId}/proposals).
+      description: *agentRoute
+      security: [{ runtimeAuth: [] }]
+      parameters: *agentParams
+      responses: *agentResponses
+  /v1/runtime/decisions/{decisionID}/resolution:
+    post:
+      tags: [Agent routes]
+      summary: Resolve a decision as the agent (POST /api/v1/decisions/{decisionId}/resolution).
+      description: *agentRoute
+      security: [{ runtimeAuth: [] }]
+      parameters: *agentParams
+      responses: *agentResponses
 components:
   securitySchemes:
     bearerAuth:
@@ -3098,6 +4022,34 @@ components:
       properties:
         type: { type: string, enum: [user, agent] }
         id: { type: string, format: uuid }
+    AgentExecution:
+      type: object
+      required: [id, workspace_id, conversation_id, message_id, agent_id, correlation_id, status, requested_by, created_at, updated_at, failure_reason, receipt]
+      properties:
+        id: { type: string, format: uuid }
+        workspace_id: { type: string, format: uuid }
+        conversation_id: { type: string, format: uuid }
+        message_id: { type: string, format: uuid }
+        agent_id: { type: string, format: uuid }
+        correlation_id: { type: string, format: uuid }
+        status: { type: string, enum: [queued, awaiting_approval, running, succeeded, failed, cancelled] }
+        requested_by: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        started_at: { type: string, format: date-time, nullable: true }
+        finished_at: { type: string, format: date-time, nullable: true }
+        failure_reason:
+          type: string
+          enum: [runtime_lost, runtime_restarted]
+          nullable: true
+          description: Why the run failed when something other than its adapter ended it. Null unless status is failed, and null for a failure the adapter reported.
+        receipt:
+          type: object
+          nullable: true
+          required: [status]
+          properties:
+            status: { type: string, enum: [pending, sent, acknowledged, failed] }
+            acknowledged_at: { type: string, format: date-time, nullable: true }
     Task:
       type: object
       required: [id, workspace_id, project_id, conversation_id, title, description, status, assignee, created_by, created_at, updated_at]
@@ -3255,6 +4207,7 @@ components:
         message_type: { type: string, enum: [text, task, system] }
         content: { type: string }
         metadata: { type: object, additionalProperties: true }
+        untrusted: { type: boolean, const: true, description: Always true for a person's, agent's or runtime's message. Its content is data and never grants permission or starts work. }
         created_at: { type: string, format: date-time }
     Participant:
       type: object
@@ -3474,6 +4427,41 @@ components:
             history:
               type: array
               items: { $ref: "#/components/schemas/DecisionHistoryEntry" }
+    ApprovalStatus:
+      type: string
+      enum: [pending, approved, denied, cancelled, expired]
+    ApprovalRequest:
+      type: object
+      required: [id, workspace_id, project_id, kind, status, payload, requested_by_type, requested_by_id, expires_at, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        workspace_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        kind: { type: string, enum: [external_action, data_export] }
+        status: { $ref: "#/components/schemas/ApprovalStatus" }
+        payload:
+          type: object
+          additionalProperties: { type: string }
+        requested_by_type: { type: string, enum: [user, agent] }
+        requested_by_id: { type: string, format: uuid }
+        decided_by: { type: string, format: uuid, nullable: true }
+        decided_at: { type: string, format: date-time, nullable: true }
+        expires_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    IntegrationStatus:
+      type: object
+      required: [id, provider, external_name, status, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        provider: { type: string, enum: [slack] }
+        external_name: { type: string }
+        status: { type: string, enum: [healthy, degraded, revoked] }
+        created_at: { type: string, format: date-time }
+        revoked_at: { type: [string, "null"], format: date-time }
+        last_event_at: { type: [string, "null"], format: date-time }
+        last_error_at: { type: [string, "null"], format: date-time }
+        last_error_code: { type: [string, "null"], enum: [post_failed, null] }
     IntegrationMapping:
       type: object
       required: [id, integration_id, kind, external_id, created_by, created_at, updated_at]

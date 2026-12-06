@@ -72,6 +72,16 @@ type Options struct {
 	HTTPClient *http.Client
 	// Handler gets the server's frames; nil drops them.
 	Handler Handler
+	// InFlight lists the frame ids of work held or running on this runtime.
+	// When set, Dial reports them as runtime.reconcile right after
+	// runtime.hello, so the server stops treating them as unacked.
+	InFlight func() []string
+	// Running lists the runs this runtime is running or still owes a status
+	// report for, and whether the list is complete. Dial sends it with the
+	// reconcile frame, marked complete, so the server fails every other run it
+	// has as running for this runtime. Incomplete, or longer than the frame can
+	// carry, it sends none and the server fails nothing.
+	Running func() ([]contracts.RuntimeReconcileRunningElem, bool)
 
 	HeartbeatInterval time.Duration // default 15s
 	PingInterval      time.Duration // default 30s
@@ -159,6 +169,26 @@ func Dial(ctx context.Context, opts Options) (*Conn, error) {
 		_ = ws.CloseNow()
 		return nil, fmt.Errorf("send runtime.hello: %w", err)
 	}
+	if opts.InFlight != nil || opts.Running != nil {
+		var ids []string
+		if opts.InFlight != nil {
+			ids = opts.InFlight()
+		}
+		var running []contracts.RuntimeReconcileRunningElem
+		var complete bool
+		if opts.Running != nil {
+			running, complete = opts.Running()
+		}
+		rec, err := reconcileFrame(ids, running, complete)
+		if err != nil {
+			_ = ws.CloseNow()
+			return nil, err
+		}
+		if err := ws.Write(wctx, websocket.MessageText, rec); err != nil {
+			_ = ws.CloseNow()
+			return nil, fmt.Errorf("send runtime.reconcile: %w", err)
+		}
+	}
 	cctx, ccancel := context.WithCancel(context.WithoutCancel(ctx))
 	return &Conn{ws: ws, opts: opts, out: make(chan []byte, sendQueue), ctx: cctx, cancel: ccancel}, nil
 }
@@ -219,6 +249,38 @@ func (c *Conn) Send(ctx context.Context, f contracts.Frame) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// maxInFlight is the runtime.reconcile schema's limit. It keeps the frame
+// under the gateway's 64 KiB read limit: a longer list is dropped there, and
+// the reconnect would then loop. Ids cut off here are still unacked on the
+// server, so it resends them and the inbox re-acks them.
+const maxInFlight = 1000
+
+// maxRunning is the schema's limit on the running set. With a full in_flight
+// list it keeps the frame under the same gateway limit. A longer set is not
+// truncated: a partial set would make the server fail runs the runtime has, so
+// the set is left out and the server fails nothing.
+const maxRunning = 200
+
+func reconcileFrame(ids []string, running []contracts.RuntimeReconcileRunningElem, complete bool) ([]byte, error) {
+	switch {
+	case ids == nil:
+		ids = []string{}
+	case len(ids) > maxInFlight:
+		ids = ids[:maxInFlight]
+	}
+	rec := contracts.RuntimeReconcile{InFlight: ids}
+	if complete && len(running) <= maxRunning {
+		yes := true
+		rec.RunningComplete = &yes
+		rec.Running = running
+	}
+	f, err := NewFrame("runtime.reconcile", rec)
+	if err != nil {
+		return nil, err
+	}
+	return encode(f)
 }
 
 // NewFrame wraps a payload in a version 1 frame with a fresh id.

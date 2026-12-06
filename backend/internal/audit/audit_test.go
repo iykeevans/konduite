@@ -121,3 +121,51 @@ func TestEmptyMetadataStoresEmptyObject(t *testing.T) {
 		t.Fatalf("metadata = %s (%v)", f.got[0].Metadata, err)
 	}
 }
+
+func TestWritePlatform(t *testing.T) {
+	valid := audit.Entry{
+		Actor:    audit.Actor{Type: audit.ActorUser, ID: uuid.New()},
+		Action:   audit.DeadLetterReplayed,
+		Resource: audit.Resource{Type: "dead_letter"},
+		Metadata: map[string]any{"seq": 7, "subject": "agenthub.x"},
+	}
+	with := func(f func(*audit.Entry)) audit.Entry {
+		e := valid
+		f(&e)
+		return e
+	}
+	tests := []struct {
+		name    string
+		entry   audit.Entry
+		wantErr error
+	}{
+		{"valid", valid, nil},
+		{"workspace id set", with(func(e *audit.Entry) { e.WorkspaceID = uuid.New() }), audit.ErrNotPlatform},
+		{"unknown action", with(func(e *audit.Entry) { e.Action = "nope" }), audit.ErrUnknownAction},
+		{"sensitive metadata", with(func(e *audit.Entry) { e.Metadata = map[string]any{"payload_body": "x"} }), audit.ErrSensitiveMetadata},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeInserter{}
+			err := audit.WritePlatform(t.Context(), f, tt.entry)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if tt.wantErr == nil && (len(f.got) != 1 || f.got[0].WorkspaceID != nil) {
+				t.Fatalf("inserted %+v, want one row with a nil workspace", f.got)
+			}
+			if tt.wantErr != nil && len(f.got) != 0 {
+				t.Fatal("a rejected entry reached the database")
+			}
+		})
+	}
+}
+
+func TestWriteStillRejectsNilWorkspaceForPlatformActions(t *testing.T) {
+	err := audit.Write(t.Context(), &fakeInserter{}, audit.Entry{
+		Actor: audit.Actor{Type: audit.ActorUser}, Action: audit.DeadLetterReplayed, Resource: audit.Resource{Type: "dead_letter"},
+	})
+	if !errors.Is(err, audit.ErrBadWorkspace) {
+		t.Fatalf("err = %v, want ErrBadWorkspace", err)
+	}
+}

@@ -16,12 +16,17 @@ Every message is one text frame holding JSON that validates against `packages/co
 
 | Direction | Type | Notes |
 | --- | --- | --- |
-| runtime to server | `runtime.hello` | Must be the first frame. Announces the runtime version and its agents. |
+| runtime to server | `runtime.hello` | Must be the first frame. Announces the runtime version, its agents and its `approval_mode` (`required` or `auto`; absent counts as required). |
 | runtime to server | `runtime.heartbeat` | Every 15 seconds after hello, with an empty `data`. See Presence. |
 | runtime to server | `runtime.event_ack` | Receipt ack for a pushed frame; see Acknowledgement. |
+| runtime to server | `runtime.reconcile` | Once per connection, right after hello: the frame ids of deliveries the runtime holds for approval or is running, and the runs it is running. See Reconciliation. |
+| runtime to server | `execution.status` | Where a run is: `running`, `succeeded`, `failed` or `cancelled`, by `message_id` and `agent_id`, and an optional `reason` (`runtime_restarted`, only with `failed`). Ids and status only. The frame id derives from the delivery id and the status. See Approvals. |
 | runtime to server | `runtime.session.discovered` | A provider session found for one of the runtime's agents; see Sessions. |
 | runtime to server | `runtime.session.updated` | A session changed state; `status: ended` ends it. See Sessions. |
-| server to runtime | `message.deliver` | One message for this runtime, with the delivery rows it covers. Carries content; the socket is authenticated and runtime-scoped. |
+| server to runtime | `message.deliver` | One message for this runtime, with the delivery rows it covers. Carries content; the socket is authenticated and runtime-scoped. Each target carries `approval` (`auto` or `required`), the effective mode. |
+| server to runtime | `execution.status_ack` | Receipt for an `execution.status` frame (`event_id`). The runtime keeps a report until it arrives. |
+| server to runtime | `execution.decision` | An owner's approval or denial of a run the runtime holds. Ids and status only; the frame id is the decision's id. See Approvals. |
+| server to runtime | `execution.cancel` | A user's cancel of a run the runtime may be running or holding. Ids only; the frame id is the cancel's id. The runtime stops or drops the run and reports `cancelled`. See Cancel. |
 
 ## Lifecycle
 
@@ -56,7 +61,7 @@ The runtime records each event it must act on in a local bbolt file (`runtime/in
 
 ## Sessions
 
-Both session frames carry `provider`, `agent_name`, `session_id`, `status` (`active`, `idle` or `ended`), an optional `title` (at most 200 characters) and `observed_at`. They carry no workspace, runtime, project or conversation id: the server finds the agent by provider and name inside the connection's runtime, so a runtime cannot touch another runtime's agent (AGENT-006).
+After each connection's `runtime.hello`, the runtime lists sessions for every announced agent whose adapter can list them and sends one `runtime.session.discovered` per session, with `status: idle`. Both session frames carry `provider`, `agent_name`, `session_id`, `status` (`active`, `idle` or `ended`), an optional `title` (at most 200 characters) and `observed_at`. They carry no workspace, runtime, project or conversation id: the server finds the agent by provider and name inside the connection's runtime, so a runtime cannot touch another runtime's agent (AGENT-006).
 
 - Both frames upsert the session keyed by `(agent, session_id)`. A frame applies only when `observed_at` is not older than the stored activity time, an `ended` session never reopens, and a repeat writes nothing. An `observed_at` more than a minute in the future is treated as now.
 - A new session and a status change enqueue `agent_session.created` or `agent_session.updated` in the same transaction. Events carry ids and status only.
@@ -82,4 +87,30 @@ Both session frames carry `provider`, `agent_name`, `session_id`, `status` (`act
 
 The runtime announces an empty agent list in `runtime.hello` until adapters are wired (RT-008). The server resends unacknowledged frames on each connect under the same ids, so the supervisor keeps no delivery state.
 
+## Reconciliation
+
+Right after `runtime.hello`, the runtime sends `runtime.reconcile` with `in_flight`: the frame ids of deliveries it holds for approval or is running (RT-009). The server treats each listed frame as received, through the same mark as an ack, so it stops resending or failing work the runtime already has. Frames the runtime has finished are not listed; their acks were already sent. The list says nothing about outcome. The runtime keeps the frame ids of held and running work until the execution ends, and caps the list at 1000 ids (the schema limit, which keeps the frame under the gateway's 64 KiB read limit); ids cut off are still unacked on the server, so they are resent and re-acked.
+
+The same frame can carry the runs the runtime has: `running` (message and agent ids, at most 200) and `running_complete: true`. When `running_complete` is true the list is the runtime's whole set, and the server fails every run it has as `running` for this runtime that is not listed, with reason `runtime_lost`, through the normal state machine (history row, `agent_execution.updated` with `reason`, metrics, one transaction per connection). `queued` and `awaiting_approval` runs are never touched. The set holds the runs the runtime is running plus any run it still owes an unacked status report for, so a run that finished while offline is finished by its report and not failed first. A runtime that cannot list its runs (an older one, more than 200, or an unreadable inbox) omits `running_complete` and the server fails nothing. The runtime records each started run in its inbox before the adapter starts and removes it after the final report is stored; at startup a leftover record is a run the previous process lost, so the runtime reports it `failed` with reason `runtime_restarted` (unless its final report is already stored) and clears the record. A worker sweeper is the backstop for a runtime that never comes back: a `running` run whose runtime has been offline longer than `EXECUTION_RUNTIME_LOST_TTL` (default 15 minutes, database clock) fails with `runtime_lost`. Runs of an online runtime are never swept.
+
+Resends never run work twice. The runtime inbox keeps done records for 14 days, longer than the default 7-day pending TTL, so a resend of an already-handled frame is only re-acked.
+
 A revoked runtime's access token is rejected at connect (401), at `GET /v1/runtime/self` and on `/v1/runtime/agents` (401), and a live connection closes with 4004 when the API instance holding it sees the `runtime.revoked` event.
+
+## Approvals
+
+A run waits for its owner (ADR-009). The runtime holds a delivery whose `approval` is not `auto`, or any delivery when its own `approval_mode` is not `auto`. The server stamps `approval: auto` only when the workspace policy and the runtime both say `auto`, so neither side alone can loosen the gate.
+
+An approval or denial made on the server becomes an `execution.decision` frame. The server sends it after the deliveries of the same pass, only once the runtime has the delivery it answers, and it stays unacked until the runtime acks it, so every connect resends it. The runtime matches the held delivery by `(message_id, agent_id)`: an approval releases it, a denial drops it. A decision for a delivery the runtime does not hold is acked and ignored. The server stops resending a decision once its delivery has `failed` (the runtime never got the run), and an `approved` one also once its run left `queued` (started, finished or cancelled); a `denied` one is resent until acked, because the runtime must drop its hold. Held deliveries are persisted in the inbox file, so they survive a restart and are reported in `runtime.reconcile` until decided.
+
+The server records the run itself: when the router inserts a delivery for an agent it inserts an execution in the same transaction, `awaiting_approval` or, when both modes are `auto`, `queued`. A delivery whose run is still `awaiting_approval` is always stamped `required`, whatever the modes say by the time it is pushed.
+
+The runtime reports what happens to a run with `execution.status`: `running` when the adapter starts, then `succeeded`, `failed` or `cancelled` from its terminal event, `failed` when the adapter cannot start, and `cancelled` when it drops a hold that waited longer than `hold_ttl` (default 7 days). The server takes the runtime from the connection, applies the report to its state machine and answers `execution.status_ack`. A repeat, a report for no run, or one the state machine refuses is acked and changes nothing, so resending is safe. The runtime writes each report to its inbox before it sends it, deletes it on the ack, and resends what is left after every connect.
+
+The owner decides from the runtime with `agenthub approvals`, which calls `/v1/runtime/approvals` and `/v1/runtime/executions/{id}/approve|deny` with the runtime access token. The server acts as the runtime's registering user and `authz.Can` checks that user's current role.
+
+## Cancel
+
+A cancel the user makes on a queued or running run becomes an `execution.cancel` frame (`execution_id`, `message_id`, `agent_id`). The server sends it after the deliveries and decisions of the same pass and keeps it unacked until the runtime acks it, so every connect resends it: a runtime that was offline gets it on reconnect. The runtime matches the run by `(message_id, agent_id)`. A running adapter has its context canceled, once; a held delivery is dropped without running. Either way the runtime reports `cancelled` with `execution.status`, and the server treats that as a no-op when it already has the status. A cancel for a run the runtime does not hold is reported cancelled and acked, with no error. Unlike other pushed frames, the runtime acks `execution.cancel` only after the adapter has stopped and the report is stored, so an ack means applied. A slow adapter delays the ack but not other frames; after a stop timeout (10 seconds by default) the runtime reports and acks anyway. A cancel that was not acked, because the runtime crashed or the connection dropped first, is resent on connect and applied again; a resend while the first is still stopping does not stop the adapter twice. A run cancelled while awaiting approval gets the denial decision instead, as before.
+
+A run created `queued` at routing time gets an `approved` decision as well. If the workspace or runtime mode flips to `required` before the delivery is pushed, the runtime holds it and that decision releases it; otherwise the decision finds no held run and is ignored.

@@ -23,11 +23,39 @@ Read this index at task startup, then load the notes relevant to the work. Proje
 - [Notifications](notifications.md) — event-type to notification rule registry, UNIQUE(user_id, event_id) dedupe, ids-only rows; how to wire a new event.
 - [Activity feed](activity-feed.md) — project feed merges sources by (occurred_at, id); add tasks/blockers/decisions as one file plus one line in DefaultSources.
 - [Slack OAuth](slack-oauth.md) — one-time state, public callback, AES-GCM token at rest, SLACK_* config all-or-nothing.
+- [Integration health](integration-health.md) — Slack healthy/degraded/revoked derived from one row, written by ingress, the processor and install; health_changed on transitions; owners and admins notified; GET /api/v1/integrations.
+- [Slack rate limits](slack-rate-limits.md) — inside the slack-outbound consumer: per-workspace Retry-After window, nats.RetryAfter delayed nak without charging the row, revoked token marks the integration and is permanent.
+- [Slack outbound delivery](slack-outbound-delivery.md) — message.created to mapped Slack channels: one row per (integration, message), Slack-origin echo skip, escaped text, permanent vs transient codes, duplicate window and no-authz-in-worker gaps.
+- [Slack inbound processing](slack-inbound-processing.md) — stored Slack event to message: posts as the mapped member, skips are final, trigger mode is "/" or "<@", idempotency key slack:<inbound id>.
+- [Slack thread mapping](slack-thread-mapping.md) — Slack thread root ts to message id (slack_thread_mappings); replies use the existing messages.parent_id, unknown roots post top-level, outbound replies carry thread_ts.
+- [Slack loop prevention](slack-loop-prevention.md) — echo guards on inbound (bot_id, bot user id, konduite_origin marker), IsSlackOrigin for outbound mirrors (SLACK-005 must set the marker).
 - [Tracing](tracing.md) — trace context API → outbox row → NATS headers → consumer; stops at the WebSocket and runtime (frame.json forbids extra fields).
+- [Agent discovery](agent-discovery.md) — startup Detect under a 5 s budget, only installed valid providers in runtime.hello, name = provider, local paths never announced.
+- [Approvals follow-up](approvals-followup.md) — the router creates the run row with each agent delivery, runtime execution.status reports and their ack, hold expiry, when a decision stops resending; COL-005 generic approvals still open.
 - [Runtime presence](runtime-presence.md) — online/offline from connect, heartbeat, close and sweep; a replaced connection stays online; a heartbeat can revive an offline runtime.
+- [Claude Code adapter](claude-code-adapter.md) — claude -p stream-json, prompt on stdin, output and terminal mapping, SIGINT then kill on cancel, capabilities cancel+streaming only; stream shape not yet live-verified.
 - [Adapter interface](adapter-interface.md) — AgentAdapter contract: Start/handle/events, cancel by context, resume in Start, shared adaptertest suite.
+- [Agent sessions](agent-sessions.md) — runtime.session.* frames, upsert rules, nothing on the bus, read routes, session discovery on connect (ADP-004).
+- [Codex adapter](codex-adapter.md) — codex exec --json per message, read-only sandbox pinned, prompt after `--`, resume by session id, fake-runner seam; live CLI flags unverified.
 - [Agent sessions](agent-sessions.md) — runtime.session.* frames, upsert rules, nothing on the bus, read routes.
-- [Audit logs](audit-logs.md) — audit.Write, allowed metadata, append-only trigger, owner/admin read API.
+- [Session resumption](session-resumption.md) — runtime half of ADP-005: conversation+agent → session in the Dispatcher, resume only when SupportsResume, one fresh retry on failure, in-memory store; server linkage still missing.
+- [Audit logs](audit-logs.md) — audit.Write, allowed metadata, append-only trigger, owner/admin read API, platform-scope rows (WritePlatform) for dead-letter replay.
 - [Delivery sweeper](delivery-sweeper.md) — worker retries unacked deliveries and fails stale ones: attempts, TTL, late-ack revival.
 - [Runtime reconnection](runtime-reconnection.md) — agenthub start supervisor, backoff, which close codes stop it.
 - [Execution approval policy](execution-approval-policy.md) — stricter-of modes, owner/admin approve, CLI acts as registering user, queued runs keep creation-time authorization.
+- [Runtime agent id mapping](runtime-agent-id-mapping.md) — deliver recipient agent uuid → (provider, name) via a runtime-side cache over GET /v1/runtime/agents, refresh on miss; frame schema unchanged.
+- [M1 round-trip gate](m1-roundtrip-gate.md) — MSG-013 e2e in backend/e2e on runtime/runtimetest (real connection, inbox, echo); echo reply still a user post; Quiesce before counting runs and before flipping a fault (sweeper re-push flake); mutation results.
+- [M1 round-trip gate](m1-roundtrip-gate.md) — MSG-013 e2e in backend/e2e: what is real vs a frame-level test client, no polling rules, cases covered.
+- [Load test](load-test.md) — OBS-008 runtime/delivery load test: Go test on the e2e stack under the load tag, paced posts, P95 2s budget, measured fan-out limit.
+- [Runtime reconciliation](runtime-reconciliation.md) — runtime.reconcile after each connect lists held/running frame ids; server acks them via the ack path; 1000-id cap; resends never run twice.
+- [Untrusted input](untrusted-input.md) — trust.Origin: only the platform is trusted, messages.untrusted column (fails closed), central limits, ingress tests for messages, Slack and runtime frames.
+- [Task execution dispatch](task-execution-dispatch.md) — runtime dispatcher: run or hold (auto only when runtime and server stamp allow), decisions from the server, holds persisted in the inbox, failures final, cancel by context; known gaps.
+- [Agent executions](agent-executions.md) — server side of a run: one per message and agent, state machine (awaiting_approval reserved), receipt apart from status, cancel rules, ids-only execution events with project_id.
+- [Execution approvals](execution-approvals.md) — SEC-006 both halves: stricter-of mode and delivery stamp, runtime-credential approve path (registering user's role), execution.decision transport and reconnect, persisted holds; non-task holds and no outcome report are gaps.
+- [Execution cancel](execution-cancel.md) — execution.cancel frame for queued/running cancels: execution_cancels table, push and ack like decisions, runtime stops or drops and reports cancelled; queued-at-routing approval closes the mode-flip hole.
+- [Execution metrics](execution-metrics.md) — OBS-005 execution metrics recorded in-process after commit (not from the bus), bounded provider/state labels, approval wait from history, silent until runtime transitions land.
+- [Failure suite](failure-suite.md) — MSG-014 faults: router stop/start, commit-then-fail, aborted tx trigger, dropped DB connections, NATS outage via Toxiproxy (not a container restart), poison to DLQ, sweeper expiry.
+- [Custom adapters](custom-adapters.md) — third-party agents declared under adapters: in the runtime config, child process over stdin/stdout JSON, env allow-list, adapters subtree exempt from the secret-key scan.
+- [Agent posting](agent-posting.md) — agent principal minted from a verified runtime token (X-Agent-ID, same workspace and runtime), POST /v1/runtime/conversations/{id}/messages, conversation.view/contribute by participation plus project grant.
+- [MCP server](mcp-server.md) — packages/mcp-server + `agenthub mcp`: 11 tools over the official Go SDK, agent runtime routes reusing the user handlers behind runtimeauth, token source injected, backend denials become tool errors.
+- [Generic approvals](generic-approvals.md) — approval requests for actions beyond runs (COL-005): kind registry, flat string payload that never grants, owner/admin decide via workspace.approvals.decide, lazy 24 h expiry, server never runs the action.

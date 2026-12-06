@@ -29,6 +29,7 @@ type fakeRepo struct {
 	failSaveWith  error
 	conversations map[uuid.UUID]uuid.UUID
 	mappings      map[uuid.UUID]integrations.Mapping
+	health        map[uuid.UUID]integrations.Health
 }
 
 type stateRow struct{ workspaceID, userID uuid.UUID }
@@ -40,7 +41,21 @@ func newFakeRepo() *fakeRepo {
 		stored:        map[uuid.UUID]integrations.Stored{},
 		conversations: map[uuid.UUID]uuid.UUID{},
 		mappings:      map[uuid.UUID]integrations.Mapping{},
+		health:        map[uuid.UUID]integrations.Health{},
 	}
+}
+
+func (f *fakeRepo) ListWithHealth(_ context.Context, workspaceID uuid.UUID) ([]integrations.IntegrationStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []integrations.IntegrationStatus
+	for id, s := range f.stored {
+		if s.WorkspaceID != workspaceID {
+			continue
+		}
+		out = append(out, integrations.IntegrationStatus{Integration: s.Integration, Health: f.health[id]})
+	}
+	return out, nil
 }
 
 func (f *fakeRepo) Role(_ context.Context, workspaceID, userID uuid.UUID) (authz.Role, error) {
@@ -104,6 +119,19 @@ func (f *fakeRepo) Delete(_ context.Context, id, _ uuid.UUID) error {
 	}
 	delete(f.stored, id)
 	f.audits = append(f.audits, "integration.disconnected")
+	return nil
+}
+
+func (f *fakeRepo) MarkRevoked(_ context.Context, id uuid.UUID) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s, ok := f.stored[id]
+	if !ok || s.Health == integrations.HealthRevoked {
+		return nil
+	}
+	s.Health = integrations.HealthRevoked
+	f.stored[id] = s
+	f.audits = append(f.audits, "integration.revoked")
 	return nil
 }
 

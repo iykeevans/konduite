@@ -12,6 +12,11 @@
       "minLength": 1,
       "maxLength": 64
     },
+    "approval_mode": {
+      "description": "The runtime's local approval setting (ADR-009). The server applies the stricter of this and the workspace policy. Absent means unknown, which the server treats as required.",
+      "type": "string",
+      "enum": ["required", "auto"]
+    },
     "agents": {
       "type": "array",
       "maxItems": 64,

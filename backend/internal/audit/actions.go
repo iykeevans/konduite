@@ -36,9 +36,17 @@ const (
 
 	IntegrationConnected      = "integration.connected"
 	IntegrationDisconnected   = "integration.disconnected"
+	IntegrationRevoked        = "integration.revoked"
 	IntegrationMappingCreated = "integration.mapping_created"
 	IntegrationMappingUpdated = "integration.mapping_updated"
 	IntegrationMappingDeleted = "integration.mapping_deleted"
+)
+
+// Conversations and their participants.
+const (
+	ConversationCreated            = "conversation.created"
+	ConversationParticipantAdded   = "conversation.participant_added"
+	ConversationParticipantRemoved = "conversation.participant_removed"
 )
 
 // Agent grants on a project (AGENT-005).
@@ -48,11 +56,19 @@ const (
 	ProjectAgentRevoked            = "project.agent_revoked"
 )
 
-// Reserved for the approval and execution tickets; nothing emits them yet.
+// Platform-scope actions: written with WritePlatform, no workspace.
+const (
+	DeadLetterReplayed = "deadletter.replayed"
+)
+
+// Approval decisions (SEC-006, COL-005) are written with the status change.
+// The execution kinds are reserved and nothing emits them yet.
 const (
 	ApprovalRequested  = "approval.requested"
 	ApprovalGranted    = "approval.granted"
 	ApprovalDenied     = "approval.denied"
+	ApprovalCancelled  = "approval.cancelled"
+	ApprovalExpired    = "approval.expired"
 	ExecutionStarted   = "execution.started"
 	ExecutionCompleted = "execution.completed"
 	ExecutionCancelled = "execution.cancelled"
@@ -77,9 +93,12 @@ func All() []string {
 		ProjectMemberAdded, ProjectMemberRoleChanged, ProjectMemberRemoved,
 		TaskCreated, TaskUpdated, BlockerRaised, BlockerResolved, DecisionCreated, DecisionResolved,
 		AgentCreated, AgentUpdated, AgentDeleted, RuntimeRegistered, RuntimeRevoked,
-		IntegrationConnected, IntegrationDisconnected, IntegrationMappingCreated,
+		IntegrationConnected, IntegrationDisconnected, IntegrationRevoked, IntegrationMappingCreated,
 		IntegrationMappingUpdated, IntegrationMappingDeleted,
 		ProjectAgentGranted, ProjectAgentPermissionsChanged, ProjectAgentRevoked, ApprovalRequested, ApprovalGranted, ApprovalDenied,
+		ApprovalCancelled, ApprovalExpired,
 		ExecutionStarted, ExecutionCompleted, ExecutionCancelled,
+		ConversationCreated, ConversationParticipantAdded, ConversationParticipantRemoved,
+		DeadLetterReplayed,
 	}
 }

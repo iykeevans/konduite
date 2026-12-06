@@ -66,17 +66,31 @@ func Recipients(sender Sender, participants []Participant) []Recipient {
 
 // Router routes message.created events to message_deliveries.
 type Router struct {
-	pool   db.Beginner
-	logger *slog.Logger
+	pool    db.Beginner
+	logger  *slog.Logger
+	starter ExecutionStarter
+}
+
+// RouterOption configures a Router.
+type RouterOption func(*Router)
+
+// WithExecutionStarter makes the router record a run for each agent delivery
+// it inserts, in the same transaction.
+func WithExecutionStarter(s ExecutionStarter) RouterOption {
+	return func(r *Router) { r.starter = s }
 }
 
 // NewRouter returns a router writing through pool. A nil logger uses
 // slog.Default().
-func NewRouter(pool db.Beginner, logger *slog.Logger) *Router {
+func NewRouter(pool db.Beginner, logger *slog.Logger, opts ...RouterOption) *Router {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Router{pool: pool, logger: logger}
+	r := &Router{pool: pool, logger: logger}
+	for _, o := range opts {
+		o(r)
+	}
+	return r
 }
 
 // Handle routes one message.created event. It is a nats.Handler.
@@ -102,12 +116,17 @@ func (r *Router) Handle(ctx context.Context, d nats.Delivery) error {
 	ctx = log.WithCorrelationID(ctx, env.CorrelationID)
 
 	var created []store.MessageDelivery
+	var afterCommit []func(context.Context)
 	err = db.WithTx(ctx, r.pool, func(ctx context.Context, tx pgx.Tx) error {
-		created, err = route(ctx, store.New(tx), messageID, cause)
+		afterCommit = nil
+		created, afterCommit, err = route(ctx, store.New(tx), r.starter, messageID, cause)
 		return err
 	})
 	if err != nil {
 		return err
+	}
+	for _, f := range afterCommit {
+		f(ctx)
 	}
 	r.logger.InfoContext(ctx, "message routed", "message_id", messageID, "event_id", d.EventID,
 		"new_deliveries", len(created), "runtimes_woken", len(wakeUps(created)))
@@ -129,19 +148,19 @@ func decode(raw []byte) (contracts.Envelope, contracts.MessageCreated, error) {
 	return env, ev, nil
 }
 
-func route(ctx context.Context, q *store.Queries, messageID, cause uuid.UUID) ([]store.MessageDelivery, error) {
+func route(ctx context.Context, q *store.Queries, starter ExecutionStarter, messageID, cause uuid.UUID) ([]store.MessageDelivery, []func(context.Context), error) {
 	m, err := q.GetMessageForRouting(ctx, messageID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nats.Permanent(fmt.Errorf("message %s not found", messageID))
+		return nil, nil, nats.Permanent(fmt.Errorf("message %s not found", messageID))
 	}
 	if err != nil {
-		return nil, fmt.Errorf("load message: %w", err)
+		return nil, nil, fmt.Errorf("load message: %w", err)
 	}
 	rows, err := q.ListRoutingParticipants(ctx, store.ListRoutingParticipantsParams{
 		WorkspaceID: m.WorkspaceID, ConversationID: m.ConversationID,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("list participants: %w", err)
+		return nil, nil, fmt.Errorf("list participants: %w", err)
 	}
 	participants := make([]Participant, 0, len(rows))
 	for _, row := range rows {
@@ -157,6 +176,7 @@ func route(ctx context.Context, q *store.Queries, messageID, cause uuid.UUID) ([
 	sender := Sender{Kind: conversations.ParticipantKind(m.SenderType), ID: m.SenderID}
 
 	var created []store.MessageDelivery
+	var afterCommit []func(context.Context)
 	for _, rc := range Recipients(sender, participants) {
 		row, err := q.InsertDelivery(ctx, store.InsertDeliveryParams{
 			WorkspaceID:    m.WorkspaceID,
@@ -171,9 +191,22 @@ func route(ctx context.Context, q *store.Queries, messageID, cause uuid.UUID) ([
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("insert delivery: %w", err)
+			return nil, nil, fmt.Errorf("insert delivery: %w", err)
 		}
 		created = append(created, row)
+		if starter == nil || rc.Kind != conversations.KindAgent || rc.RuntimeID == nil {
+			continue
+		}
+		after, err := starter.StartForDelivery(ctx, q, ExecutionCandidate{
+			WorkspaceID: m.WorkspaceID, ProjectID: m.ProjectID, ConversationID: m.ConversationID,
+			MessageID: m.ID, AgentID: rc.ID, RuntimeID: *rc.RuntimeID, RequestedBy: m.SenderID,
+		})
+		if err != nil {
+			return nil, nil, fmt.Errorf("start execution: %w", err)
+		}
+		if after != nil {
+			afterCommit = append(afterCommit, after)
+		}
 	}
 
 	for _, w := range wakeUps(created) {
@@ -197,10 +230,10 @@ func route(ctx context.Context, q *store.Queries, messageID, cause uuid.UUID) ([
 				DeliveryIds:    ids,
 			},
 		}); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	return created, nil
+	return created, afterCommit, nil
 }
 
 type wakeUp struct {

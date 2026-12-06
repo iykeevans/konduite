@@ -51,7 +51,11 @@ func (s *Service) SyncFromHello(ctx context.Context, rt Runtime, hello contracts
 		announced = append(announced, n)
 	}
 
-	agents, err := s.repo.Sync(ctx, rt, announced)
+	var mode string
+	if hello.ApprovalMode != nil {
+		mode = string(*hello.ApprovalMode)
+	}
+	agents, err := s.repo.Sync(ctx, rt, announced, mode)
 	if errors.Is(err, ErrRuntimeNotFound) {
 		return nil, errs.NotFound("runtime not found")
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	auditlog "github.com/iykeevans/konduite/backend/internal/audit"
+	"github.com/iykeevans/konduite/backend/internal/auth"
 	"github.com/iykeevans/konduite/backend/internal/authz"
 	"github.com/iykeevans/konduite/backend/internal/events"
 	"github.com/iykeevans/konduite/backend/internal/platform/db"
@@ -243,9 +244,16 @@ func assigneeString(a *Assignee) string {
 	return a.Type + ":" + a.ID.String()
 }
 
+// audit attributes the write to an agent when the request's principal is that
+// agent. The repository takes only the actor id, so the kind comes from the
+// context the service was called with.
 func audit(ctx context.Context, q *store.Queries, t Task, actorID uuid.UUID, action string, metadata any) error {
+	actorType := auditlog.ActorUser
+	if p, ok := auth.PrincipalFrom(ctx); ok && p.Kind == auth.KindAgent && p.ID == actorID {
+		actorType = auditlog.ActorAgent
+	}
 	return auditlog.Write(ctx, q, auditlog.Entry{
-		WorkspaceID: t.WorkspaceID, Actor: auditlog.Actor{Type: auditlog.ActorUser, ID: actorID},
+		WorkspaceID: t.WorkspaceID, Actor: auditlog.Actor{Type: actorType, ID: actorID},
 		Action: action, Resource: auditlog.Resource{Type: "task", ID: t.ID}, Metadata: metadata,
 	})
 }

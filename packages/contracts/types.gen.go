@@ -52,6 +52,91 @@ type AgentCapabilities struct {
 	SupportsStreaming *bool `json:"supports_streaming,omitempty,omitzero"`
 }
 
+// An agent was asked to run on a task message. Ids, correlation id and status
+// only: the message content never reaches the bus.
+type AgentExecutionCreated struct {
+	// AgentID corresponds to the JSON schema field "agent_id".
+	AgentID string `json:"agent_id"`
+
+	// ConversationID corresponds to the JSON schema field "conversation_id".
+	ConversationID string `json:"conversation_id"`
+
+	// CorrelationID corresponds to the JSON schema field "correlation_id".
+	CorrelationID string `json:"correlation_id"`
+
+	// ExecutionID corresponds to the JSON schema field "execution_id".
+	ExecutionID string `json:"execution_id"`
+
+	// MessageID corresponds to the JSON schema field "message_id".
+	MessageID string `json:"message_id"`
+
+	// RequestedBy corresponds to the JSON schema field "requested_by".
+	RequestedBy string `json:"requested_by"`
+
+	// Status corresponds to the JSON schema field "status".
+	Status AgentExecutionCreatedStatus `json:"status"`
+}
+
+type AgentExecutionCreatedStatus string
+
+const AgentExecutionCreatedStatusAwaitingApproval AgentExecutionCreatedStatus = "awaiting_approval"
+const AgentExecutionCreatedStatusCancelled AgentExecutionCreatedStatus = "cancelled"
+const AgentExecutionCreatedStatusFailed AgentExecutionCreatedStatus = "failed"
+const AgentExecutionCreatedStatusQueued AgentExecutionCreatedStatus = "queued"
+const AgentExecutionCreatedStatusRunning AgentExecutionCreatedStatus = "running"
+const AgentExecutionCreatedStatusSucceeded AgentExecutionCreatedStatus = "succeeded"
+
+// An execution changed status. Ids and statuses only: consumers read the execution
+// by id.
+type AgentExecutionUpdated struct {
+	// AgentID corresponds to the JSON schema field "agent_id".
+	AgentID string `json:"agent_id"`
+
+	// ConversationID corresponds to the JSON schema field "conversation_id".
+	ConversationID string `json:"conversation_id"`
+
+	// CorrelationID corresponds to the JSON schema field "correlation_id".
+	CorrelationID string `json:"correlation_id"`
+
+	// ExecutionID corresponds to the JSON schema field "execution_id".
+	ExecutionID string `json:"execution_id"`
+
+	// MessageID corresponds to the JSON schema field "message_id".
+	MessageID string `json:"message_id"`
+
+	// PreviousStatus corresponds to the JSON schema field "previous_status".
+	PreviousStatus AgentExecutionUpdatedPreviousStatus `json:"previous_status"`
+
+	// Set when the server or runtime failed the run for a known cause.
+	Reason *AgentExecutionUpdatedReason `json:"reason,omitempty,omitzero"`
+
+	// Status corresponds to the JSON schema field "status".
+	Status AgentExecutionUpdatedStatus `json:"status"`
+}
+
+type AgentExecutionUpdatedPreviousStatus string
+
+const AgentExecutionUpdatedPreviousStatusAwaitingApproval AgentExecutionUpdatedPreviousStatus = "awaiting_approval"
+const AgentExecutionUpdatedPreviousStatusCancelled AgentExecutionUpdatedPreviousStatus = "cancelled"
+const AgentExecutionUpdatedPreviousStatusFailed AgentExecutionUpdatedPreviousStatus = "failed"
+const AgentExecutionUpdatedPreviousStatusQueued AgentExecutionUpdatedPreviousStatus = "queued"
+const AgentExecutionUpdatedPreviousStatusRunning AgentExecutionUpdatedPreviousStatus = "running"
+const AgentExecutionUpdatedPreviousStatusSucceeded AgentExecutionUpdatedPreviousStatus = "succeeded"
+
+type AgentExecutionUpdatedReason string
+
+const AgentExecutionUpdatedReasonRuntimeLost AgentExecutionUpdatedReason = "runtime_lost"
+const AgentExecutionUpdatedReasonRuntimeRestarted AgentExecutionUpdatedReason = "runtime_restarted"
+
+type AgentExecutionUpdatedStatus string
+
+const AgentExecutionUpdatedStatusAwaitingApproval AgentExecutionUpdatedStatus = "awaiting_approval"
+const AgentExecutionUpdatedStatusCancelled AgentExecutionUpdatedStatus = "cancelled"
+const AgentExecutionUpdatedStatusFailed AgentExecutionUpdatedStatus = "failed"
+const AgentExecutionUpdatedStatusQueued AgentExecutionUpdatedStatus = "queued"
+const AgentExecutionUpdatedStatusRunning AgentExecutionUpdatedStatus = "running"
+const AgentExecutionUpdatedStatusSucceeded AgentExecutionUpdatedStatus = "succeeded"
+
 // A session record was stored for an agent. Ids and status only: the title and the
 // provider session id never reach the bus.
 type AgentSessionCreated struct {
@@ -109,6 +194,56 @@ type AnnouncedAgent struct {
 	// Version corresponds to the JSON schema field "version".
 	Version *string `json:"version,omitempty,omitzero"`
 }
+
+// An approval request reached a final status. Ids and status only: the requester
+// reads the request by id to see it.
+type ApprovalDecided struct {
+	// ApprovalID corresponds to the JSON schema field "approval_id".
+	ApprovalID string `json:"approval_id"`
+
+	// DecidedBy corresponds to the JSON schema field "decided_by".
+	DecidedBy *string `json:"decided_by,omitempty,omitzero"`
+
+	// Kind corresponds to the JSON schema field "kind".
+	Kind string `json:"kind"`
+
+	// ProjectID corresponds to the JSON schema field "project_id".
+	ProjectID string `json:"project_id"`
+
+	// Status corresponds to the JSON schema field "status".
+	Status ApprovalDecidedStatus `json:"status"`
+}
+
+type ApprovalDecidedStatus string
+
+const ApprovalDecidedStatusApproved ApprovalDecidedStatus = "approved"
+const ApprovalDecidedStatusCancelled ApprovalDecidedStatus = "cancelled"
+const ApprovalDecidedStatusDenied ApprovalDecidedStatus = "denied"
+const ApprovalDecidedStatusExpired ApprovalDecidedStatus = "expired"
+
+// An approval was requested for an action on a project. Carries ids and the kind,
+// never the payload: consumers read the request by id.
+type ApprovalRequested struct {
+	// ApprovalID corresponds to the JSON schema field "approval_id".
+	ApprovalID string `json:"approval_id"`
+
+	// Kind corresponds to the JSON schema field "kind".
+	Kind string `json:"kind"`
+
+	// ProjectID corresponds to the JSON schema field "project_id".
+	ProjectID string `json:"project_id"`
+
+	// RequestedByID corresponds to the JSON schema field "requested_by_id".
+	RequestedByID string `json:"requested_by_id"`
+
+	// RequestedByType corresponds to the JSON schema field "requested_by_type".
+	RequestedByType ApprovalRequestedRequestedByType `json:"requested_by_type"`
+}
+
+type ApprovalRequestedRequestedByType string
+
+const ApprovalRequestedRequestedByTypeAgent ApprovalRequestedRequestedByType = "agent"
+const ApprovalRequestedRequestedByTypeUser ApprovalRequestedRequestedByType = "user"
 
 type BlockerActor struct {
 	// ID corresponds to the JSON schema field "id".
@@ -214,6 +349,11 @@ type DeliveredMessageSender struct {
 }
 
 type DeliveryTarget struct {
+	// The effective approval mode for this delivery (ADR-009): auto only when the
+	// workspace policy and the runtime both allow it. Absent or required means the
+	// runtime holds the delivery for its owner.
+	Approval *MessageDeliverDeliveriesElemApproval `json:"approval,omitempty,omitzero"`
+
 	// DeliveryID corresponds to the JSON schema field "delivery_id".
 	DeliveryID string `json:"delivery_id"`
 
@@ -255,6 +395,85 @@ type Envelope struct {
 	// WorkspaceID corresponds to the JSON schema field "workspace_id".
 	WorkspaceID string `json:"workspace_id"`
 }
+
+// A user's cancel of a run the runtime may be running or holding, pushed by the
+// server. The frame id is the cancel row's id: it is stable across resends, so the
+// runtime dedupes by it and acks it with runtime.event_ack. The runtime matches
+// the run by message_id and agent_id, stops it if it is running or drops it if it
+// is held, and then reports cancelled with execution.status. Ids only: a cancel
+// never carries message content and never grants permission.
+type ExecutionCancel struct {
+	// AgentID corresponds to the JSON schema field "agent_id".
+	AgentID string `json:"agent_id"`
+
+	// ExecutionID corresponds to the JSON schema field "execution_id".
+	ExecutionID string `json:"execution_id"`
+
+	// MessageID corresponds to the JSON schema field "message_id".
+	MessageID string `json:"message_id"`
+}
+
+// An owner's decision on a run the runtime holds for approval, pushed by the
+// server. The frame id is the decision's id: it is stable across resends, so the
+// runtime dedupes by it and acks it with runtime.event_ack. The runtime matches
+// the held delivery by message_id and agent_id. Ids and status only: the decision
+// never carries message content and never grants permission by itself.
+type ExecutionDecision struct {
+	// AgentID corresponds to the JSON schema field "agent_id".
+	AgentID string `json:"agent_id"`
+
+	// Decision corresponds to the JSON schema field "decision".
+	Decision ExecutionDecisionDecision `json:"decision"`
+
+	// ExecutionID corresponds to the JSON schema field "execution_id".
+	ExecutionID string `json:"execution_id"`
+
+	// MessageID corresponds to the JSON schema field "message_id".
+	MessageID string `json:"message_id"`
+}
+
+type ExecutionDecisionDecision string
+
+const ExecutionDecisionDecisionApproved ExecutionDecisionDecision = "approved"
+const ExecutionDecisionDecisionDenied ExecutionDecisionDecision = "denied"
+
+// A runtime's report of where a run it holds or started is. The frame id is
+// derived from the delivery id and the status, so a resend dedupes; the server
+// acks it with execution.status_ack. The server matches the run by message_id and
+// agent_id and takes the runtime from the connection. Ids and status only: never
+// message content, and a report never grants permission.
+type ExecutionStatus struct {
+	// AgentID corresponds to the JSON schema field "agent_id".
+	AgentID string `json:"agent_id"`
+
+	// MessageID corresponds to the JSON schema field "message_id".
+	MessageID string `json:"message_id"`
+
+	// Why a failed run failed, when the runtime knows: runtime_restarted means the
+	// process died while it ran. Honoured only with status failed.
+	Reason *ExecutionStatusReason `json:"reason,omitempty,omitzero"`
+
+	// Status corresponds to the JSON schema field "status".
+	Status ExecutionStatusStatus `json:"status"`
+}
+
+// The server's receipt for an execution.status frame. The runtime stops resending
+// the report with that id.
+type ExecutionStatusAck struct {
+	// Id of the execution.status frame being acknowledged.
+	EventID string `json:"event_id"`
+}
+
+type ExecutionStatusReason string
+
+const ExecutionStatusReasonRuntimeRestarted ExecutionStatusReason = "runtime_restarted"
+
+type ExecutionStatusStatus string
+
+const ExecutionStatusStatusCancelled ExecutionStatusStatus = "cancelled"
+const ExecutionStatusStatusFailed ExecutionStatusStatus = "failed"
+const ExecutionStatusStatusRunning ExecutionStatusStatus = "running"
+const ExecutionStatusStatusSucceeded ExecutionStatusStatus = "succeeded"
 
 // A WebSocket frame between a runtime and the API. It carries no tenant fields:
 // the server takes the runtime, workspace and user from the runtime's credential.
@@ -298,6 +517,25 @@ type IntegrationEventReceived struct {
 type IntegrationEventReceivedProvider string
 
 const IntegrationEventReceivedProviderSlack IntegrationEventReceivedProvider = "slack"
+
+// An installed integration's derived status changed. Carries ids and the new
+// status only; the reason stays in the integration_health row.
+type IntegrationHealthChanged struct {
+	// IntegrationID corresponds to the JSON schema field "integration_id".
+	IntegrationID string `json:"integration_id"`
+
+	// Status corresponds to the JSON schema field "status".
+	Status IntegrationHealthChangedStatus `json:"status"`
+
+	// WorkspaceID corresponds to the JSON schema field "workspace_id".
+	WorkspaceID string `json:"workspace_id"`
+}
+
+type IntegrationHealthChangedStatus string
+
+const IntegrationHealthChangedStatusDegraded IntegrationHealthChangedStatus = "degraded"
+const IntegrationHealthChangedStatusHealthy IntegrationHealthChangedStatus = "healthy"
+const IntegrationHealthChangedStatusRevoked IntegrationHealthChangedStatus = "revoked"
 
 // A runtime acknowledged a delivery: it has durably recorded the message. This is
 // receipt, not execution. Carries ids only; consumers read the delivery or message
@@ -400,6 +638,11 @@ type MessageDeliver struct {
 	SequenceNumber int `json:"sequence_number"`
 }
 
+type MessageDeliverDeliveriesElemApproval string
+
+const MessageDeliverDeliveriesElemApprovalAuto MessageDeliverDeliveriesElemApproval = "auto"
+const MessageDeliverDeliveriesElemApprovalRequired MessageDeliverDeliveriesElemApproval = "required"
+
 type MessageDeliverDeliveriesElemRecipientType string
 
 const MessageDeliverDeliveriesElemRecipientTypeAgent MessageDeliverDeliveriesElemRecipientType = "agent"
@@ -467,11 +710,61 @@ type MessageSender struct {
 	Type MessageCreatedSenderType `json:"type"`
 }
 
+// A user cancelled a run a runtime may be running. Published on
+// agenthub.rt.<runtime_id>.deliver to wake that runtime's connection, which then
+// pushes the cancel as execution.cancel. Carries ids only; the connection loads
+// the cancel row.
+type RuntimeCancel struct {
+	// AgentID corresponds to the JSON schema field "agent_id".
+	AgentID string `json:"agent_id"`
+
+	// CancelID corresponds to the JSON schema field "cancel_id".
+	CancelID string `json:"cancel_id"`
+
+	// ExecutionID corresponds to the JSON schema field "execution_id".
+	ExecutionID string `json:"execution_id"`
+
+	// MessageID corresponds to the JSON schema field "message_id".
+	MessageID string `json:"message_id"`
+
+	// RuntimeID corresponds to the JSON schema field "runtime_id".
+	RuntimeID string `json:"runtime_id"`
+}
+
 // A runtime completed its hello and is online.
 type RuntimeConnected struct {
 	// RuntimeID corresponds to the JSON schema field "runtime_id".
 	RuntimeID string `json:"runtime_id"`
 }
+
+// An owner decided a run waiting on a runtime. Published on
+// agenthub.rt.<runtime_id>.deliver to wake that runtime's connection, which then
+// pushes the decision as execution.decision. Carries ids and status only; the
+// connection loads the decision row.
+type RuntimeDecision struct {
+	// AgentID corresponds to the JSON schema field "agent_id".
+	AgentID string `json:"agent_id"`
+
+	// Decision corresponds to the JSON schema field "decision".
+	Decision RuntimeDecisionDecision `json:"decision"`
+
+	// DecisionID corresponds to the JSON schema field "decision_id".
+	DecisionID string `json:"decision_id"`
+
+	// ExecutionID corresponds to the JSON schema field "execution_id".
+	ExecutionID string `json:"execution_id"`
+
+	// MessageID corresponds to the JSON schema field "message_id".
+	MessageID string `json:"message_id"`
+
+	// RuntimeID corresponds to the JSON schema field "runtime_id".
+	RuntimeID string `json:"runtime_id"`
+}
+
+type RuntimeDecisionDecision string
+
+const RuntimeDecisionDecisionApproved RuntimeDecisionDecision = "approved"
+const RuntimeDecisionDecisionDenied RuntimeDecisionDecision = "denied"
 
 // A message has pending deliveries for a runtime. Published on
 // agenthub.rt.<runtime_id>.deliver, once per message and runtime, to wake that
@@ -528,8 +821,48 @@ type RuntimeHello struct {
 	// Agents corresponds to the JSON schema field "agents".
 	Agents []AnnouncedAgent `json:"agents"`
 
+	// The runtime's local approval setting (ADR-009). The server applies the stricter
+	// of this and the workspace policy. Absent means unknown, which the server treats
+	// as required.
+	ApprovalMode *RuntimeHelloApprovalMode `json:"approval_mode,omitempty,omitzero"`
+
 	// RuntimeVersion corresponds to the JSON schema field "runtime_version".
 	RuntimeVersion string `json:"runtime_version"`
+}
+
+type RuntimeHelloApprovalMode string
+
+const RuntimeHelloApprovalModeAuto RuntimeHelloApprovalMode = "auto"
+const RuntimeHelloApprovalModeRequired RuntimeHelloApprovalMode = "required"
+
+// Sent once per connection, right after runtime.hello. Lists the frame ids of
+// deliveries the runtime holds for approval or is running. The server treats each
+// as received, so it stops resending or failing them. It says nothing about
+// outcome. The optional running list is the runs this runtime still has (running,
+// or finished with a status report not yet acked): the server fails every other
+// run it has as running for this runtime.
+type RuntimeReconcile struct {
+	// Frame ids of deliveries held or running on this runtime. Empty when there are
+	// none.
+	InFlight []string `json:"in_flight"`
+
+	// Runs this runtime is running or has an unacked status report for, by message
+	// and agent id. Authoritative only when running_complete is true.
+	Running []RuntimeReconcileRunningElem `json:"running,omitempty,omitzero"`
+
+	// True when running is the runtime's whole set, empty included: the server fails
+	// every run it has as running for this runtime that is not listed. Absent or
+	// false means the runtime cannot say (an older runtime, or more runs than the
+	// cap) and the server fails nothing.
+	RunningComplete *bool `json:"running_complete,omitempty,omitzero"`
+}
+
+type RuntimeReconcileRunningElem struct {
+	// AgentID corresponds to the JSON schema field "agent_id".
+	AgentID string `json:"agent_id"`
+
+	// MessageID corresponds to the JSON schema field "message_id".
+	MessageID string `json:"message_id"`
 }
 
 // A runtime's refresh credential was revoked. A connected runtime is disconnected

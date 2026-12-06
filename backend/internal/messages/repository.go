@@ -51,12 +51,16 @@ func (r postgresRepository) Post(ctx context.Context, in Posting) (Message, bool
 			return err
 		}
 		q := store.New(tx)
-		if _, err := q.AddConversationParticipant(ctx, store.AddConversationParticipantParams{
-			ConversationID:  m.ConversationID,
-			ParticipantType: string(m.Sender.Kind),
-			ParticipantID:   m.Sender.ID,
-		}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
+		// An agent can only post where it already participates (authz checks
+		// that), so only a user sender joins here.
+		if m.Sender.Kind == conversations.KindUser {
+			if _, err := q.AddConversationParticipant(ctx, store.AddConversationParticipantParams{
+				ConversationID:  m.ConversationID,
+				ParticipantType: string(m.Sender.Kind),
+				ParticipantID:   m.Sender.ID,
+			}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
 		}
 		_, err = events.Enqueue(ctx, q, CreatedEvent(m, in.WorkspaceID, in.ProjectID))
 		return err
@@ -136,6 +140,7 @@ func AppendTx(ctx context.Context, tx pgx.Tx, n NewMessage) (Message, bool, erro
 			MessageType:    string(n.Type),
 			Content:        n.Content,
 			Metadata:       metadata,
+			Untrusted:      n.untrusted(),
 		})
 		if err == nil && n.Sender.Kind == conversations.KindAgent {
 			err = q.TouchAgentLastActive(ctx, n.Sender.ID)
@@ -192,6 +197,7 @@ func fromRow(r store.Message) Message {
 		Type:           Type(r.MessageType),
 		Content:        r.Content,
 		Metadata:       r.Metadata,
+		Untrusted:      r.Untrusted,
 		CreatedAt:      r.CreatedAt,
 	}
 }

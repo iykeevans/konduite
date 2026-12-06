@@ -30,6 +30,33 @@ type fakeStore struct {
 	lists        []listCall
 	failMarkOnce bool
 	marked       chan []uuid.UUID
+	decisions    []store.ExecutionDecision
+	cancels      []store.ExecutionCancel
+}
+
+func (f *fakeStore) ListUnackedCancels(_ context.Context, _ uuid.UUID, includeSent bool, _ decisionPosition, _ int) ([]store.ExecutionCancel, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []store.ExecutionCancel
+	for _, c := range f.cancels {
+		if c.AckedAt != nil || (c.SentAt != nil && !includeSent) {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+func (f *fakeStore) MarkCancelSent(_ context.Context, _ uuid.UUID, id uuid.UUID) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := range f.cancels {
+		if f.cancels[i].ID == id && f.cancels[i].SentAt == nil {
+			now := time.Now()
+			f.cancels[i].SentAt = &now
+		}
+	}
+	return nil
 }
 
 func newFakeStore(rows ...store.ListUnackedDeliveriesRow) *fakeStore {
@@ -58,6 +85,31 @@ func (f *fakeStore) ListUnacked(_ context.Context, _ uuid.UUID, statuses []strin
 		}
 	}
 	return out, nil
+}
+
+func (f *fakeStore) ListUnackedDecisions(_ context.Context, _ uuid.UUID, includeSent bool, _ decisionPosition, _ int) ([]store.ExecutionDecision, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []store.ExecutionDecision
+	for _, d := range f.decisions {
+		if d.AckedAt != nil || (d.SentAt != nil && !includeSent) {
+			continue
+		}
+		out = append(out, d)
+	}
+	return out, nil
+}
+
+func (f *fakeStore) MarkDecisionSent(_ context.Context, _ uuid.UUID, id uuid.UUID) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := range f.decisions {
+		if f.decisions[i].ID == id && f.decisions[i].SentAt == nil {
+			now := time.Now()
+			f.decisions[i].SentAt = &now
+		}
+	}
+	return nil
 }
 
 func (f *fakeStore) MarkSent(_ context.Context, _ uuid.UUID, ids []uuid.UUID, frameID uuid.UUID) error {

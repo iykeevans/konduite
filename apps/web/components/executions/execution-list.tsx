@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useRef } from "react";
-import type { Execution } from "@/lib/api/execution-types";
+import { isExecutionEvent, type Execution } from "@/lib/api/execution-types";
 import { StatusBadge } from "./status-badge";
 import { useDashboardSocket } from "@/lib/realtime/use-dashboard-socket";
 
@@ -28,7 +28,7 @@ export function ExecutionList({
   }, [router]);
 
   const conn = useDashboardSocket({
-    eventFilter: (type) => type.startsWith("execution."),
+    eventFilter: isExecutionEvent,
     onEvent: (e) => {
       if (e.workspace_id === workspaceId) refresh();
     },
@@ -57,7 +57,7 @@ export function ExecutionList({
                 <time className="text-xs text-zinc-500" dateTime={x.created_at}>
                   {new Date(x.created_at).toLocaleString()}
                 </time>
-                <StatusBadge status={x.status} />
+                <StatusBadge status={x.status} reason={x.failure_reason} />
               </span>
             </li>
           ))}

@@ -17,4 +17,7 @@ Decided in RT-006 (#45), 2026-12-05. Code: `runtime/internal/supervisor`, `runti
 - `runtime.hello` announces an empty agent list until RT-008.
 - A second `agenthub start` fails at `inbox.Open` (bbolt lock), before it can dial and replace the first.
 
-Related: [[runtime-inbox]], [[runtime-presence]], [[runtime-cli-auth]]
+- **Revocation (RT-010, #49) needs no separate code.** SEC-005 closes a revoked runtime with 4004 and RT-006 maps it to `ErrLoginRequired`, so `agenthub start` stops and says "run agenthub login". Tests: `TestStartStopsWhenReconnectingCannotHelp` (revoked, runtime gone), `TestStartWithARevokedCredentialAsksForLogin`, supervisor `Classify` table, and the e2e revoked case.
+- **After reconnect** the runtime reports held and running work first: [[runtime-reconciliation]].
+
+Related: [[runtime-inbox]], [[runtime-presence]], [[runtime-cli-auth]], [[runtime-reconciliation]]

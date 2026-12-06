@@ -24,6 +24,25 @@ func (q *Queries) DeleteRuntimeCredentials(ctx context.Context, runtimeID uuid.U
 	return result.RowsAffected(), nil
 }
 
+const getAgentRuntimeMode = `-- name: GetAgentRuntimeMode :one
+SELECT r.id AS runtime_id, r.approval_mode FROM agents a
+JOIN agent_runtime_instances r ON r.id = a.runtime_id
+WHERE a.id = $1
+`
+
+type GetAgentRuntimeModeRow struct {
+	RuntimeID    uuid.UUID
+	ApprovalMode *string
+}
+
+// The runtime that holds the agent, and the approval mode it last reported.
+func (q *Queries) GetAgentRuntimeMode(ctx context.Context, agentID uuid.UUID) (GetAgentRuntimeModeRow, error) {
+	row := q.db.QueryRow(ctx, getAgentRuntimeMode, agentID)
+	var i GetAgentRuntimeModeRow
+	err := row.Scan(&i.RuntimeID, &i.ApprovalMode)
+	return i, err
+}
+
 const getRuntime = `-- name: GetRuntime :one
 SELECT r.id, r.workspace_id, r.owner_id, r.name, r.created_at, r.updated_at,
        c.last_used_at AS credential_last_used_at,
@@ -91,7 +110,7 @@ func (q *Queries) GetRuntimeCredential(ctx context.Context, id uuid.UUID) (GetRu
 const insertRuntime = `-- name: InsertRuntime :one
 INSERT INTO agent_runtime_instances (workspace_id, owner_id, name)
 VALUES ($1, $2, $3)
-RETURNING id, workspace_id, owner_id, name, created_at, updated_at, status, last_heartbeat_at
+RETURNING id, workspace_id, owner_id, name, created_at, updated_at, status, last_heartbeat_at, approval_mode
 `
 
 type InsertRuntimeParams struct {
@@ -112,6 +131,7 @@ func (q *Queries) InsertRuntime(ctx context.Context, arg InsertRuntimeParams) (A
 		&i.UpdatedAt,
 		&i.Status,
 		&i.LastHeartbeatAt,
+		&i.ApprovalMode,
 	)
 	return i, err
 }
@@ -277,6 +297,20 @@ func (q *Queries) MarkStaleRuntimesOffline(ctx context.Context, timeoutSeconds f
 		return nil, err
 	}
 	return items, nil
+}
+
+const setRuntimeApprovalMode = `-- name: SetRuntimeApprovalMode :exec
+UPDATE agent_runtime_instances SET approval_mode = $1 WHERE id = $2
+`
+
+type SetRuntimeApprovalModeParams struct {
+	ApprovalMode *string
+	ID           uuid.UUID
+}
+
+func (q *Queries) SetRuntimeApprovalMode(ctx context.Context, arg SetRuntimeApprovalModeParams) error {
+	_, err := q.db.Exec(ctx, setRuntimeApprovalMode, arg.ApprovalMode, arg.ID)
+	return err
 }
 
 const touchRuntimeCredential = `-- name: TouchRuntimeCredential :exec

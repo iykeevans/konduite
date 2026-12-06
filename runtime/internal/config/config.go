@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -32,10 +33,49 @@ type Config struct {
 	SupabaseURL            string `yaml:"supabase_url,omitempty"`
 	SupabasePublishableKey string `yaml:"supabase_publishable_key,omitempty"`
 	AuthProvider           string `yaml:"auth_provider,omitempty"`
+	// ApprovalMode is "required" or "auto". Empty means required: nothing runs
+	// on this machine without its owner's approval unless the owner opts in.
+	ApprovalMode string `yaml:"approval_mode,omitempty"`
+	// HoldTTL is how long a run waits for approval on this machine before the
+	// runtime drops it, as a Go duration such as "72h". Empty means 7 days, the
+	// server's pending-delivery TTL.
+	HoldTTL string `yaml:"hold_ttl,omitempty"`
+	// Adapters registers third-party agents that run as child processes.
+	Adapters []CustomAdapter `yaml:"adapters,omitempty"`
+}
+
+// CustomAdapter declares an agent the runtime runs as a child process. Args
+// and env_allow hold names and paths only; credentials reach the child through
+// the environment variables that env_allow names.
+type CustomAdapter struct {
+	Provider     string             `yaml:"provider"`
+	Command      string             `yaml:"command"`
+	Args         []string           `yaml:"args,omitempty"`
+	EnvAllow     []string           `yaml:"env_allow,omitempty"`
+	Capabilities CustomCapabilities `yaml:"capabilities,omitempty"`
+}
+
+// CustomCapabilities mirrors adapters.Capabilities for a custom adapter.
+type CustomCapabilities struct {
+	SupportsResume    bool   `yaml:"supports_resume,omitempty"`
+	SupportsCancel    bool   `yaml:"supports_cancel,omitempty"`
+	SupportsStreaming bool   `yaml:"supports_streaming,omitempty"`
+	SessionScope      string `yaml:"session_scope,omitempty"`
 }
 
 // Keys lists the settings Set accepts.
-const Keys = "server_url, runtime_id, workspace_id, log_level, supabase_url, supabase_publishable_key, auth_provider"
+const Keys = "server_url, runtime_id, workspace_id, log_level, supabase_url, supabase_publishable_key, auth_provider, approval_mode, hold_ttl"
+
+// DefaultHoldTTL is how long a held run waits when hold_ttl is not set.
+const DefaultHoldTTL = 7 * 24 * time.Hour
+
+// HoldTTLDuration is the configured hold TTL, or DefaultHoldTTL.
+func (c Config) HoldTTLDuration() time.Duration {
+	if d, err := time.ParseDuration(c.HoldTTL); err == nil && d > 0 {
+		return d
+	}
+	return DefaultHoldTTL
+}
 
 // Default is the configuration used when no file exists.
 func Default() Config {
@@ -172,6 +212,10 @@ func (c *Config) Set(key, value string) error {
 		next.SupabasePublishableKey = value
 	case "auth_provider":
 		next.AuthProvider = value
+	case "approval_mode":
+		next.ApprovalMode = value
+	case "hold_ttl":
+		next.HoldTTL = value
 	default:
 		return fmt.Errorf("%w %q (known: %s)", ErrUnknownKey, key, Keys)
 	}
@@ -201,6 +245,16 @@ func (c Config) Validate() error {
 	// A Supabase secret key bypasses row-level security; only the publishable key belongs on a developer machine.
 	if strings.HasPrefix(c.SupabasePublishableKey, "sb_secret_") {
 		return fmt.Errorf("supabase_publishable_key is a Supabase secret key: %w", ErrSecret)
+	}
+	switch c.ApprovalMode {
+	case "", "required", "auto":
+	default:
+		return fmt.Errorf("%w: approval_mode must be required or auto", ErrInvalid)
+	}
+	if c.HoldTTL != "" {
+		if d, err := time.ParseDuration(c.HoldTTL); err != nil || d <= 0 {
+			return fmt.Errorf("%w: hold_ttl must be a positive duration such as 72h", ErrInvalid)
+		}
 	}
 	for _, r := range c.AuthProvider {
 		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' && r != '-' {
@@ -249,10 +303,20 @@ func findSecretKey(n *yaml.Node) (string, bool) {
 	}
 	if n.Kind == yaml.MappingNode {
 		for i := 0; i+1 < len(n.Content); i += 2 {
-			if k := n.Content[i].Value; isSecretKey(k) {
+			k := n.Content[i].Value
+			// Strict decoding rejects unknown keys under adapters, so the
+			// subtree is skipped. session_scope is a capability, not a credential.
+			if k == "adapters" {
+				continue
+			}
+			if isSecretKey(k) {
 				return k, true
 			}
+			if found, ok := findSecretKey(n.Content[i+1]); ok {
+				return found, true
+			}
 		}
+		return "", false
 	}
 	for _, c := range n.Content {
 		if k, ok := findSecretKey(c); ok {

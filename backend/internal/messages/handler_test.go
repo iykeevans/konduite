@@ -42,6 +42,7 @@ type messageJSON struct {
 	MessageType    string          `json:"message_type"`
 	Content        string          `json:"content"`
 	Metadata       json.RawMessage `json:"metadata"`
+	Untrusted      bool            `json:"untrusted"`
 	CreatedAt      string          `json:"created_at"`
 }
 
@@ -102,6 +103,9 @@ func TestPostMessageReturns201ThenTheOriginalWith200OnARetry(t *testing.T) {
 		m.MessageType != "task" || m.Content != "ship it" || string(m.Metadata) != `{"a":1}` || m.CreatedAt == "" {
 		t.Errorf("message = %+v", m)
 	}
+	if !m.Untrusted {
+		t.Errorf("untrusted = false, want true for a person's message")
+	}
 
 	rec, resp = do(t, h, http.MethodPost, target, "req-1", `{"content":"ship it","message_type":"task","metadata":{"a":1}}`)
 	if rec.Code != http.StatusOK {
@@ -137,6 +141,7 @@ func TestPostMessageFailures(t *testing.T) {
 		{"empty content", &f.teammate, target, "", `{"content":""}`, http.StatusUnprocessableEntity, "content"},
 		{"bad parent id", &f.teammate, target, "", `{"content":"hi","parent_id":"x"}`, http.StatusUnprocessableEntity, "parent_id"},
 		{"key too long", &f.teammate, target, strings.Repeat("k", 256), `{"content":"hi"}`, http.StatusUnprocessableEntity, "idempotency_key"},
+		{"content with a NUL byte", &f.teammate, target, "", `{"content":"a\u0000b"}`, http.StatusUnprocessableEntity, "content"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

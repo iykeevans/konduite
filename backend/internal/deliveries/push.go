@@ -28,6 +28,20 @@ func (s pgPushStore) MarkSent(ctx context.Context, runtimeID uuid.UUID, ids []uu
 	return s.q.MarkDeliveriesSent(ctx, store.MarkDeliveriesSentParams{RuntimeID: &runtimeID, Ids: ids, FrameID: &frameID})
 }
 
+func (s pgPushStore) ListUnackedDecisions(ctx context.Context, runtimeID uuid.UUID, includeSent bool, after decisionPosition, limit int) ([]store.ExecutionDecision, error) {
+	return s.q.ListUnackedExecutionDecisions(ctx, store.ListUnackedExecutionDecisionsParams{
+		RuntimeID:      runtimeID,
+		IncludeSent:    includeSent,
+		AfterCreatedAt: after.created,
+		AfterID:        after.id,
+		RowLimit:       int32(min(limit, batchSize)), //nolint:gosec // limit is capped at batchSize, far below MaxInt32
+	})
+}
+
+func (s pgPushStore) MarkDecisionSent(ctx context.Context, runtimeID uuid.UUID, id uuid.UUID) error {
+	return s.q.MarkExecutionDecisionsSent(ctx, store.MarkExecutionDecisionsSentParams{RuntimeID: runtimeID, Ids: []uuid.UUID{id}})
+}
+
 // NewPusher returns the gateway Deliverer that pushes deliveries over each
 // runtime connection. A nil logger uses slog.Default().
 func NewPusher(db store.DBTX, logger *slog.Logger, opts ...Option) *Pusher {
@@ -46,4 +60,18 @@ func (p *Pusher) Notify(_ context.Context, c *gateway.Conn, _ nats.Msg) {
 	if s := p.session(c); s != nil {
 		s.kick()
 	}
+}
+
+func (s pgPushStore) ListUnackedCancels(ctx context.Context, runtimeID uuid.UUID, includeSent bool, after decisionPosition, limit int) ([]store.ExecutionCancel, error) {
+	return s.q.ListUnackedExecutionCancels(ctx, store.ListUnackedExecutionCancelsParams{
+		RuntimeID:      runtimeID,
+		IncludeSent:    includeSent,
+		AfterCreatedAt: after.created,
+		AfterID:        after.id,
+		RowLimit:       int32(min(limit, batchSize)), //nolint:gosec // limit is capped at batchSize, far below MaxInt32
+	})
+}
+
+func (s pgPushStore) MarkCancelSent(ctx context.Context, runtimeID uuid.UUID, id uuid.UUID) error {
+	return s.q.MarkExecutionCancelsSent(ctx, store.MarkExecutionCancelsSentParams{RuntimeID: runtimeID, Ids: []uuid.UUID{id}})
 }

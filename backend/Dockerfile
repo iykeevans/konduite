@@ -14,6 +14,7 @@ ENV CGO_ENABLED=0 GOFLAGS=-trimpath
 COPY go.work go.work.sum ./
 COPY runtime/go.mod runtime/go.sum runtime/
 COPY packages/contracts packages/contracts
+COPY packages/mcp-server/go.mod packages/mcp-server/go.sum packages/mcp-server/
 COPY backend backend
 COPY tools/go.mod tools/go.sum tools/
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \

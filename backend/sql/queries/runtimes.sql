@@ -48,6 +48,15 @@ UPDATE agent_runtime_instances
 SET status = 'online', last_heartbeat_at = now()
 WHERE id = $1;
 
+-- name: SetRuntimeApprovalMode :exec
+UPDATE agent_runtime_instances SET approval_mode = sqlc.narg('approval_mode') WHERE id = @id;
+
+-- name: GetAgentRuntimeMode :one
+-- The runtime that holds the agent, and the approval mode it last reported.
+SELECT r.id AS runtime_id, r.approval_mode FROM agents a
+JOIN agent_runtime_instances r ON r.id = a.runtime_id
+WHERE a.id = @agent_id;
+
 -- name: TouchRuntimeHeartbeat :exec
 UPDATE agent_runtime_instances SET last_heartbeat_at = now() WHERE id = $1;
 

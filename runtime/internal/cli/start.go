@@ -5,17 +5,27 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/iykeevans/konduite/packages/contracts"
+	"github.com/iykeevans/konduite/runtime/internal/adapters"
+	"github.com/iykeevans/konduite/runtime/internal/adapters/echo"
+	"github.com/iykeevans/konduite/runtime/internal/agentmap"
 	"github.com/iykeevans/konduite/runtime/internal/auth"
 	"github.com/iykeevans/konduite/runtime/internal/config"
 	"github.com/iykeevans/konduite/runtime/internal/connection"
+	"github.com/iykeevans/konduite/runtime/internal/discovery"
+	"github.com/iykeevans/konduite/runtime/internal/execution"
 	"github.com/iykeevans/konduite/runtime/internal/inbox"
+	"github.com/iykeevans/konduite/runtime/internal/sessionreport"
 	"github.com/iykeevans/konduite/runtime/internal/supervisor"
 	"github.com/iykeevans/konduite/runtime/internal/version"
 )
+
+// holdSweepInterval is how often held runs older than hold_ttl are dropped.
+const holdSweepInterval = time.Hour
 
 func newStartCmd(configPath func() (string, error), client func(*cobra.Command) auth.Client, getenv func(string) string, ver version.Info) *cobra.Command {
 	return &cobra.Command{
@@ -52,14 +62,67 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 			log := slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), &slog.HandlerOptions{Level: level}))
 			c := client(cmd)
 
+			echoAdapter := echo.New()
+			custom, err := customAdapters(cfg.Adapters)
+			if err != nil {
+				return err
+			}
+			adapterMap := map[execution.Key]adapters.AgentAdapter{{Provider: echo.Provider}: echoAdapter}
+			detectors := []discovery.Detector{echoAdapter}
+			for _, a := range custom {
+				adapterMap[execution.Key{Provider: a.Provider()}] = a
+				detectors = append(detectors, a)
+			}
+			runCtx, stopRuns := context.WithCancel(cmd.Context())
 			var sup *supervisor.Supervisor
-			handler := in.Handler(map[string]bool{"message.deliver": true},
-				func(ctx context.Context, f contracts.Frame) error { return sup.Send(ctx, f) },
-				func(_ context.Context, f contracts.Frame) error {
-					log.Info("received event", "type", f.Type, "frame_id", f.ID)
-					return nil
-				})
-			hello := contracts.RuntimeHello{RuntimeVersion: ver.Version, Agents: []contracts.AnnouncedAgent{}}
+			disp := execution.New(execution.Options{
+				Resolver: agentmap.New(func(ctx context.Context) ([]agentmap.Agent, error) {
+					remote, err := c.Agents(ctx, cfg)
+					if err != nil {
+						return nil, err
+					}
+					out := make([]agentmap.Agent, len(remote))
+					for i, a := range remote {
+						out[i] = agentmap.Agent{ID: a.ID, Provider: a.Provider, Name: a.Name}
+					}
+					return out, nil
+				}),
+				Adapters: adapterMap,
+				Mode:     execution.Mode(cfg.ApprovalMode),
+				Run:      runCtx,
+				Logger:   log,
+				Holds:    in,
+				Reports:  in,
+				Runs:     in,
+				HoldTTL:  cfg.HoldTTLDuration(),
+				// sup is nil until it is built below. A report made before that,
+				// or while disconnected, stays stored and goes out on connect.
+				Report: func(ctx context.Context, f contracts.Frame) error {
+					if sup == nil {
+						return errors.New("not connected")
+					}
+					return sup.Send(ctx, f)
+				},
+			})
+			defer func() { stopRuns(); disp.Wait() }()
+			if err := disp.Restore(); err != nil {
+				return err
+			}
+
+			sendFrame := func(ctx context.Context, f contracts.Frame) error { return sup.Send(ctx, f) }
+			handler := in.AckAfter(map[string]bool{"execution.cancel": true}, sendFrame, disp.CancelFrame,
+				in.Handler(map[string]bool{"message.deliver": true, "execution.decision": true}, sendFrame, disp.Dispatch))
+			mode := contracts.RuntimeHelloApprovalModeRequired
+			if execution.Mode(cfg.ApprovalMode) == execution.ModeAuto {
+				mode = contracts.RuntimeHelloApprovalModeAuto
+			}
+			hello := contracts.RuntimeHello{
+				RuntimeVersion: ver.Version,
+				ApprovalMode:   &mode,
+				Agents: discovery.Run(cmd.Context(), log, discovery.DefaultTimeout,
+					detectors),
+			}
+			listers := sessionreport.Listers(detectors)
 			sup = supervisor.New(supervisor.Options{
 				Token: func(ctx context.Context) (string, error) {
 					tok, err := c.AccessToken(ctx, cfg)
@@ -74,15 +137,25 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 						Token:     token,
 						Hello:     hello,
 						Handler:   handler,
+						InFlight:  disp.InFlight,
+						Running:   disp.RunningSet,
 					})
 					if err != nil {
 						return nil, err
 					}
+					go func() {
+						if err := disp.ResendReports(cmd.Context()); err != nil {
+							log.Warn("pending status reports not resent", "error", err)
+						}
+					}()
+					go sessionreport.Report(cmd.Context(), log, sessionreport.ListTimeout, time.Now,
+						hello.Agents, listers, conn)
 					return conn, nil
 				},
 				Backoff: supervisor.DefaultBackoff(),
 				Logger:  log,
 			})
+			go disp.RunExpiry(runCtx, holdSweepInterval)
 			log.Info("starting runtime", "server", cfg.ServerURL)
 			return sup.Run(cmd.Context())
 		},

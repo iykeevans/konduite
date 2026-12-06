@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/iykeevans/konduite/packages/contracts/schemas/events/agent_execution.updated.v1.json",
+  "title": "AgentExecutionUpdated",
+  "description": "An execution changed status. Ids and statuses only: consumers read the execution by id.",
+  "type": "object",
+  "required": ["execution_id", "conversation_id", "message_id", "agent_id", "correlation_id", "previous_status", "status"],
+  "additionalProperties": false,
+  "properties": {
+    "execution_id": { "type": "string", "format": "uuid" },
+    "conversation_id": { "type": "string", "format": "uuid" },
+    "message_id": { "type": "string", "format": "uuid" },
+    "agent_id": { "type": "string", "format": "uuid" },
+    "correlation_id": { "type": "string", "format": "uuid" },
+    "previous_status": { "type": "string", "enum": ["queued", "awaiting_approval", "running", "succeeded", "failed", "cancelled"] },
+    "status": { "type": "string", "enum": ["queued", "awaiting_approval", "running", "succeeded", "failed", "cancelled"] },
+    "reason": { "description": "Set when the server or runtime failed the run for a known cause.", "type": "string", "enum": ["runtime_lost", "runtime_restarted"] }
+  }
+}

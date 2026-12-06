@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/iykeevans/konduite/packages/contracts/schemas/events/approval.decided.v1.json",
+  "title": "ApprovalDecided",
+  "description": "An approval request reached a final status. Ids and status only: the requester reads the request by id to see it.",
+  "type": "object",
+  "required": ["approval_id", "project_id", "kind", "status"],
+  "additionalProperties": false,
+  "properties": {
+    "approval_id": { "type": "string", "format": "uuid" },
+    "project_id": { "type": "string", "format": "uuid" },
+    "kind": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "status": { "type": "string", "enum": ["approved", "denied", "cancelled", "expired"] },
+    "decided_by": { "type": "string", "format": "uuid" }
+  }
+}

@@ -28,6 +28,32 @@ type Agent struct {
 	LastActiveAt *time.Time
 }
 
+type AgentExecution struct {
+	ID             uuid.UUID
+	WorkspaceID    uuid.UUID
+	ProjectID      *uuid.UUID
+	ConversationID uuid.UUID
+	MessageID      uuid.UUID
+	AgentID        uuid.UUID
+	CorrelationID  uuid.UUID
+	Status         string
+	RequestedBy    uuid.UUID
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	StartedAt      *time.Time
+	FinishedAt     *time.Time
+	FailureReason  *string
+}
+
+type AgentExecutionEvent struct {
+	ExecutionID uuid.UUID
+	Seq         int32
+	FromStatus  *string
+	ToStatus    string
+	OccurredAt  time.Time
+	Reason      *string
+}
+
 type AgentProjectAccess struct {
 	AgentID     uuid.UUID
 	ProjectID   uuid.UUID
@@ -47,6 +73,7 @@ type AgentRuntimeInstance struct {
 	UpdatedAt       time.Time
 	Status          string
 	LastHeartbeatAt *time.Time
+	ApprovalMode    *string
 }
 
 type AgentSession struct {
@@ -64,6 +91,22 @@ type AgentSession struct {
 	EndedAt           *time.Time
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
+}
+
+type ApprovalRequest struct {
+	ID              uuid.UUID
+	WorkspaceID     uuid.UUID
+	ProjectID       uuid.UUID
+	Kind            string
+	Status          string
+	Payload         json.RawMessage
+	RequestedByType string
+	RequestedByID   uuid.UUID
+	DecidedBy       *uuid.UUID
+	DecidedAt       *time.Time
+	ExpiresAt       time.Time
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
 }
 
 type AuditLog struct {
@@ -150,6 +193,37 @@ type DecisionProposal struct {
 	CreatedAt  time.Time
 }
 
+type ExecutionCancel struct {
+	ID          uuid.UUID
+	WorkspaceID uuid.UUID
+	RuntimeID   uuid.UUID
+	ExecutionID uuid.UUID
+	MessageID   uuid.UUID
+	AgentID     uuid.UUID
+	CreatedAt   time.Time
+	SentAt      *time.Time
+	AckedAt     *time.Time
+}
+
+type ExecutionDecision struct {
+	ID          uuid.UUID
+	WorkspaceID uuid.UUID
+	RuntimeID   uuid.UUID
+	ExecutionID uuid.UUID
+	MessageID   uuid.UUID
+	AgentID     uuid.UUID
+	Decision    string
+	CreatedAt   time.Time
+	SentAt      *time.Time
+	AckedAt     *time.Time
+}
+
+type ExecutionPolicy struct {
+	WorkspaceID uuid.UUID
+	Mode        string
+	UpdatedAt   time.Time
+}
+
 type IdempotencyKey struct {
 	PrincipalID         uuid.UUID
 	Key                 string
@@ -189,6 +263,11 @@ type Integration struct {
 	InstalledBy     uuid.UUID
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
+	Health          string
+	RevokedAt       *time.Time
+	LastEventAt     *time.Time
+	LastErrorAt     *time.Time
+	LastErrorCode   *string
 }
 
 type IntegrationMapping struct {
@@ -212,6 +291,20 @@ type IntegrationOauthState struct {
 	Provider    string
 	ExpiresAt   time.Time
 	CreatedAt   time.Time
+}
+
+type IntegrationOutboundDelivery struct {
+	ID            uuid.UUID
+	IntegrationID uuid.UUID
+	WorkspaceID   uuid.UUID
+	MessageID     uuid.UUID
+	Status        string
+	ExternalTs    *string
+	Attempts      int32
+	LastError     *string
+	SentAt        *time.Time
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 type Invitation struct {
@@ -239,6 +332,7 @@ type Message struct {
 	Content        string
 	Metadata       json.RawMessage
 	CreatedAt      time.Time
+	Untrusted      bool
 }
 
 type MessageDelivery struct {
@@ -311,6 +405,16 @@ type RuntimeCredential struct {
 	SecretHash []byte
 	CreatedAt  time.Time
 	LastUsedAt *time.Time
+}
+
+type SlackThreadMapping struct {
+	ID            uuid.UUID
+	IntegrationID uuid.UUID
+	WorkspaceID   uuid.UUID
+	ChannelID     string
+	ThreadTs      string
+	MessageID     uuid.UUID
+	CreatedAt     time.Time
 }
 
 type Task struct {

@@ -40,7 +40,12 @@
         "properties": {
           "delivery_id": { "type": "string", "format": "uuid" },
           "recipient_type": { "description": "Users have no runtime, so they never appear here.", "type": "string", "enum": ["agent", "runtime"] },
-          "recipient_id": { "type": "string", "format": "uuid" }
+          "recipient_id": { "type": "string", "format": "uuid" },
+          "approval": {
+            "description": "The effective approval mode for this delivery (ADR-009): auto only when the workspace policy and the runtime both allow it. Absent or required means the runtime holds the delivery for its owner.",
+            "type": "string",
+            "enum": ["required", "auto"]
+          }
         }
       }
     }

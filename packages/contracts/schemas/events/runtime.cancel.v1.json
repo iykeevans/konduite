@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/iykeevans/konduite/packages/contracts/schemas/events/runtime.cancel.v1.json",
+  "title": "RuntimeCancel",
+  "description": "A user cancelled a run a runtime may be running. Published on agenthub.rt.<runtime_id>.deliver to wake that runtime's connection, which then pushes the cancel as execution.cancel. Carries ids only; the connection loads the cancel row.",
+  "type": "object",
+  "required": ["runtime_id", "cancel_id", "execution_id", "message_id", "agent_id"],
+  "additionalProperties": false,
+  "properties": {
+    "runtime_id": { "type": "string", "format": "uuid" },
+    "cancel_id": { "type": "string", "format": "uuid" },
+    "execution_id": { "type": "string", "format": "uuid" },
+    "message_id": { "type": "string", "format": "uuid" },
+    "agent_id": { "type": "string", "format": "uuid" }
+  }
+}

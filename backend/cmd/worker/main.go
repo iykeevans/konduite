@@ -12,7 +12,13 @@ import (
 
 	"go.opentelemetry.io/otel"
 
+	"github.com/iykeevans/konduite/backend/internal/auth"
+	"github.com/iykeevans/konduite/backend/internal/authz"
+	"github.com/iykeevans/konduite/backend/internal/conversations"
 	"github.com/iykeevans/konduite/backend/internal/deliveries"
+	"github.com/iykeevans/konduite/backend/internal/executions"
+	"github.com/iykeevans/konduite/backend/internal/integrations"
+	"github.com/iykeevans/konduite/backend/internal/messages"
 	"github.com/iykeevans/konduite/backend/internal/notifications"
 	"github.com/iykeevans/konduite/backend/internal/outbox"
 	"github.com/iykeevans/konduite/backend/internal/platform/config"
@@ -24,6 +30,7 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/platform/natsmetrics"
 	"github.com/iykeevans/konduite/backend/internal/platform/telemetry"
 	"github.com/iykeevans/konduite/backend/internal/presence"
+	"github.com/iykeevans/konduite/backend/internal/store"
 	"github.com/iykeevans/konduite/backend/internal/worker"
 )
 
@@ -87,7 +94,7 @@ func run() error {
 	if err := reg.Add("outbox-relay", relay.Run); err != nil {
 		return err
 	}
-	router := deliveries.NewRouter(pool, slog.Default())
+	router := deliveries.NewRouter(pool, slog.Default(), deliveries.WithExecutionStarter(executions.NewRouteStarter()))
 	if err := reg.Add("message-router", func(ctx context.Context) error {
 		return bus.Consume(ctx, deliveries.ConsumerSpec(slog.Default()), router.Handle)
 	}); err != nil {
@@ -106,6 +113,13 @@ func run() error {
 		return err
 	}
 
+	lostSweeper := executions.NewRuntimeLostSweeper(
+		executions.NewService(executions.NewPostgresRepository(pool), nil, nil, nil),
+		executions.RuntimeLostConfig(cfg.ExecutionSweep), slog.Default())
+	if err := reg.Add("execution-runtime-lost-sweeper", lostSweeper.RunEvery); err != nil {
+		return err
+	}
+
 	idemStore := idempotency.NewPostgresStore(pool)
 	if err := reg.Add("idempotency-pruner", func(ctx context.Context) error {
 		return idempotency.RunPruner(ctx, idemStore, idempotency.PruneInterval, slog.Default())
@@ -118,6 +132,30 @@ func run() error {
 		return bus.Consume(ctx, notifications.ConsumerSpec(slog.Default()), notifier.Handle)
 	}); err != nil {
 		return err
+	}
+
+	az := authz.NewWithProjects(authz.StoreMemberships(store.New(pool)), authz.WithGrants(auth.KindAgent, authz.StoreGrants(store.New(pool))))
+	conversationService := conversations.NewService(conversations.NewPostgresRepository(pool), az)
+	inbound := integrations.NewInboundProcessor(integrations.NewPostgresProcessorStore(pool), messages.NewService(messages.NewPostgresRepository(pool), conversationService), slog.Default())
+	if err := reg.Add("slack-inbound", func(ctx context.Context) error {
+		return bus.Consume(ctx, integrations.InboundConsumerSpec(slog.Default()), inbound.Handle)
+	}); err != nil {
+		return err
+	}
+
+	if cfg.Slack.Enabled() {
+		cipher, err := integrations.NewCipher(cfg.Slack.EncryptionKey.Bytes())
+		if err != nil {
+			return err
+		}
+		outbound := integrations.NewOutbound(integrations.NewPostgresOutboundStore(pool), integrations.NewPostgresRepository(pool), cipher, integrations.NewSlackClient(integrations.SlackConfig{}), slog.Default())
+		if err := reg.Add("slack-outbound", func(ctx context.Context) error {
+			return bus.Consume(ctx, integrations.OutboundConsumerSpec(slog.Default()), outbound.Handle)
+		}); err != nil {
+			return err
+		}
+	} else {
+		slog.Info("Slack outbound disabled: SLACK_* settings not set")
 	}
 
 	slog.Info("worker started", "env", cfg.Env)

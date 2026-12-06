@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/iykeevans/konduite/packages/contracts/schemas/events/approval.requested.v1.json",
+  "title": "ApprovalRequested",
+  "description": "An approval was requested for an action on a project. Carries ids and the kind, never the payload: consumers read the request by id.",
+  "type": "object",
+  "required": ["approval_id", "project_id", "kind", "requested_by_type", "requested_by_id"],
+  "additionalProperties": false,
+  "properties": {
+    "approval_id": { "type": "string", "format": "uuid" },
+    "project_id": { "type": "string", "format": "uuid" },
+    "kind": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "requested_by_type": { "type": "string", "enum": ["user", "agent"] },
+    "requested_by_id": { "type": "string", "format": "uuid" }
+  }
+}

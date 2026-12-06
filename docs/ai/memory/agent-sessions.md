@@ -18,4 +18,13 @@ Decided in AGENT-006 (#70), 2026-12-05. Code: `backend/internal/agentsessions`, 
 - **Columns:** `project_id` and `conversation_id` are nullable and set only by the server; nothing sets them yet. Deleting the project or conversation clears the column and keeps the session (`ON DELETE SET NULL (project_id)`). Per-project session lists are deferred until sessions map to projects.
 - **Reads:** `GET /api/v1/agents/{agentID}/sessions` (`ActionViewAgents`, hidden is 404, opaque cursor on `(last_activity_at, id)`) and `GET /v1/runtime/sessions` (runtime token via `VerifyActive`, own runtime only). `agenthub sessions list` uses the second.
 - **Metric:** `konduite.session.frames{type,outcome}`; outcomes created, updated, ignored, unknown_agent, invalid, error.
-- The runtime does not send these frames yet; adapters (ADP-004/005) will. Changing the frame shape later breaks them.
+- The runtime sends these frames once per connection for adapters that list sessions (ADP-004, below). Changing the frame shape later breaks them.
+
+**Session discovery (ADP-004, #75).** Code: `runtime/internal/sessionreport`, wired in `runtime/internal/cli/start.go`. Right after each `Dial` (which sends `runtime.hello`), the runtime calls `ListSessions` on each announced agent whose adapter implements `SessionLister` and declares `SupportsSessionList`, then sends one `runtime.session.discovered` per session. Decisions:
+- `status: idle` for every listed session, since a listing carries no state; `observed_at` is now.
+- Only announced agents are reported, so `agent_name` always matches the hello.
+- Listing runs under `ListTimeout` (10 s) and never blocks the connection. An error or timeout skips only that agent. `ErrClosed` from `Send` ends the pass; other send errors skip that frame.
+- At most 200 sessions per agent per connection, in the adapter's order, so a machine with many old sessions cannot flood the socket on connect.
+- Ids over 256 characters are skipped; titles over 200 are cut (characters, not bytes). Nothing is logged but counts and provider.
+- Reconnects re-report; the server's upsert turns repeats into no-ops.
+- No adapter on main implements `SessionLister` yet (ADP-003, #74, is open), so nothing is sent in production until one does.

@@ -4,6 +4,7 @@ package conversations_test
 
 import (
 	"errors"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -55,7 +56,7 @@ func TestPostgresRepositoryCreatesAConversationWithItsCreator(t *testing.T) {
 	creator := uuid.New()
 	repo := conversations.NewPostgresRepository(pool)
 
-	created, err := repo.Create(ctx, conversations.NewConversation{WorkspaceID: ws, ProjectID: &project, Title: "Release", CreatedBy: creator})
+	created, err := repo.Create(ctx, conversations.NewConversation{WorkspaceID: ws, ProjectID: &project, Title: "Release", CreatedBy: creator, Actor: userActor(creator)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +88,7 @@ func TestPostgresRepositoryRejectsAProjectFromAnotherWorkspace(t *testing.T) {
 	repo := conversations.NewPostgresRepository(pool)
 
 	for _, project := range []uuid.UUID{foreign, uuid.New()} {
-		_, err := repo.Create(ctx, conversations.NewConversation{WorkspaceID: ws, ProjectID: &project, CreatedBy: uuid.New()})
+		_, err := repo.Create(ctx, conversations.NewConversation{WorkspaceID: ws, ProjectID: &project, CreatedBy: uuid.New(), Actor: userActor(uuid.New())})
 		if !errors.Is(err, conversations.ErrProjectNotFound) {
 			t.Errorf("project %v: err = %v, want ErrProjectNotFound", project, err)
 		}
@@ -112,7 +113,7 @@ func TestPostgresRepositoryListsNewestFirstAcrossPages(t *testing.T) {
 
 	var want []uuid.UUID
 	for i := range 5 {
-		n := conversations.NewConversation{WorkspaceID: ws, CreatedBy: uuid.New()}
+		n := conversations.NewConversation{WorkspaceID: ws, CreatedBy: uuid.New(), Actor: userActor(uuid.New())}
 		if i%2 == 0 {
 			n.ProjectID = &project
 		}
@@ -122,7 +123,7 @@ func TestPostgresRepositoryListsNewestFirstAcrossPages(t *testing.T) {
 		}
 		want = append(want, c.ID)
 	}
-	if _, err := repo.Create(ctx, conversations.NewConversation{WorkspaceID: other, CreatedBy: uuid.New()}); err != nil {
+	if _, err := repo.Create(ctx, conversations.NewConversation{WorkspaceID: other, CreatedBy: uuid.New(), Actor: userActor(uuid.New())}); err != nil {
 		t.Fatal(err)
 	}
 	// Force a creation-time tie so the id tiebreak is exercised.
@@ -168,11 +169,11 @@ func TestPostgresRepositoryListsProjectConversationsOnlyToWhoeverAuthzLetsViewTh
 	repo := conversations.NewPostgresRepository(pool)
 	az := authz.NewWithProjects(authz.StoreMemberships(store.New(pool)))
 
-	open, err := repo.Create(ctx, conversations.NewConversation{WorkspaceID: ws, CreatedBy: uuid.New()})
+	open, err := repo.Create(ctx, conversations.NewConversation{WorkspaceID: ws, CreatedBy: uuid.New(), Actor: userActor(uuid.New())})
 	if err != nil {
 		t.Fatal(err)
 	}
-	inProject, err := repo.Create(ctx, conversations.NewConversation{WorkspaceID: ws, ProjectID: &project, CreatedBy: uuid.New()})
+	inProject, err := repo.Create(ctx, conversations.NewConversation{WorkspaceID: ws, ProjectID: &project, CreatedBy: uuid.New(), Actor: userActor(uuid.New())})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,20 +238,20 @@ func TestPostgresRepositoryAddsAndRemovesParticipants(t *testing.T) {
 	runtime, agent := seedRuntimeAndAgent(t, pool, ws)
 	foreignRuntime, foreignAgent := seedRuntimeAndAgent(t, pool, seedWorkspace(t, pool, "other"))
 	repo := conversations.NewPostgresRepository(pool)
-	c, err := repo.Create(ctx, conversations.NewConversation{WorkspaceID: ws, CreatedBy: uuid.New()})
+	c, err := repo.Create(ctx, conversations.NewConversation{WorkspaceID: ws, CreatedBy: uuid.New(), Actor: userActor(uuid.New())})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	first, created, err := repo.AddParticipant(ctx, c.ID, ws, conversations.KindAgent, agent)
+	first, created, err := repo.AddParticipant(ctx, auth.Principal{Kind: auth.KindUser, ID: uuid.New()}, c.ID, ws, conversations.KindAgent, agent)
 	if err != nil || !created || first.ID != agent || first.Kind != conversations.KindAgent {
 		t.Fatalf("add agent = %+v, created %v, err %v", first, created, err)
 	}
-	again, created, err := repo.AddParticipant(ctx, c.ID, ws, conversations.KindAgent, agent)
+	again, created, err := repo.AddParticipant(ctx, auth.Principal{Kind: auth.KindUser, ID: uuid.New()}, c.ID, ws, conversations.KindAgent, agent)
 	if err != nil || created || !again.JoinedAt.Equal(first.JoinedAt) {
 		t.Errorf("re-add agent = %+v, created %v, err %v; want the stored row", again, created, err)
 	}
-	if _, created, err := repo.AddParticipant(ctx, c.ID, ws, conversations.KindRuntime, runtime); err != nil || !created {
+	if _, created, err := repo.AddParticipant(ctx, auth.Principal{Kind: auth.KindUser, ID: uuid.New()}, c.ID, ws, conversations.KindRuntime, runtime); err != nil || !created {
 		t.Errorf("add runtime: created %v, err %v", created, err)
 	}
 	for _, tc := range []struct {
@@ -260,13 +261,13 @@ func TestPostgresRepositoryAddsAndRemovesParticipants(t *testing.T) {
 		{conversations.KindAgent, foreignAgent}, {conversations.KindRuntime, foreignRuntime},
 		{conversations.KindAgent, uuid.New()}, {conversations.KindRuntime, agent},
 	} {
-		if _, _, err := repo.AddParticipant(ctx, c.ID, ws, tc.kind, tc.id); !errors.Is(err, conversations.ErrParticipantNotInWorkspace) {
+		if _, _, err := repo.AddParticipant(ctx, auth.Principal{Kind: auth.KindUser, ID: uuid.New()}, c.ID, ws, tc.kind, tc.id); !errors.Is(err, conversations.ErrParticipantNotInWorkspace) {
 			t.Errorf("add %s %v: err = %v, want ErrParticipantNotInWorkspace", tc.kind, tc.id, err)
 		}
 	}
 
 	for range 2 {
-		if err := repo.RemoveParticipant(ctx, c.ID, conversations.KindAgent, agent); err != nil {
+		if err := repo.RemoveParticipant(ctx, auth.Principal{Kind: auth.KindUser, ID: uuid.New()}, c.ID, ws, conversations.KindAgent, agent); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -278,3 +279,155 @@ func TestPostgresRepositoryAddsAndRemovesParticipants(t *testing.T) {
 		t.Errorf("participants = %+v, want the creator and the runtime", got.Participants)
 	}
 }
+
+type auditRow struct {
+	action, actorType, resourceType string
+	actorID, resourceID             uuid.UUID
+	metadata                        map[string]string
+}
+
+func auditRows(t *testing.T, pool *pgxpool.Pool, ws uuid.UUID) []auditRow {
+	t.Helper()
+	rows, err := pool.Query(t.Context(),
+		`SELECT action, actor_type, actor_id, resource_type, resource_id, metadata FROM audit_logs WHERE workspace_id = $1 ORDER BY created_at, id`, ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []auditRow
+	for rows.Next() {
+		var r auditRow
+		if err := rows.Scan(&r.action, &r.actorType, &r.actorID, &r.resourceType, &r.resourceID, &r.metadata); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestPostgresRepositoryAuditsConversationWrites(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := t.Context()
+	ws := seedWorkspace(t, pool, "acme")
+	project := seedProject(t, pool, ws)
+	runtime, agent := seedRuntimeAndAgent(t, pool, ws)
+	actor := auth.Principal{Kind: auth.KindUser, ID: uuid.New()}
+	repo := conversations.NewPostgresRepository(pool)
+
+	withProject, err := repo.Create(ctx, conversations.NewConversation{WorkspaceID: ws, ProjectID: &project, Title: "secret plans", CreatedBy: actor.ID, Actor: actor})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := repo.Create(ctx, conversations.NewConversation{WorkspaceID: ws, CreatedBy: actor.ID, Actor: actor})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, _, err := repo.AddParticipant(ctx, actor, plain.ID, ws, conversations.KindAgent, agent); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := repo.AddParticipant(ctx, actor, plain.ID, ws, conversations.KindRuntime, runtime); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := repo.AddParticipant(ctx, actor, plain.ID, ws, conversations.KindAgent, uuid.New()); !errors.Is(err, conversations.ErrParticipantNotInWorkspace) {
+		t.Fatalf("foreign agent err = %v", err)
+	}
+	for range 2 {
+		if err := repo.RemoveParticipant(ctx, actor, plain.ID, ws, conversations.KindAgent, agent); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	want := []auditRow{
+		{"conversation.created", "user", "conversation", actor.ID, withProject.ID, map[string]string{"project_id": project.String()}},
+		{"conversation.created", "user", "conversation", actor.ID, plain.ID, map[string]string{}},
+		{"conversation.participant_added", "user", "conversation", actor.ID, plain.ID, map[string]string{"participant_type": "agent", "participant_id": agent.String()}},
+		{"conversation.participant_added", "user", "conversation", actor.ID, plain.ID, map[string]string{"participant_type": "runtime", "participant_id": runtime.String()}},
+		{"conversation.participant_removed", "user", "conversation", actor.ID, plain.ID, map[string]string{"participant_type": "agent", "participant_id": agent.String()}},
+	}
+	got := auditRows(t, pool, ws)
+	if len(got) != len(want) {
+		t.Fatalf("audit rows = %+v, want %d rows (retries and rejected adds write none)", got, len(want))
+	}
+	for i := range want {
+		if !reflect.DeepEqual(got[i], want[i]) {
+			t.Errorf("row %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+// A deferred constraint trigger fails the commit after the audit row was
+// inserted, so a surviving row would mean the audit write left the transaction.
+func TestPostgresRepositoryAuditRowRollsBackWithTheWrite(t *testing.T) {
+	failCommit := func(t *testing.T, pool *pgxpool.Pool, table string) {
+		t.Helper()
+		if _, err := pool.Exec(t.Context(), `
+CREATE FUNCTION fail_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'commit refused'; END $$;
+CREATE CONSTRAINT TRIGGER fail_commit AFTER INSERT OR DELETE ON `+table+`
+DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fail_commit();`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type env struct {
+		pool  *pgxpool.Pool
+		repo  conversations.Repository
+		ws    uuid.UUID
+		agent uuid.UUID
+		conv  conversations.Conversation
+		actor auth.Principal
+	}
+	setup := func(t *testing.T) env {
+		e := env{pool: dbtest.New(t), actor: auth.Principal{Kind: auth.KindUser, ID: uuid.New()}}
+		e.ws = seedWorkspace(t, e.pool, "acme")
+		_, e.agent = seedRuntimeAndAgent(t, e.pool, e.ws)
+		e.repo = conversations.NewPostgresRepository(e.pool)
+		var err error
+		if e.conv, err = e.repo.Create(t.Context(), conversations.NewConversation{WorkspaceID: e.ws, CreatedBy: e.actor.ID, Actor: e.actor}); err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	tests := []struct {
+		name string
+		run  func(t *testing.T, e env) (before int, err error)
+	}{
+		{"create", func(t *testing.T, e env) (int, error) {
+			before := len(auditRows(t, e.pool, e.ws))
+			failCommit(t, e.pool, "conversations")
+			_, err := e.repo.Create(t.Context(), conversations.NewConversation{WorkspaceID: e.ws, CreatedBy: e.actor.ID, Actor: e.actor})
+			return before, err
+		}},
+		{"add participant", func(t *testing.T, e env) (int, error) {
+			before := len(auditRows(t, e.pool, e.ws))
+			failCommit(t, e.pool, "conversation_participants")
+			_, _, err := e.repo.AddParticipant(t.Context(), e.actor, e.conv.ID, e.ws, conversations.KindAgent, e.agent)
+			return before, err
+		}},
+		{"remove participant", func(t *testing.T, e env) (int, error) {
+			if _, _, err := e.repo.AddParticipant(t.Context(), e.actor, e.conv.ID, e.ws, conversations.KindAgent, e.agent); err != nil {
+				t.Fatal(err)
+			}
+			before := len(auditRows(t, e.pool, e.ws))
+			failCommit(t, e.pool, "conversation_participants")
+			return before, e.repo.RemoveParticipant(t.Context(), e.actor, e.conv.ID, e.ws, conversations.KindAgent, e.agent)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := setup(t)
+			before, err := tt.run(t, e)
+			if err == nil {
+				t.Fatal("write succeeded despite the refused commit")
+			}
+			if after := len(auditRows(t, e.pool, e.ws)); after != before {
+				t.Errorf("audit rows = %d, want %d: the audit row outlived the failed write", after, before)
+			}
+		})
+	}
+}
+
+func userActor(id uuid.UUID) auth.Principal { return auth.Principal{Kind: auth.KindUser, ID: id} }

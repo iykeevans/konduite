@@ -65,6 +65,22 @@ const (
 	ActionCreateConversation Action = "workspace.conversations.create"
 
 	ActionViewNotifications Action = "workspace.notifications.view"
+
+	// ActionApproveExecution decides approvals for agent runs (SEC-006). Owners
+	// and admins only; message content never grants it.
+	ActionApproveExecution Action = "workspace.executions.approve"
+
+	// ActionDecideApproval decides generic approval requests (COL-005). Owners
+	// and admins only, like ActionApproveExecution.
+	ActionDecideApproval Action = "workspace.approvals.decide"
+)
+
+// Conversation-scoped actions. Check them against Conversation(id, ...). A
+// user gets the rule of the workspace or project the conversation is in; an
+// agent gets them only by participation (see conversation.go).
+const (
+	ActionViewConversation       Action = "conversation.view"
+	ActionContributeConversation Action = "conversation.contribute"
 )
 
 var everyone = []Role{RoleOwner, RoleAdmin, RoleDeveloper, RoleProjectManager}
@@ -90,6 +106,9 @@ var allowed = map[Action][]Role{
 	ActionCreateConversation: everyone,
 
 	ActionViewNotifications: everyone,
+
+	ActionApproveExecution: {RoleOwner, RoleAdmin},
+	ActionDecideApproval:   {RoleOwner, RoleAdmin},
 }
 
 // Resource is what an action targets. Build it with Workspace or Project.
@@ -97,10 +116,20 @@ var allowed = map[Action][]Role{
 type Resource struct {
 	WorkspaceID uuid.UUID
 	ProjectID   uuid.UUID
+	// ConversationID is set for Conversation resources. WorkspaceID and
+	// ProjectID then come from the stored conversation row.
+	ConversationID uuid.UUID
 }
 
 // Workspace returns the resource for workspace id.
 func Workspace(id uuid.UUID) Resource { return Resource{WorkspaceID: id} }
+
+// Conversation returns the resource for a stored conversation. projectID is
+// uuid.Nil for a workspace-wide conversation. The caller passes the row's own
+// workspace and project, never ids from the request.
+func Conversation(id, workspaceID, projectID uuid.UUID) Resource {
+	return Resource{WorkspaceID: workspaceID, ProjectID: projectID, ConversationID: id}
+}
 
 // ErrNotMember is returned by a Memberships lookup when the user has no role
 // in the workspace, including when the workspace does not exist.
@@ -113,9 +142,10 @@ type Memberships interface {
 
 // Authorizer answers authorization questions. It is safe for concurrent use.
 type Authorizer struct {
-	members  Memberships
-	projects ProjectMemberships
-	grants   map[auth.Kind]Grants
+	members      Memberships
+	projects     ProjectMemberships
+	grants       map[auth.Kind]Grants
+	participants ConversationParticipants
 }
 
 // New returns an Authorizer that reads roles from members. It checks Project
@@ -152,6 +182,9 @@ func (a *Authorizer) Can(ctx context.Context, p auth.Principal, action Action, r
 	}
 	if p.ID == uuid.Nil {
 		return errs.Unauthenticated("authentication required")
+	}
+	if r.ConversationID != uuid.Nil {
+		return a.canConversation(ctx, p, action, r)
 	}
 	if r.ProjectID != uuid.Nil {
 		return a.canProject(ctx, p, action, r)

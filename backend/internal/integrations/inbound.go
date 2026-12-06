@@ -3,6 +3,7 @@ package integrations
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -76,6 +77,10 @@ func (s postgresInbound) RecordEvent(ctx context.Context, e NewInboundEvent) (bo
 			return err
 		}
 		inserted = true
+		at := time.Now().UTC()
+		if err := updateHealth(ctx, q, e.IntegrationID, func(h *Health) { h.RecordEvent(at, e.EventType) }); err != nil {
+			return err
+		}
 		_, err = events.Enqueue(ctx, q, EventReceivedEvent(id, e))
 		return err
 	})
