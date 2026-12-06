@@ -75,6 +75,14 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 			}
 			runCtx, stopRuns := context.WithCancel(cmd.Context())
 			var sup *supervisor.Supervisor
+			// sup is nil until it is built below. A status report made before
+			// that, or while disconnected, stays stored and goes out on connect.
+			sendViaSupervisor := func(ctx context.Context, f contracts.Frame) error {
+				if sup == nil {
+					return errors.New("not connected")
+				}
+				return sup.Send(ctx, f)
+			}
 			disp := execution.New(execution.Options{
 				Resolver: agentmap.New(func(ctx context.Context) ([]agentmap.Agent, error) {
 					remote, err := c.Agents(ctx, cfg)
@@ -87,22 +95,17 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 					}
 					return out, nil
 				}),
-				Adapters: adapterMap,
-				Mode:     execution.Mode(cfg.ApprovalMode),
-				Run:      runCtx,
-				Logger:   log,
-				Holds:    in,
-				Reports:  in,
-				Runs:     in,
-				HoldTTL:  cfg.HoldTTLDuration(),
-				// sup is nil until it is built below. A report made before that,
-				// or while disconnected, stays stored and goes out on connect.
-				Report: func(ctx context.Context, f contracts.Frame) error {
-					if sup == nil {
-						return errors.New("not connected")
-					}
-					return sup.Send(ctx, f)
-				},
+				Adapters:      adapterMap,
+				Mode:          execution.Mode(cfg.ApprovalMode),
+				Run:           runCtx,
+				Logger:        log,
+				Holds:         in,
+				Reports:       in,
+				Runs:          in,
+				HoldTTL:       cfg.HoldTTLDuration(),
+				Report:        sendViaSupervisor,
+				Sessions:      in,
+				SessionReport: sendViaSupervisor,
 			})
 			defer func() { stopRuns(); disp.Wait() }()
 			if err := disp.Restore(); err != nil {
