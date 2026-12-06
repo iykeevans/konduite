@@ -46,7 +46,7 @@ type Rule struct {
 // the consumer's subscription follows from the keys.
 //
 // Still to wire as their events land on main: execution status and
-// failures, blockers (COL-003), decisions (COL-004), approvals, runtime
+// failures, blockers (COL-003), decisions (COL-004), runtime
 // disconnects (RT-005).
 var rules = map[string]Rule{
 	"message.created": {Resolve: resolveMessageCreated},
@@ -54,6 +54,7 @@ var rules = map[string]Rule{
 
 	"message.delivery_failed":    {Resolve: resolveDeliveryFailed},
 	"integration.health_changed": {Resolve: resolveIntegrationHealthChanged},
+	"approval.requested":         {Resolve: resolveApprovalRequested},
 }
 
 func ruleSubjects() []string {

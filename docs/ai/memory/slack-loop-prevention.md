@@ -3,7 +3,7 @@ name: slack-loop-prevention
 description: "How Slack echoes of Konduite's own posts are kept out of inbound processing (SLACK-007): bot_id, bot user id, konduite_origin metadata marker, and IsSlackOrigin for outbound mirrors: read before touching inbound skips, outbound Slack posts, or message metadata source"
 metadata:
   type: project
-  modified: 2026-12-05
+  modified: 2026-12-06
 ---
 
 # Slack loop prevention
@@ -17,6 +17,7 @@ Built in SLACK-007 (#87), 2026-12-05. Code: `backend/internal/integrations/inbou
 - **Costs one lookup.** `ProcessorStore.BotUserID` reads `integrations.bot_user_id` once per event that passes the shape checks. An integration deleted mid-flight returns ErrNotFound and retries.
 
 Tests: `TestKonduiteOwnPostsAreNeverReingested` (table of echo shapes), `TestEchoLoopRoundTripStopsAtTheFirstHop` (forwarded message, then the echo of a post built by the real `PostMessage` against a fake Slack server, one post total), `TestOutboundPostIsRecognisedAsAnEchoByInbound`, `TestIsSlackOrigin`.
-- **No echo-skip metric.** Skips are only in the outcome log line (`skipped:konduite_origin`); a counter needs a meter provider threaded into `NewInboundProcessor`.
+- **Fourth guard, `own_post` (2026-12-06).** `ProcessorStore.OwnPost` matches (channel, ts) to a `sent` `integration_outbound_deliveries.external_ts`, joined through the channel mapping so a ts collision in another channel does not match. It works when Slack drops the metadata. It misses an echo that arrives before `MarkSent`. A lookup error retries.
+- **Counter `slack_echo_skipped_total{reason}`** (bot_or_subtype, konduite_origin, own_post, bot_user); `bot_or_subtype` also counts non-echo subtypes. Meter comes from the global otel meter, `WithMeter` overrides it in tests. Slack app setup: `docs/deployment/slack-echo-prevention.md`. Never verified against live Slack.
 
 Related: [[slack-inbound-processing]], [[untrusted-input]], [[slack-oauth]]

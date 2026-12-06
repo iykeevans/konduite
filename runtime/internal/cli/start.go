@@ -11,6 +11,8 @@ import (
 
 	"github.com/iykeevans/konduite/packages/contracts"
 	"github.com/iykeevans/konduite/runtime/internal/adapters"
+	"github.com/iykeevans/konduite/runtime/internal/adapters/claudecode"
+	"github.com/iykeevans/konduite/runtime/internal/adapters/codex"
 	"github.com/iykeevans/konduite/runtime/internal/adapters/echo"
 	"github.com/iykeevans/konduite/runtime/internal/agentmap"
 	"github.com/iykeevans/konduite/runtime/internal/auth"
@@ -69,13 +71,35 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 			}
 			adapterMap := map[execution.Key]adapters.AgentAdapter{{Provider: echo.Provider}: echoAdapter}
 			detectors := []discovery.Detector{echoAdapter}
+			claudeAdapter := newClaudeCodeAdapter(log)
+			adapterMap[execution.Key{Provider: claudecode.Provider}] = claudeAdapter
+			detectors = append(detectors, claudeAdapter)
+			codexAdapter := codex.NewExec(codex.WithLogger(log))
+			adapterMap[execution.Key{Provider: codex.Provider}] = codexAdapter
+			detectors = append(detectors, codexAdapter)
 			for _, a := range custom {
+				if a.Provider() == codex.Provider || a.Provider() == claudecode.Provider {
+					return fmt.Errorf("%w: %q", ErrDuplicateProvider, a.Provider())
+				}
 				adapterMap[execution.Key{Provider: a.Provider()}] = a
 				detectors = append(detectors, a)
+			}
+			for _, a := range []discovery.Detector{claudecode.NewSystem(), codex.NewExec()} {
+				if _, ok := adapterMap[execution.Key{Provider: a.Provider()}]; !ok {
+					detectors = append(detectors, discovery.DetectOnly(a))
+				}
 			}
 			runCtx, stopRuns := context.WithCancel(cmd.Context())
 			var sup *supervisor.Supervisor
 			tokens := &tokenCache{fetch: func(ctx context.Context) (string, error) { return c.AccessToken(ctx, cfg) }}
+			// sup is nil until it is built below. A status report made before
+			// that, or while disconnected, stays stored and goes out on connect.
+			sendViaSupervisor := func(ctx context.Context, f contracts.Frame) error {
+				if sup == nil {
+					return errors.New("not connected")
+				}
+				return sup.Send(ctx, f)
+			}
 			disp := execution.New(execution.Options{
 				Resolver: agentmap.New(func(ctx context.Context) ([]agentmap.Agent, error) {
 					remote, err := c.Agents(ctx, cfg)
@@ -88,23 +112,18 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 					}
 					return out, nil
 				}),
-				Adapters: adapterMap,
-				Mode:     execution.Mode(cfg.ApprovalMode),
-				Run:      runCtx,
-				Logger:   log,
-				Holds:    in,
-				Reports:  in,
-				Runs:     in,
-				HoldTTL:  cfg.HoldTTLDuration(),
-				Post:     summaryPoster(cfg.ServerURL, tokens.get, c.HTTP),
-				// sup is nil until it is built below. A report made before that,
-				// or while disconnected, stays stored and goes out on connect.
-				Report: func(ctx context.Context, f contracts.Frame) error {
-					if sup == nil {
-						return errors.New("not connected")
-					}
-					return sup.Send(ctx, f)
-				},
+				Adapters:      adapterMap,
+				Mode:          execution.Mode(cfg.ApprovalMode),
+				Run:           runCtx,
+				Logger:        log,
+				Holds:         in,
+				Reports:       in,
+				Runs:          in,
+				HoldTTL:       cfg.HoldTTLDuration(),
+				Report:        sendViaSupervisor,
+				Post:          summaryPoster(cfg.ServerURL, tokens.get, c.HTTP),
+				Sessions:      in,
+				SessionReport: sendViaSupervisor,
 			})
 			defer func() { stopRuns(); disp.Wait() }()
 			if err := disp.Restore(); err != nil {

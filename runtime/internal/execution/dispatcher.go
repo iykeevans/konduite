@@ -16,6 +16,7 @@ import (
 	"slices"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -47,6 +48,9 @@ const (
 	frameStatus    = "execution.status"
 	frameStatusAck = "execution.status_ack"
 	frameCancel    = "execution.cancel"
+
+	frameSessionUpdated = "runtime.session.updated"
+	maxSessionIDRunes   = 256
 )
 
 // DefaultHoldTTL is how long a held run waits for a decision when Options sets
@@ -134,6 +138,11 @@ type Options struct {
 	OnEvent func(adapters.AgentInput, adapters.ExecutionEvent)
 	// Sessions enables resumption. Nil starts every execution fresh.
 	Sessions SessionStore
+	// SessionReport sends a runtime.session.updated frame for the provider
+	// session an execution runs in. Best effort: a failure is logged and not
+	// resent, since the next execution reports the session again. Nil reports
+	// nothing.
+	SessionReport func(context.Context, contracts.Frame) error
 	// Holds persists held executions so a restart can restore them. Nil keeps
 	// them in memory only.
 	Holds HoldStore
@@ -173,6 +182,7 @@ type HeldExecution struct {
 type held struct {
 	in      adapters.AgentInput
 	adapter adapters.AgentAdapter
+	agent   agentmap.Agent
 	heldAt  time.Time
 }
 
@@ -291,7 +301,7 @@ func (d *Dispatcher) dispatchOne(ctx context.Context, f contracts.Frame, msg con
 	d.mu.Unlock()
 
 	if d.runsUnattended(target) {
-		return d.start(in, adapter)
+		return d.start(in, adapter, agent)
 	}
 	now := d.opts.Now()
 	if err := d.persistHold(in.DeliveryID, holdRecord{Frame: f, Provider: agent.Provider, Name: agent.Name, HeldAt: now}); err != nil {
@@ -299,7 +309,7 @@ func (d *Dispatcher) dispatchOne(ctx context.Context, f contracts.Frame, msg con
 		return fmt.Errorf("hold for approval: %w", err)
 	}
 	d.mu.Lock()
-	d.held[in.DeliveryID] = held{in: in, adapter: adapter, heldAt: now}
+	d.held[in.DeliveryID] = held{in: in, adapter: adapter, agent: agent, heldAt: now}
 	d.mu.Unlock()
 	d.opts.Logger.Info("execution held for approval", "delivery_id", in.DeliveryID, "message_id", in.MessageID)
 	return nil
@@ -540,7 +550,7 @@ func (d *Dispatcher) restoreOne(deliveryID string, raw []byte) (held, string, er
 				return held{}, "", fmt.Errorf("date held record: %w", err)
 			}
 		}
-		return held{in: in, adapter: adapter, heldAt: heldAt}, rec.Frame.ID, nil
+		return held{in: in, adapter: adapter, agent: agentmap.Agent{ID: in.AgentID, Provider: rec.Provider, Name: rec.Name}, heldAt: heldAt}, rec.Frame.ID, nil
 	}
 	return held{}, "", fmt.Errorf("record has no target %s", deliveryID)
 }
@@ -693,7 +703,7 @@ func (d *Dispatcher) forget(deliveryID string) {
 	d.mu.Unlock()
 }
 
-func (d *Dispatcher) start(in adapters.AgentInput, adapter adapters.AgentAdapter) error {
+func (d *Dispatcher) start(in adapters.AgentInput, adapter adapters.AgentAdapter, agent agentmap.Agent) error {
 	runCtx := d.opts.Run
 	if runCtx == nil {
 		runCtx = context.Background()
@@ -714,7 +724,9 @@ func (d *Dispatcher) start(in adapters.AgentInput, adapter adapters.AgentAdapter
 	d.running[in.DeliveryID] = inRun{cancel: cancel, in: in, finished: finished}
 	d.mu.Unlock()
 	d.report(in, contracts.ExecutionStatusStatusRunning)
-	d.recordSession(ctx, in, h.SessionID())
+	sessionID := h.SessionID()
+	d.recordSession(ctx, in, sessionID)
+	d.reportSession(agent, sessionID, contracts.RuntimeSessionUpdatedStatusActive)
 	d.wg.Add(1)
 	go func() {
 		defer d.wg.Done()
@@ -744,10 +756,32 @@ func (d *Dispatcher) start(in adapters.AgentInput, adapter adapters.AgentAdapter
 			d.opts.Logger.Info("execution event", "delivery_id", in.DeliveryID, "message_id", in.MessageID, "type", e.Type, "seq", e.Seq)
 		}
 		d.report(in, final)
+		d.reportSession(agent, sessionID, contracts.RuntimeSessionUpdatedStatusIdle)
 		d.summarize(in, final, result)
 		d.deleteRun(in.DeliveryID)
 	}()
 	return nil
+}
+
+func (d *Dispatcher) reportSession(agent agentmap.Agent, sessionID string, status contracts.RuntimeSessionUpdatedStatus) {
+	if d.opts.SessionReport == nil || sessionID == "" || utf8.RuneCountInString(sessionID) > maxSessionIDRunes {
+		return
+	}
+	raw, err := json.Marshal(contracts.RuntimeSessionUpdated{
+		Provider:   agent.Provider,
+		AgentName:  agent.Name,
+		SessionID:  sessionID,
+		Status:     status,
+		ObservedAt: d.opts.Now().UTC(),
+	})
+	if err != nil {
+		d.opts.Logger.Warn("session report not built", "provider", agent.Provider, "error", err)
+		return
+	}
+	f := contracts.Frame{ID: uuid.NewString(), Type: frameSessionUpdated, Version: 1, SentAt: d.opts.Now().UTC(), Data: raw}
+	if err := d.opts.SessionReport(d.runContext(), f); err != nil {
+		d.opts.Logger.Debug("session report not sent", "provider", agent.Provider, "error", err)
+	}
 }
 
 // putRun records the run before its adapter starts. A failed write is logged,
@@ -928,7 +962,7 @@ func (d *Dispatcher) Approve(deliveryID string) error {
 		return ErrNotHeld
 	}
 	d.deleteHold(deliveryID)
-	return d.start(h.in, h.adapter)
+	return d.start(h.in, h.adapter, h.agent)
 }
 
 // Deny drops a held execution without running it.

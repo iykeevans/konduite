@@ -131,6 +131,26 @@ func TestOutboundPostsOnceAcrossRedeliveries(t *testing.T) {
 	if status != "sent" || ts != "1700000000.000200" {
 		t.Fatalf("row status=%q ts=%q, want sent with the Slack ts", status, ts)
 	}
+
+	processor := integrations.NewPostgresProcessorStore(pool)
+	for _, c := range []struct {
+		name    string
+		channel string
+		ts      string
+		want    bool
+	}{
+		{"own post in its channel", "C1", "1700000000.000200", true},
+		{"same ts in another channel", "C2", "1700000000.000200", false},
+		{"other ts in its channel", "C1", "1700000000.000999", false},
+	} {
+		got, err := processor.OwnPost(ctx, in.ID, c.channel, c.ts)
+		if err != nil {
+			t.Fatalf("%s: OwnPost() = %v", c.name, err)
+		}
+		if got != c.want {
+			t.Errorf("%s: OwnPost() = %v, want %v", c.name, got, c.want)
+		}
+	}
 }
 
 func TestOutboundRefusalIsRecordedAndNotRetried(t *testing.T) {

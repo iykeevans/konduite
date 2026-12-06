@@ -87,17 +87,50 @@ func (q *Queries) DeleteIntegrationMapping(ctx context.Context, arg DeleteIntegr
 	return i, err
 }
 
+const existsOwnSlackPost = `-- name: ExistsOwnSlackPost :one
+SELECT EXISTS (
+    SELECT 1
+    FROM integration_outbound_deliveries d
+    JOIN messages m ON m.id = d.message_id
+    JOIN integration_mappings im ON im.integration_id = d.integration_id
+        AND im.kind = 'channel' AND im.conversation_id = m.conversation_id
+    WHERE d.integration_id = $1
+      AND d.status = 'sent'
+      AND d.external_ts = $2
+      AND im.external_id = $3
+) AS own
+`
+
+type ExistsOwnSlackPostParams struct {
+	IntegrationID uuid.UUID
+	Ts            *string
+	ChannelID     string
+}
+
+// True when Konduite posted the message at this ts into this channel: a sent
+// delivery whose message is in the conversation the channel is mapped to.
+func (q *Queries) ExistsOwnSlackPost(ctx context.Context, arg ExistsOwnSlackPostParams) (bool, error) {
+	row := q.db.QueryRow(ctx, existsOwnSlackPost, arg.IntegrationID, arg.Ts, arg.ChannelID)
+	var own bool
+	err := row.Scan(&own)
+	return own, err
+}
+
 const getInboundEvent = `-- name: GetInboundEvent :one
-SELECT id, workspace_id, integration_id, event_type, payload, processed_at FROM inbound_events WHERE id = $1
+SELECT e.id, e.workspace_id, e.integration_id, e.event_type, e.payload, e.processed_at,
+       (i.revoked_at IS NOT NULL)::boolean AS integration_revoked
+FROM inbound_events e JOIN integrations i ON i.id = e.integration_id
+WHERE e.id = $1
 `
 
 type GetInboundEventRow struct {
-	ID            uuid.UUID
-	WorkspaceID   uuid.UUID
-	IntegrationID uuid.UUID
-	EventType     string
-	Payload       json.RawMessage
-	ProcessedAt   *time.Time
+	ID                 uuid.UUID
+	WorkspaceID        uuid.UUID
+	IntegrationID      uuid.UUID
+	EventType          string
+	Payload            json.RawMessage
+	ProcessedAt        *time.Time
+	IntegrationRevoked bool
 }
 
 func (q *Queries) GetInboundEvent(ctx context.Context, id uuid.UUID) (GetInboundEventRow, error) {
@@ -110,6 +143,7 @@ func (q *Queries) GetInboundEvent(ctx context.Context, id uuid.UUID) (GetInbound
 		&i.EventType,
 		&i.Payload,
 		&i.ProcessedAt,
+		&i.IntegrationRevoked,
 	)
 	return i, err
 }
@@ -143,7 +177,7 @@ func (q *Queries) GetIntegration(ctx context.Context, id uuid.UUID) (Integration
 }
 
 const getIntegrationByExternal = `-- name: GetIntegrationByExternal :one
-SELECT id, workspace_id FROM integrations WHERE provider = $1 AND external_id = $2
+SELECT id, workspace_id, (revoked_at IS NOT NULL)::boolean AS revoked FROM integrations WHERE provider = $1 AND external_id = $2
 `
 
 type GetIntegrationByExternalParams struct {
@@ -154,12 +188,13 @@ type GetIntegrationByExternalParams struct {
 type GetIntegrationByExternalRow struct {
 	ID          uuid.UUID
 	WorkspaceID uuid.UUID
+	Revoked     bool
 }
 
 func (q *Queries) GetIntegrationByExternal(ctx context.Context, arg GetIntegrationByExternalParams) (GetIntegrationByExternalRow, error) {
 	row := q.db.QueryRow(ctx, getIntegrationByExternal, arg.Provider, arg.ExternalID)
 	var i GetIntegrationByExternalRow
-	err := row.Scan(&i.ID, &i.WorkspaceID)
+	err := row.Scan(&i.ID, &i.WorkspaceID, &i.Revoked)
 	return i, err
 }
 
