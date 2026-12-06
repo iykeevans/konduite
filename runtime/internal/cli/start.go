@@ -91,6 +91,7 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 			}
 			runCtx, stopRuns := context.WithCancel(cmd.Context())
 			var sup *supervisor.Supervisor
+			tokens := &tokenCache{fetch: func(ctx context.Context) (string, error) { return c.AccessToken(ctx, cfg) }}
 			// sup is nil until it is built below. A status report made before
 			// that, or while disconnected, stays stored and goes out on connect.
 			sendViaSupervisor := func(ctx context.Context, f contracts.Frame) error {
@@ -120,6 +121,7 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 				Runs:          in,
 				HoldTTL:       cfg.HoldTTLDuration(),
 				Report:        sendViaSupervisor,
+				Post:          summaryPoster(cfg.ServerURL, tokens.get, c.HTTP),
 				Sessions:      in,
 				SessionReport: sendViaSupervisor,
 			})

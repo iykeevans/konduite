@@ -156,6 +156,10 @@ type Options struct {
 	// Runs persists started executions so a restart can report the ones it
 	// lost (Restore). Nil keeps no record, and a crash loses the run silently.
 	Runs RunStore
+	// Post writes a run's summary to its conversation as the agent. key is
+	// stable per run and status, so a retry cannot duplicate it. A failure is
+	// logged and not retried. Nil posts nothing.
+	Post func(ctx context.Context, in adapters.AgentInput, content, key string) error
 	// HoldTTL is how long a run may wait for a decision before ExpireHolds
 	// drops it. Zero means DefaultHoldTTL.
 	HoldTTL time.Duration
@@ -711,6 +715,7 @@ func (d *Dispatcher) start(in adapters.AgentInput, adapter adapters.AgentAdapter
 		cancel()
 		d.forget(in.DeliveryID)
 		d.report(in, contracts.ExecutionStatusStatusFailed)
+		d.summarize(in, contracts.ExecutionStatusStatusFailed, "")
 		d.deleteRun(in.DeliveryID)
 		return fmt.Errorf("start %s: %w", in.DeliveryID, err)
 	}
@@ -734,8 +739,11 @@ func (d *Dispatcher) start(in adapters.AgentInput, adapter adapters.AgentAdapter
 			d.mu.Unlock()
 		}()
 		final := contracts.ExecutionStatusStatusFailed
+		var result string
 		for e := range h.Events() {
 			switch e.Type {
+			case adapters.EventOutput:
+				result = e.Content
 			case adapters.EventCompleted:
 				final = contracts.ExecutionStatusStatusSucceeded
 			case adapters.EventCanceled:
@@ -749,6 +757,7 @@ func (d *Dispatcher) start(in adapters.AgentInput, adapter adapters.AgentAdapter
 		}
 		d.report(in, final)
 		d.reportSession(agent, sessionID, contracts.RuntimeSessionUpdatedStatusIdle)
+		d.summarize(in, final, result)
 		d.deleteRun(in.DeliveryID)
 	}()
 	return nil

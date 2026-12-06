@@ -92,6 +92,15 @@ func (t tools) postMessage(ctx context.Context, in postMessageInput) ([]byte, er
 	})
 }
 
+// PostMessage posts a text message to a conversation as the client's agent.
+// parentID and idempotencyKey are optional.
+func (c *Client) PostMessage(ctx context.Context, conversationID, content, parentID, idempotencyKey string) error {
+	_, err := tools{c}.postMessage(ctx, postMessageInput{
+		ConversationID: conversationID, Content: content, ParentID: parentID, IdempotencyKey: idempotencyKey,
+	})
+	return err
+}
+
 type readMessagesInput struct {
 	ConversationID string `json:"conversation_id" jsonschema:"conversation to read"`
 	AfterSeq       *int   `json:"after_seq,omitempty" jsonschema:"only messages after this sequence number"`
