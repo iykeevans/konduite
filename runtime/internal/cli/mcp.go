@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -55,9 +56,14 @@ func newMCPCmd(configPath func() (string, error), client func(*cobra.Command) au
 				return err
 			}
 			tokens := &tokenCache{fetch: func(ctx context.Context) (string, error) { return c.AccessToken(ctx, cfg) }}
+			var level slog.Level
+			if err := level.UnmarshalText([]byte(cfg.LogLevel)); err != nil {
+				level = slog.LevelInfo
+			}
+			log := slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), &slog.HandlerOptions{Level: level}))
 			return mcpserver.Serve(cmd.Context(), &mcpserver.Client{
 				BaseURL: cfg.ServerURL, AgentID: agentID, Token: tokens.get, HTTP: c.HTTP,
-			}, ver.Version, cmd.InOrStdin(), cmd.OutOrStdout())
+			}, ver.Version, cmd.InOrStdin(), cmd.OutOrStdout(), mcpserver.WithLogger(log))
 		},
 	}
 	cmd.Flags().StringVar(&agentFlag, "agent", "", "agent to act as: an agent id, or provider/name (required)")
