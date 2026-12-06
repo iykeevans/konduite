@@ -6,6 +6,9 @@ import (
 	"errors"
 	"testing"
 
+	"go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
 	"github.com/google/uuid"
 
 	"github.com/iykeevans/konduite/backend/internal/auth"
@@ -31,6 +34,21 @@ type fakeProcessorStore struct {
 	threadErr error
 	recorded  []recordedRoot
 	recordErr error
+	// ownPosts holds the (channel, ts) of posts Konduite made to Slack.
+	ownPosts   map[ownPostKey]bool
+	ownPostErr error
+}
+
+type ownPostKey struct {
+	channelID string
+	ts        string
+}
+
+func (f *fakeProcessorStore) OwnPost(_ context.Context, _ uuid.UUID, channelID, ts string) (bool, error) {
+	if f.ownPostErr != nil {
+		return false, f.ownPostErr
+	}
+	return f.ownPosts[ownPostKey{channelID, ts}], nil
 }
 
 type threadKey struct {
@@ -542,4 +560,110 @@ func TestProcessorDropsEventsOfARevokedIntegrationWithoutSideEffects(t *testing.
 	if len(f.store.marked) != 1 || f.store.marked[0] != id {
 		t.Errorf("marked = %v, want the event marked processed", f.store.marked)
 	}
+}
+
+func TestOwnPostIsSkippedByDeliveryRecordWhenMetadataIsMissing(t *testing.T) {
+	const ownTS = "1700000000.000300"
+	tests := []struct {
+		name       string
+		event      map[string]any
+		ownPostErr error
+		wantPosts  int
+		wantReason string
+		wantErr    bool
+	}{
+		{"metadata present, no delivery record", slackEcho(map[string]any{"user": "U1", "ts": "1700000000.000999"}), nil, 0, "konduite_origin", false},
+		{"metadata missing, ts matches a sent delivery", map[string]any{"type": "message", "user": "U1", "channel": "C1", "text": "x", "ts": ownTS}, nil, 0, "own_post", false},
+		{"metadata missing, ts matches only in another channel", map[string]any{"type": "message", "user": "U1", "channel": "C2", "text": "x", "ts": ownTS}, nil, 0, "unmapped_channel", false},
+		{"metadata missing, ts unknown", map[string]any{"type": "message", "user": "U1", "channel": "C1", "text": "x", "ts": "1700000000.000777"}, nil, 1, "", false},
+		{"lookup failure retries", map[string]any{"type": "message", "user": "U1", "channel": "C1", "text": "x", "ts": ownTS}, errors.New("db down"), 0, "", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newInboundFixture(t, ModeMirror)
+			f.store.ownPosts = map[ownPostKey]bool{{"C1", ownTS}: true}
+			f.store.ownPostErr = tt.ownPostErr
+			reader := metric.NewManualReader()
+			f.processor.WithMeter(metric.NewMeterProvider(metric.WithReader(reader)).Meter("test"))
+			id := f.record(t, tt.event)
+			err := f.processor.Handle(t.Context(), deliveryFor(t, id))
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Handle = %v, wantErr %v", err, tt.wantErr)
+			}
+			if len(f.poster.calls) != tt.wantPosts {
+				t.Errorf("posts = %d, want %d", len(f.poster.calls), tt.wantPosts)
+			}
+			if tt.wantErr && len(f.store.marked) != 0 {
+				t.Errorf("marked = %d, want 0 on a transient failure", len(f.store.marked))
+			}
+			got := echoSkips(t, reader)
+			if tt.wantReason == "own_post" || tt.wantReason == "konduite_origin" {
+				if got[tt.wantReason] != 1 || len(got) != 1 {
+					t.Errorf("echo skips = %v, want one %q", got, tt.wantReason)
+				}
+			} else if len(got) != 0 {
+				t.Errorf("echo skips = %v, want none", got)
+			}
+		})
+	}
+}
+
+func TestEchoSkipCounterCountsEachGuard(t *testing.T) {
+	tests := []struct {
+		name   string
+		event  map[string]any
+		reason string
+	}{
+		{"bot id", slackEcho(map[string]any{"bot_id": "B1", "subtype": "bot_message"}), "bot_or_subtype"},
+		{"origin marker", slackEcho(map[string]any{"user": "U1"}), "konduite_origin"},
+		{"bot user", map[string]any{"type": "message", "user": "UBOT", "channel": "C1", "text": "hi", "ts": "1.1"}, "bot_user"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newInboundFixture(t, ModeMirror)
+			reader := metric.NewManualReader()
+			f.processor.WithMeter(metric.NewMeterProvider(metric.WithReader(reader)).Meter("test"))
+			id := f.record(t, tt.event)
+			if err := f.processor.Handle(t.Context(), deliveryFor(t, id)); err != nil {
+				t.Fatalf("Handle = %v", err)
+			}
+			if got := echoSkips(t, reader); got[tt.reason] != 1 || len(got) != 1 {
+				t.Errorf("echo skips = %v, want one %q", got, tt.reason)
+			}
+		})
+	}
+}
+
+func TestForwardedMessageDoesNotCountAsAnEchoSkip(t *testing.T) {
+	f := newInboundFixture(t, ModeMirror)
+	reader := metric.NewManualReader()
+	f.processor.WithMeter(metric.NewMeterProvider(metric.WithReader(reader)).Meter("test"))
+	id := f.record(t, message("hello"))
+	if err := f.processor.Handle(t.Context(), deliveryFor(t, id)); err != nil {
+		t.Fatalf("Handle = %v", err)
+	}
+	if got := echoSkips(t, reader); len(got) != 0 {
+		t.Errorf("echo skips = %v, want none", got)
+	}
+}
+
+func echoSkips(t *testing.T, reader metric.Reader) map[string]int64 {
+	t.Helper()
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &rm); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int64{}
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if m.Name != "slack_echo_skipped_total" {
+				continue
+			}
+			for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
+				v, _ := dp.Attributes.Value("reason")
+				got[v.AsString()] = dp.Value
+			}
+		}
+	}
+	return got
 }

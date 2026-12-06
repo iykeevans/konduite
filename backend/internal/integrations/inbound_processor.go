@@ -12,6 +12,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 
 	"github.com/iykeevans/konduite/backend/internal/auth"
 	"github.com/iykeevans/konduite/backend/internal/events"
@@ -61,6 +64,9 @@ type ProcessorStore interface {
 	UserMapping(ctx context.Context, integrationID uuid.UUID, userID string) (uuid.UUID, error)
 	// BotUserID returns the Slack user id of the app's bot for an integration.
 	BotUserID(ctx context.Context, integrationID uuid.UUID) (string, error)
+	// OwnPost reports whether Konduite itself posted the message at ts into
+	// channelID, from the outbound delivery record.
+	OwnPost(ctx context.Context, integrationID uuid.UUID, channelID, ts string) (bool, error)
 	// ThreadRoot returns the message of the thread root with ts threadTS in
 	// channelID, when that message is in conversationID, or ErrNotFound.
 	ThreadRoot(ctx context.Context, integrationID, conversationID uuid.UUID, channelID, threadTS string) (uuid.UUID, error)
@@ -88,6 +94,7 @@ type InboundProcessor struct {
 	store  ProcessorStore
 	poster Poster
 	logger *slog.Logger
+	echoes metric.Int64Counter
 }
 
 // NewInboundProcessor returns a processor reading from store and posting
@@ -96,7 +103,22 @@ func NewInboundProcessor(store ProcessorStore, poster Poster, logger *slog.Logge
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &InboundProcessor{store: store, poster: poster, logger: logger}
+	p := &InboundProcessor{store: store, poster: poster, logger: logger}
+	return p.WithMeter(otel.Meter("github.com/iykeevans/konduite/backend/internal/integrations"))
+}
+
+// WithMeter registers slack_echo_skipped_total on m and returns p.
+func (p *InboundProcessor) WithMeter(m metric.Meter) *InboundProcessor {
+	p.echoes, _ = m.Int64Counter("slack_echo_skipped_total",
+		metric.WithDescription("Slack events skipped as echoes of Konduite's own posts, by guard"))
+	return p
+}
+
+func (p *InboundProcessor) echo(ctx context.Context, reason string) string {
+	if p.echoes != nil {
+		p.echoes.Add(ctx, 1, metric.WithAttributes(attribute.String("reason", reason)))
+	}
+	return "skipped:" + reason
 }
 
 // InboundConsumerSpec is the durable consumer that runs the processor.
@@ -177,14 +199,26 @@ func (p *InboundProcessor) process(ctx context.Context, rec InboundRecord) (stri
 	}
 	e := payload.Event
 	if reason := skipReason(e); reason != "" {
+		if reason == "bot_or_subtype" || reason == "konduite_origin" {
+			return p.echo(ctx, reason), nil
+		}
 		return "skipped:" + reason, nil
+	}
+	if e.TS != "" {
+		own, err := p.store.OwnPost(ctx, rec.IntegrationID, e.Channel, e.TS)
+		if err != nil {
+			return "", err
+		}
+		if own {
+			return p.echo(ctx, "own_post"), nil
+		}
 	}
 	botUserID, err := p.store.BotUserID(ctx, rec.IntegrationID)
 	if err != nil {
 		return "", err
 	}
 	if botUserID != "" && e.User == botUserID {
-		return "skipped:bot_user", nil
+		return p.echo(ctx, "bot_user"), nil
 	}
 	ch, err := p.store.ChannelMapping(ctx, rec.IntegrationID, e.Channel)
 	if errors.Is(err, ErrNotFound) {
@@ -400,6 +434,12 @@ func (s postgresProcessorStore) BotUserID(ctx context.Context, integrationID uui
 		return "", err
 	}
 	return row.BotUserID, nil
+}
+
+func (s postgresProcessorStore) OwnPost(ctx context.Context, integrationID uuid.UUID, channelID, ts string) (bool, error) {
+	return store.New(s.pool).ExistsOwnSlackPost(ctx, store.ExistsOwnSlackPostParams{
+		IntegrationID: integrationID, Ts: &ts, ChannelID: channelID,
+	})
 }
 
 func (s postgresProcessorStore) ThreadRoot(ctx context.Context, integrationID, conversationID uuid.UUID, channelID, threadTS string) (uuid.UUID, error) {
