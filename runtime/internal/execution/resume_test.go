@@ -26,6 +26,7 @@ type resumeAdapter struct {
 	mu         sync.Mutex
 	starts     []string
 	returnSess string
+	noSession  bool
 }
 
 func (*resumeAdapter) Provider() string { return fakeProvider }
@@ -46,6 +47,9 @@ func (a *resumeAdapter) Start(_ context.Context, in adapters.AgentInput) (adapte
 	sess := a.returnSess
 	if sess == "" {
 		sess = "sess-new"
+	}
+	if a.noSession {
+		sess = ""
 	}
 	ev := make(chan adapters.ExecutionEvent, 1)
 	ev <- adapters.ExecutionEvent{ExecutionID: "exec-1", Seq: 1, Type: adapters.EventCompleted}

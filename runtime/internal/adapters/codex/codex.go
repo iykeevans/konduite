@@ -11,10 +11,16 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"os/exec"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 
 	"github.com/iykeevans/konduite/runtime/internal/adapters"
 )
@@ -54,17 +60,77 @@ type Runner interface {
 
 // Adapter runs messages through the Codex CLI. Create it with New.
 type Adapter struct {
-	runner Runner
+	runner  Runner
+	log     *slog.Logger
+	metrics *metrics
 }
 
 // New returns a Codex adapter that starts processes with runner.
-func New(runner Runner) *Adapter {
-	return &Adapter{runner: runner}
+func New(runner Runner, opts ...Option) *Adapter {
+	o := options{log: slog.Default(), meterProvider: otel.GetMeterProvider()}
+	for _, opt := range opts {
+		opt(&o)
+	}
+	return &Adapter{runner: runner, log: o.log, metrics: newMetrics(o.meterProvider)}
 }
 
 // NewExec returns a Codex adapter that runs the codex binary from PATH.
-func NewExec() *Adapter {
-	return New(execRunner{})
+func NewExec(opts ...Option) *Adapter {
+	return New(execRunner{}, opts...)
+}
+
+// Option configures an Adapter.
+type Option func(*options)
+
+type options struct {
+	log           *slog.Logger
+	meterProvider metric.MeterProvider
+}
+
+// WithLogger sets where the adapter logs. Logs carry ids and outcomes, never
+// message text or agent output.
+func WithLogger(l *slog.Logger) Option {
+	return func(o *options) {
+		if l != nil {
+			o.log = l
+		}
+	}
+}
+
+// WithMeterProvider sets where metrics go. The default is the global provider.
+func WithMeterProvider(mp metric.MeterProvider) Option {
+	return func(o *options) {
+		if mp != nil {
+			o.meterProvider = mp
+		}
+	}
+}
+
+const meterName = "github.com/iykeevans/konduite/runtime/internal/adapters/codex"
+
+const outcomeStartFailed = "start_failed"
+
+// metrics carry only a bounded outcome: message and session ids would make
+// every series unbounded.
+type metrics struct {
+	executions metric.Int64Counter
+	duration   metric.Float64Histogram
+}
+
+func newMetrics(mp metric.MeterProvider) *metrics {
+	m := mp.Meter(meterName)
+	executions, _ := m.Int64Counter("konduite.runtime.codex.executions",
+		metric.WithDescription("Codex executions that ended, by outcome."))
+	duration, _ := m.Float64Histogram("konduite.runtime.codex.execution.duration",
+		metric.WithDescription("Seconds from start to the terminal event of a Codex execution, by outcome."),
+		metric.WithUnit("s"))
+	return &metrics{executions: executions, duration: duration}
+}
+
+func (m *metrics) observe(outcome string, elapsed time.Duration) {
+	attrs := metric.WithAttributes(attribute.String("outcome", outcome))
+	m.executions.Add(context.Background(), 1, attrs)
+	m.duration.Record(context.Background(), elapsed.Seconds(), attrs)
 }
 
 // Provider returns "codex".
@@ -111,8 +177,11 @@ func (a *Adapter) Start(ctx context.Context, in adapters.AgentInput) (adapters.E
 	if strings.HasPrefix(in.SessionID, "-") {
 		return nil, ErrInvalidSessionID
 	}
+	began := time.Now()
 	p, err := a.runner.Run(ctx, Spec{Name: binary, Args: buildArgs(in), Dir: in.WorkDir})
 	if err != nil {
+		a.metrics.observe(outcomeStartFailed, time.Since(began))
+		a.log.Warn("codex execution not started", "message_id", in.MessageID, "error", err)
 		return nil, err
 	}
 	var raw [8]byte
@@ -120,11 +189,14 @@ func (a *Adapter) Start(ctx context.Context, in adapters.AgentInput) (adapters.E
 		return nil, err
 	}
 	h := &handle{
+		adapter:   a,
+		began:     began,
 		id:        "codex-" + hex.EncodeToString(raw[:]),
 		messageID: in.MessageID,
 		sessionID: in.SessionID,
 		events:    make(chan adapters.ExecutionEvent, 16),
 	}
+	a.log.Info("codex execution started", "execution_id", h.id, "message_id", in.MessageID, "resume", in.SessionID != "")
 	go h.run(ctx, p)
 	return h, nil
 }
@@ -143,6 +215,8 @@ func buildArgs(in adapters.AgentInput) []string {
 }
 
 type handle struct {
+	adapter   *Adapter
+	began     time.Time
 	id        string
 	messageID string
 	events    chan adapters.ExecutionEvent
@@ -202,14 +276,23 @@ func (h *handle) run(ctx context.Context, p Process) {
 	scanErr := scanner.Err()
 	waitErr := p.Wait()
 
+	elapsed := time.Since(h.began)
 	switch {
 	case ctx.Err() != nil:
+		h.finished("canceled", elapsed)
 		emit(adapters.EventCanceled, "", ctx.Err())
 	case failed || scanErr != nil || waitErr != nil:
+		h.finished("failed", elapsed)
 		emit(adapters.EventFailed, "", errExecutionFailed)
 	default:
+		h.finished("completed", elapsed)
 		emit(adapters.EventCompleted, "", nil)
 	}
+}
+
+func (h *handle) finished(outcome string, elapsed time.Duration) {
+	h.adapter.metrics.observe(outcome, elapsed)
+	h.adapter.log.Info("codex execution finished", "execution_id", h.id, "message_id", h.messageID, "outcome", outcome, "duration", elapsed)
 }
 
 type outcome struct {
