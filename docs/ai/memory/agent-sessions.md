@@ -27,4 +27,4 @@ Decided in AGENT-006 (#70), 2026-12-05. Code: `backend/internal/agentsessions`, 
 - At most 200 sessions per agent per connection, in the adapter's order, so a machine with many old sessions cannot flood the socket on connect.
 - Ids over 256 characters are skipped; titles over 200 are cut (characters, not bytes). Nothing is logged but counts and provider.
 - Reconnects re-report; the server's upsert turns repeats into no-ops.
-- No adapter on main implements `SessionLister` yet (ADP-003, #74, is open), so nothing is sent in production until one does.
+- The Claude Code adapter implements `SessionLister` (`claudecode/sessions.go`): it reads `<projects>/<workdir with every non-alphanumeric char as "-">/<id>.jsonl` under `$CLAUDE_CONFIG_DIR` or `~/.claude`, for the runtime's current directory only, newest file first (mtime), at most 200. Title is the last `ai-title` line, empty if none. Checked against real files on a dev machine for the slash encoding, the id-from-filename rule and `ai-title`; the dot and underscore encoding and `CLAUDE_CONFIG_DIR` are assumed, not checked. Session files are large (MBs), so only the newest 200 are scanned.
