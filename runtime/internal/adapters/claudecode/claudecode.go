@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os/exec"
 	"strings"
 	"sync"
@@ -51,13 +52,30 @@ type Runner interface {
 
 // Adapter runs messages through Claude Code. Build it with New or NewSystem.
 type Adapter struct {
-	runner Runner
-	grace  time.Duration
+	runner  Runner
+	grace   time.Duration
+	workDir string
+	log     *slog.Logger
 }
 
 // New returns an adapter that drives the CLI through r.
 func New(r Runner) *Adapter {
-	return &Adapter{runner: r, grace: DefaultGrace}
+	return &Adapter{runner: r, grace: DefaultGrace, log: slog.New(slog.DiscardHandler)}
+}
+
+// WithWorkDir sets the directory a run starts in when the input has none.
+func (a *Adapter) WithWorkDir(dir string) *Adapter {
+	a.workDir = dir
+	return a
+}
+
+// WithLogger sets where run lifecycle lines go. They carry ids and outcomes,
+// never message or provider text.
+func (a *Adapter) WithLogger(l *slog.Logger) *Adapter {
+	if l != nil {
+		a.log = l
+	}
+	return a
 }
 
 // NewSystem returns an adapter that runs the claude binary from PATH.
@@ -114,18 +132,28 @@ func (a *Adapter) Start(ctx context.Context, in adapters.AgentInput) (adapters.E
 	if err != nil {
 		return nil, err
 	}
-	proc, err := a.runner.Start(path, runArgs, in.WorkDir, strings.NewReader(in.Content))
+	dir := in.WorkDir
+	if dir == "" {
+		dir = a.workDir
+	}
+	proc, err := a.runner.Start(path, runArgs, dir, strings.NewReader(in.Content))
 	if err != nil {
 		return nil, fmt.Errorf("claudecode: start %s: %w", Binary, err)
 	}
 	h := &handle{id: id, events: make(chan adapters.ExecutionEvent, 8)}
-	go a.run(ctx, proc, h, in.MessageID)
+	a.log.Info("claudecode run started", "execution_id", id, "message_id", in.MessageID, "delivery_id", in.DeliveryID)
+	go a.run(ctx, proc, h, in.MessageID, in.DeliveryID)
 	return h, nil
 }
 
-func (a *Adapter) run(ctx context.Context, p Process, h *handle, msgID string) {
+func (a *Adapter) run(ctx context.Context, p Process, h *handle, msgID, deliveryID string) {
 	r := &execution{h: h, msgID: msgID}
 	defer close(h.events)
+	began := time.Now()
+	defer func() {
+		a.log.Info("claudecode run finished", "execution_id", h.id, "message_id", msgID, "delivery_id", deliveryID,
+			"outcome", string(r.outcome), "events", r.seq, "duration", time.Since(began))
+	}()
 
 	done := make(chan struct{})
 	go a.stopOnCancel(ctx, p, done)
@@ -177,6 +205,7 @@ type execution struct {
 	msgID    string
 	seq      int
 	terminal bool
+	outcome  adapters.EventType
 }
 
 func (r *execution) send(t adapters.EventType, content string, err error) {
@@ -186,6 +215,7 @@ func (r *execution) send(t adapters.EventType, content string, err error) {
 	r.seq++
 	if t.Terminal() {
 		r.terminal = true
+		r.outcome = t
 	}
 	r.h.events <- adapters.ExecutionEvent{
 		ExecutionID: r.h.id,
