@@ -84,6 +84,11 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 				adapterMap[execution.Key{Provider: a.Provider()}] = a
 				detectors = append(detectors, a)
 			}
+			for _, a := range []discovery.Detector{claudecode.NewSystem(), codex.NewExec()} {
+				if _, ok := adapterMap[execution.Key{Provider: a.Provider()}]; !ok {
+					detectors = append(detectors, discovery.DetectOnly(a))
+				}
+			}
 			runCtx, stopRuns := context.WithCancel(cmd.Context())
 			var sup *supervisor.Supervisor
 			// sup is nil until it is built below. A status report made before
