@@ -12,6 +12,7 @@ import (
 	"github.com/iykeevans/konduite/packages/contracts"
 	"github.com/iykeevans/konduite/runtime/internal/adapters"
 	"github.com/iykeevans/konduite/runtime/internal/adapters/claudecode"
+	"github.com/iykeevans/konduite/runtime/internal/adapters/codex"
 	"github.com/iykeevans/konduite/runtime/internal/adapters/echo"
 	"github.com/iykeevans/konduite/runtime/internal/agentmap"
 	"github.com/iykeevans/konduite/runtime/internal/auth"
@@ -73,7 +74,13 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 			claudeAdapter := newClaudeCodeAdapter(log)
 			adapterMap[execution.Key{Provider: claudecode.Provider}] = claudeAdapter
 			detectors = append(detectors, claudeAdapter)
+			codexAdapter := codex.NewExec(codex.WithLogger(log))
+			adapterMap[execution.Key{Provider: codex.Provider}] = codexAdapter
+			detectors = append(detectors, codexAdapter)
 			for _, a := range custom {
+				if a.Provider() == codex.Provider || a.Provider() == claudecode.Provider {
+					return fmt.Errorf("%w: %q", ErrDuplicateProvider, a.Provider())
+				}
 				adapterMap[execution.Key{Provider: a.Provider()}] = a
 				detectors = append(detectors, a)
 			}
