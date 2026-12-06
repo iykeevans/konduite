@@ -67,7 +67,7 @@ func TestContract(t *testing.T) {
 
 func TestCapabilities(t *testing.T) {
 	a, _ := newFake()
-	want := adapters.Capabilities{SupportsCancel: true, SupportsStreaming: true, SupportsSessionList: true}
+	want := adapters.Capabilities{SupportsResume: true, SupportsCancel: true, SupportsStreaming: true, SupportsSessionList: true}
 	if got := a.Capabilities(); got != want {
 		t.Errorf("Capabilities() = %+v, want %+v", got, want)
 	}
@@ -244,8 +244,8 @@ func TestInvocation(t *testing.T) {
 func TestStartRejects(t *testing.T) {
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
-	resume := input("m1")
-	resume.SessionID = "s1"
+	dashed := input("m1")
+	dashed.SessionID = "--dangerously-skip-permissions"
 	tests := []struct {
 		name    string
 		ctx     context.Context
@@ -254,7 +254,7 @@ func TestStartRejects(t *testing.T) {
 	}{
 		{name: "missing message id", ctx: context.Background(), in: input(""), wantErr: adapters.ErrMissingMessageID},
 		{name: "canceled context", ctx: canceled, in: input("m1"), wantErr: context.Canceled},
-		{name: "resume without capability", ctx: context.Background(), in: resume, wantErr: adapters.ErrResumeUnsupported},
+		{name: "session id read as a flag", ctx: context.Background(), in: dashed, wantErr: ErrInvalidSessionID},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -363,5 +363,138 @@ func TestLogsOmitContent(t *testing.T) {
 		if strings.Contains(got, leak) {
 			t.Errorf("log leaks %q:\n%s", leak, got)
 		}
+	}
+}
+
+const (
+	resumeMissing = `{"type":"result","subtype":"error_during_execution","is_error":true,"session_id":"stale-1","errors":["No conversation found with session ID: stale-1"],"startup_failure_reason":"resume_target_not_found"}`
+	resumeOther   = `{"type":"result","subtype":"error_during_execution","is_error":true,"session_id":"s1","startup_failure_reason":"something_else"}`
+)
+
+func TestResumePassesSessionID(t *testing.T) {
+	a, r := newFake(initLine, textLine, resultOK)
+	in := input("m1")
+	in.SessionID = "sess-1"
+	h, err := a.Start(context.Background(), in)
+	if err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+	if got := h.SessionID(); got != "sess-1" {
+		t.Errorf("SessionID() = %q, want sess-1 before any output", got)
+	}
+	evs := collect(t, h)
+	want := []string{"-p", "--output-format", "stream-json", "--verbose", "--resume", "sess-1"}
+	if !reflect.DeepEqual(r.args, want) {
+		t.Errorf("args = %q, want %q", r.args, want)
+	}
+	types := make([]adapters.EventType, len(evs))
+	for i, e := range evs {
+		types[i] = e.Type
+	}
+	wantTypes := []adapters.EventType{adapters.EventStarted, adapters.EventOutput, adapters.EventCompleted}
+	if !reflect.DeepEqual(types, wantTypes) {
+		t.Errorf("events = %v, want %v", types, wantTypes)
+	}
+}
+
+func TestFreshRunHasNoResumeFlag(t *testing.T) {
+	a, r := newFake(initLine, resultOK)
+	h, err := a.Start(context.Background(), input("m1"))
+	if err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+	collect(t, h)
+	for _, arg := range r.args {
+		if arg == "--resume" {
+			t.Errorf("args = %q, want no --resume", r.args)
+		}
+	}
+}
+
+func TestResumeUnknownSessionFailsStart(t *testing.T) {
+	a, r := newFake(resumeMissing)
+	r.exitErr = errors.New("exit status 1")
+	in := input("m1")
+	in.SessionID = "stale-1"
+	h, err := a.Start(context.Background(), in)
+	if !errors.Is(err, ErrSessionNotFound) {
+		t.Fatalf("Start() error = %v, want ErrSessionNotFound", err)
+	}
+	if h != nil {
+		t.Errorf("handle = %v, want nil", h)
+	}
+	if strings.Contains(err.Error(), "stale-1") {
+		t.Errorf("error %q holds the session id", err)
+	}
+}
+
+func TestResumeOtherFailureIsAnEvent(t *testing.T) {
+	a, r := newFake(resumeOther)
+	r.exitErr = errors.New("exit status 1")
+	in := input("m1")
+	in.SessionID = "s1"
+	h, err := a.Start(context.Background(), in)
+	if err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+	evs := collect(t, h)
+	if last := evs[len(evs)-1]; last.Type != adapters.EventFailed {
+		t.Errorf("terminal event = %q, want failed", last.Type)
+	}
+}
+
+func TestResumeCanceledWhileWaitingForInit(t *testing.T) {
+	a, r := newFake()
+	r.hang = true
+	ctx, cancel := context.WithCancel(context.Background())
+	in := input("m1")
+	in.SessionID = "s1"
+	errc := make(chan error, 1)
+	go func() {
+		_, err := a.Start(ctx, in)
+		errc <- err
+	}()
+	for r.startCount() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	select {
+	case err := <-errc:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Start() error = %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Start did not return after cancel")
+	}
+}
+
+func TestFreshStartDoesNotFailOnResumeMarker(t *testing.T) {
+	a, _ := newFake(resumeMissing)
+	h, err := a.Start(context.Background(), input("m1"))
+	if err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+	evs := collect(t, h)
+	if last := evs[len(evs)-1]; last.Type != adapters.EventFailed {
+		t.Errorf("terminal event = %q, want failed", last.Type)
+	}
+}
+
+func TestCancelWithAbortResultIsCanceled(t *testing.T) {
+	a, r := newFake(initLine)
+	r.hang = true
+	r.onInt = []string{`{"type":"result","subtype":"error_during_execution","is_error":true,"terminal_reason":"aborted_streaming"}`}
+	r.exitErr = errors.New("exit status 1")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h, err := a.Start(ctx, input("m1"))
+	if err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+	<-h.Events()
+	cancel()
+	events := collect(t, h)
+	if last := events[len(events)-1]; last.Type != adapters.EventCanceled {
+		t.Errorf("last event = %s, want canceled", last.Type)
 	}
 }
