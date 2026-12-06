@@ -4,12 +4,9 @@
 package natstest
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"fmt"
-	"net/http"
 	"testing"
+	"time"
 
 	natsgo "github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -17,6 +14,7 @@ import (
 	tctoxiproxy "github.com/testcontainers/testcontainers-go/modules/toxiproxy"
 	"github.com/testcontainers/testcontainers-go/network"
 
+	"github.com/iykeevans/konduite/backend/internal/platform/faultproxy"
 	"github.com/iykeevans/konduite/backend/internal/platform/nats"
 )
 
@@ -35,12 +33,12 @@ type Server struct {
 	JetStream jetstream.JetStream
 }
 
-// Proxy is a Toxiproxy in front of the NATS container. Its address is fixed
+// Proxy is a Toxiproxy in front of the NATS container, which it can also stop and start. Its address is fixed
 // for the life of the test: Disable cuts every connection and refuses new
 // ones, and Enable listens on the same address again.
 type Proxy struct {
-	api  string
-	name string
+	*faultproxy.Proxy
+	container *tcnats.NATSContainer
 }
 
 // New starts a fresh server for t, so stream names never collide between
@@ -92,7 +90,7 @@ func NewBehindProxy(t testing.TB) (*Server, *Proxy) {
 	if err != nil {
 		t.Fatalf("natstest: toxiproxy control: %v", err)
 	}
-	return connect(t, "nats://"+host+":"+port), &Proxy{api: api, name: proxyName}
+	return connect(t, "nats://"+host+":"+port), &Proxy{Proxy: faultproxy.New(api, proxyName), container: c}
 }
 
 func connect(t testing.TB, url string) *Server {
@@ -115,30 +113,14 @@ func connect(t testing.TB, url string) *Server {
 	return &Server{URL: url, Client: client, JetStream: js}
 }
 
-// Disable takes the link down: open connections are closed and new ones are
-// refused until Enable.
-func (p *Proxy) Disable(ctx context.Context) error { return p.set(ctx, false) }
-
-// Enable brings the link back on the same address.
-func (p *Proxy) Enable(ctx context.Context) error { return p.set(ctx, true) }
-
-func (p *Proxy) set(ctx context.Context, enabled bool) error {
-	body, err := json.Marshal(map[string]bool{"enabled": enabled})
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.api+"/proxies/"+p.name, bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("toxiproxy set enabled=%t: %s", enabled, resp.Status)
-	}
-	return nil
+// StopServer stops the NATS process, keeping its container and JetStream file
+// store. StartServer starts it again with that store, behind the same proxy
+// and so on the same address.
+func (p *Proxy) StopServer(ctx context.Context) error {
+	timeout := 10 * time.Second
+	return p.container.Stop(ctx, &timeout)
 }
+
+// StartServer starts the container stopped by StopServer and returns once
+// NATS accepts connections.
+func (p *Proxy) StartServer(ctx context.Context) error { return p.container.Start(ctx) }
