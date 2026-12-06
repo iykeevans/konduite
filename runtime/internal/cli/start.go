@@ -11,6 +11,8 @@ import (
 
 	"github.com/iykeevans/konduite/packages/contracts"
 	"github.com/iykeevans/konduite/runtime/internal/adapters"
+	"github.com/iykeevans/konduite/runtime/internal/adapters/claudecode"
+	"github.com/iykeevans/konduite/runtime/internal/adapters/codex"
 	"github.com/iykeevans/konduite/runtime/internal/adapters/echo"
 	"github.com/iykeevans/konduite/runtime/internal/agentmap"
 	"github.com/iykeevans/konduite/runtime/internal/auth"
@@ -72,6 +74,11 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 			for _, a := range custom {
 				adapterMap[execution.Key{Provider: a.Provider()}] = a
 				detectors = append(detectors, a)
+			}
+			for _, a := range []discovery.Detector{claudecode.NewSystem(), codex.NewExec()} {
+				if _, ok := adapterMap[execution.Key{Provider: a.Provider()}]; !ok {
+					detectors = append(detectors, discovery.DetectOnly(a))
+				}
 			}
 			runCtx, stopRuns := context.WithCancel(cmd.Context())
 			var sup *supervisor.Supervisor
