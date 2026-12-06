@@ -75,6 +75,7 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 			}
 			runCtx, stopRuns := context.WithCancel(cmd.Context())
 			var sup *supervisor.Supervisor
+			tokens := &tokenCache{fetch: func(ctx context.Context) (string, error) { return c.AccessToken(ctx, cfg) }}
 			disp := execution.New(execution.Options{
 				Resolver: agentmap.New(func(ctx context.Context) ([]agentmap.Agent, error) {
 					remote, err := c.Agents(ctx, cfg)
@@ -95,6 +96,7 @@ func newStartCmd(configPath func() (string, error), client func(*cobra.Command) 
 				Reports:  in,
 				Runs:     in,
 				HoldTTL:  cfg.HoldTTLDuration(),
+				Post:     summaryPoster(cfg.ServerURL, tokens.get, c.HTTP),
 				// sup is nil until it is built below. A report made before that,
 				// or while disconnected, stays stored and goes out on connect.
 				Report: func(ctx context.Context, f contracts.Frame) error {

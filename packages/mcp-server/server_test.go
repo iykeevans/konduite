@@ -526,3 +526,49 @@ func mustJSON(v any) []byte {
 	raw, _ := json.Marshal(v)
 	return raw
 }
+
+func postClient(b *backend) *mcpserver.Client {
+	return &mcpserver.Client{BaseURL: b.srv.URL, AgentID: agentID, HTTP: b.srv.Client(),
+		Token: func(context.Context) (string, error) { return secret, nil }}
+}
+
+func TestClientPostMessageSendsAsAgentWithKey(t *testing.T) {
+	b := newBackend(t)
+	if err := postClient(b).PostMessage(t.Context(), conv, "Succeeded.", task, "key-1"); err != nil {
+		t.Fatal(err)
+	}
+	got := b.requests()
+	if len(got) != 1 {
+		t.Fatalf("%d requests, want 1", len(got))
+	}
+	r := got[0]
+	if r.Method != http.MethodPost || r.Path != "/v1/runtime/conversations/"+conv+"/messages" {
+		t.Fatalf("%s %s", r.Method, r.Path)
+	}
+	if r.Header.Get("X-Agent-ID") != agentID || r.Header.Get("Idempotency-Key") != "key-1" {
+		t.Fatalf("headers %v", r.Header)
+	}
+	if r.Body["content"] != "Succeeded." || r.Body["message_type"] != "text" || r.Body["parent_id"] != task {
+		t.Fatalf("body %v", r.Body)
+	}
+}
+
+func TestClientPostMessageReportsAPIError(t *testing.T) {
+	b := newBackend(t)
+	b.reply(http.StatusForbidden, `{"error":{"code":"forbidden","message":"no"}}`)
+	err := postClient(b).PostMessage(t.Context(), conv, "x", "", "")
+	var apiErr *mcpserver.APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusForbidden {
+		t.Fatalf("err %v, want a 403 APIError", err)
+	}
+}
+
+func TestClientPostMessageRejectsBadIDs(t *testing.T) {
+	b := newBackend(t)
+	if err := postClient(b).PostMessage(t.Context(), "../x", "x", "", ""); err == nil {
+		t.Fatal("bad conversation id accepted")
+	}
+	if len(b.requests()) != 0 {
+		t.Fatal("request sent for a bad id")
+	}
+}
