@@ -132,7 +132,12 @@ func TestStartAcksAPushedFrameAndShutsDownCleanly(t *testing.T) {
 
 	select {
 	case h := <-hello:
-		if h.RuntimeVersion != "1.2.3" || len(h.Agents) != 1 || h.Agents[0].Provider != "echo" || h.Agents[0].Name != "echo" {
+		// claude_code is announced only when claude is installed on the host.
+		okAgents := len(h.Agents) >= 1 && len(h.Agents) <= 2 && h.Agents[0].Provider == "echo" && h.Agents[0].Name == "echo"
+		if len(h.Agents) == 2 && h.Agents[1].Provider != "claude_code" {
+			okAgents = false
+		}
+		if h.RuntimeVersion != "1.2.3" || !okAgents {
 			t.Errorf("hello = %+v, want the version and the built-in echo agent", h)
 		}
 	case <-time.After(startWait):
