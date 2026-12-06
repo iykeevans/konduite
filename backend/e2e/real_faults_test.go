@@ -355,7 +355,10 @@ func TestRelayKilledMidBatchIsFinishedByAnotherPassWithoutDuplicates(t *testing.
 	workerCtx, hardKill := context.WithCancel(s.t.Context())
 	t.Cleanup(hardKill)
 	passDone := make(chan error, 1)
-	go func() { _, err := outbox.NewRelay(workerPool, killed, outbox.Config{}).PublishPending(workerCtx); passDone <- err }()
+	go func() {
+		_, err := outbox.NewRelay(workerPool, killed, outbox.Config{}).PublishPending(workerCtx)
+		passDone <- err
+	}()
 	if err := await(t, passDone, "the killed relay pass to end"); err == nil {
 		t.Fatal("the killed relay pass reported success")
 	}
