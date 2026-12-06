@@ -73,6 +73,13 @@ func (r postgresRepository) MarkRevoked(ctx context.Context, id uuid.UUID) error
 	return recordHealth(ctx, r.pool, id, func(h *Health) { h.Revoke(time.Now().UTC()) })
 }
 
+// MarkDegraded records a permanent outbound refusal. Revoked integrations
+// stay revoked: the derived status ranks revoked above degraded.
+func (r postgresRepository) MarkDegraded(ctx context.Context, id uuid.UUID, code string) error {
+	at := time.Now().UTC()
+	return recordHealth(ctx, r.pool, id, func(h *Health) { h.RecordFailure(at, code) })
+}
+
 func optionalString(s string) *string {
 	if s == "" {
 		return nil

@@ -52,6 +52,12 @@ var permanentSlackCodes = map[string]bool{
 	"token_revoked": true, "token_expired": true, "account_inactive": true, "missing_scope": true,
 }
 
+// setupRefusalCodes are permanent refusals that point at the integration's
+// setup, not at one message, so they degrade its health.
+var setupRefusalCodes = map[string]bool{
+	"channel_not_found": true, "not_in_channel": true, "is_archived": true, "missing_scope": true,
+}
+
 // OutboundMessage is a platform message as the outbound worker reads it.
 type OutboundMessage struct {
 	ID             uuid.UUID
@@ -111,6 +117,7 @@ type ChatPoster interface {
 type integrationSource interface {
 	Get(ctx context.Context, id uuid.UUID) (Stored, error)
 	MarkRevoked(ctx context.Context, id uuid.UUID) error
+	MarkDegraded(ctx context.Context, id uuid.UUID, code string) error
 }
 
 // Outbound posts platform messages to the Slack channels their conversations
@@ -270,6 +277,11 @@ func (o *Outbound) send(ctx context.Context, dest Destination, msg OutboundMessa
 		if errors.As(err, &apiErr) && permanentSlackCodes[apiErr.Code] {
 			if mErr := o.store.MarkFailed(ctx, row.ID, apiErr.Code); mErr != nil {
 				return mErr
+			}
+			if setupRefusalCodes[apiErr.Code] {
+				if mErr := o.tokens.MarkDegraded(ctx, dest.IntegrationID, ErrCodeSendRefused); mErr != nil {
+					return mErr
+				}
 			}
 			o.logger.WarnContext(ctx, "slack outbound refused", "message_id", msg.ID, "integration_id", dest.IntegrationID, "code", apiErr.Code)
 			return nats.Permanent(err)

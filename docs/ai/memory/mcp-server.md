@@ -3,7 +3,7 @@ name: mcp-server
 description: "The MCP server (packages/mcp-server, agenthub mcp), its 11 tools, the agent runtime routes behind them and why: read before adding an agent-facing tool or route"
 metadata:
   type: project
-  modified: 2026-12-05
+  modified: 2026-12-06
 ---
 
 # MCP server (COL-008, #97)
@@ -17,6 +17,8 @@ Code: `packages/mcp-server` (own Go module, in `go.work`, `make` and the CI matr
 - **Errors.** A non-2xx answer becomes an MCP tool error (`isError`) carrying the backend's message and field details, never a protocol error, so the session survives a 403. Ids are checked as UUIDs before they reach a URL path.
 - **Untrusted content.** Tool results are the backend's JSON verbatim (messages keep their `untrusted` flag). Nothing in the server reads content to decide anything.
 - **Task audit fix.** `tasks` wrote every audit row as actor `user`. `audit()` now reads the principal from the context and writes `agent` when it is the agent making the change; the repository still takes only an actor id.
+- **Logs and metrics.** One stderr log line per call (tool, outcome, duration, status/code) and OTel `konduite.mcp.tool.calls` / `.duration` by tool and bounded outcome (ok, invalid, refused, error). Never log arguments, results, ids or the backend message: it can echo agent input. No exporter in the runtime yet, so metrics are no-ops there. `New`/`Serve` take `WithLogger`/`WithMeterProvider`.
+- **Stdio integration test** (`-tags integration`): the test binary re-execs itself as the server (TestMain) and the SDK `CommandTransport` drives it against a fake API. The fake proves the wire contract, not authz; the real handlers are in `backend/e2e`. Close the client session before reading the child's stderr (`cmd.Wait` finishes the copy).
 
 Gaps: no tool for conversations list/create, task comments, participant changes or reading a single task/blocker/decision (no runtime route yet); update_task can't clear or change `conversation_id`/`assignee`.
 

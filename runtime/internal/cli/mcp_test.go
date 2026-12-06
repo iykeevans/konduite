@@ -116,6 +116,14 @@ func TestMCPServesToolsAsTheAgent(t *testing.T) {
 			if err := r.stop(); err != nil {
 				t.Errorf("exit error: %v", err)
 			}
+			if logs := r.log.String(); !strings.Contains(logs, "tool=list_tasks") || !strings.Contains(logs, "outcome=ok") {
+				t.Errorf("stderr should log the tool call, got %q", logs)
+			}
+			for _, tok := range append([]string{e.srv.Credential}, e.srv.AccessTokens()...) {
+				if strings.Contains(r.log.String(), tok) {
+					t.Error("stderr leaks a credential")
+				}
+			}
 
 			mu.Lock()
 			defer mu.Unlock()
