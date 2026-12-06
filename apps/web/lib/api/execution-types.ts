@@ -74,6 +74,10 @@ export function isExecutionEvent(type: string) {
   return type === "agent_execution.created" || type === "agent_execution.updated";
 }
 
+export function isMessageEvent(type: string) {
+  return type === "message.created";
+}
+
 export function isTerminal(status: ExecutionStatus) {
   return status === "succeeded" || status === "failed" || status === "cancelled";
 }
@@ -84,4 +88,21 @@ export function offeredActions(status: ExecutionStatus): ("approve" | "deny" | "
   if (status === "awaiting_approval") return ["approve", "deny"];
   if (status === "queued" || status === "running") return ["cancel"];
   return [];
+}
+
+const successPrefix = "Succeeded: ";
+
+// The runtime posts one summary reply per finished run. Only a succeeded run
+// carries output; the text is untrusted and is only ever rendered as text.
+export function runOutputFrom(
+  messages: { sender: { type: string; id: string }; content: string }[],
+  agentId: string,
+): string | null {
+  for (const m of messages) {
+    if (m.sender.type !== "agent" || m.sender.id !== agentId) continue;
+    if (!m.content.startsWith(successPrefix)) continue;
+    const text = m.content.slice(successPrefix.length).trim();
+    if (text) return text;
+  }
+  return null;
 }

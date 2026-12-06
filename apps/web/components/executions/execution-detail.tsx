@@ -5,6 +5,7 @@ import { useCallback, useRef } from "react";
 import {
   failureLabel,
   isExecutionEvent,
+  isMessageEvent,
   isTerminal,
   statusLabel,
   type Execution,
@@ -21,11 +22,13 @@ export function ExecutionDetail({
   execution,
   events,
   truncated,
+  output,
 }: {
   workspaceId: string;
   execution: Execution;
   events: ExecutionEvent[];
   truncated: boolean;
+  output: string | null;
 }) {
   const router = useRouter();
   const last = useRef(0);
@@ -37,9 +40,12 @@ export function ExecutionDetail({
   }, [router]);
 
   const conn = useDashboardSocket({
-    eventFilter: isExecutionEvent,
+    eventFilter: (type) => isExecutionEvent(type) || isMessageEvent(type),
     onEvent: (e) => {
-      if (e.workspace_id === workspaceId && e.data?.execution_id === execution.id) refresh();
+      if (e.workspace_id !== workspaceId) return;
+      if (isMessageEvent(e.type)) {
+        if (execution.status === "succeeded" && !output && e.data?.conversation_id === execution.conversation_id) refresh();
+      } else if (e.data?.execution_id === execution.id) refresh();
     },
     onReconnect: refresh,
   });
@@ -77,6 +83,15 @@ export function ExecutionDetail({
           ) : null}
         </dl>
       </section>
+
+      {output ? (
+        <section className="flex flex-col gap-2">
+          <h2 className="text-lg font-medium">Output</h2>
+          <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded border border-zinc-200 p-3 text-xs dark:border-zinc-800">
+            {output}
+          </pre>
+        </section>
+      ) : null}
 
       <section className="flex flex-col gap-2">
         <h2 className="text-lg font-medium">History</h2>
