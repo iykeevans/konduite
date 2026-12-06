@@ -18,6 +18,7 @@ type fakeRunner struct {
 	hang       bool
 	ignoreInt  bool
 	exitErr    error
+	onInt      []string
 
 	starts int
 	args   []string
@@ -51,7 +52,7 @@ func (r *fakeRunner) Start(_ string, args []string, dir string, stdin io.Reader)
 	r.args = args
 	r.dir = dir
 	r.stdin = string(in)
-	p := newFakeProcess(r.lines, r.hang, r.ignoreInt, r.exitErr)
+	p := newFakeProcess(r.lines, r.onInt, r.hang, r.ignoreInt, r.exitErr)
 	r.procs = append(r.procs, p)
 	return p, nil
 }
@@ -83,7 +84,7 @@ type fakeProcess struct {
 	kills      int
 }
 
-func newFakeProcess(lines []string, hang, ignoreInt bool, exitErr error) *fakeProcess {
+func newFakeProcess(lines, onInt []string, hang, ignoreInt bool, exitErr error) *fakeProcess {
 	pr, pw := io.Pipe()
 	p := &fakeProcess{pr: pr, ignoreInt: ignoreInt, exitErr: exitErr, end: make(chan struct{}), exited: make(chan struct{})}
 	go func() {
@@ -96,6 +97,11 @@ func newFakeProcess(lines []string, hang, ignoreInt bool, exitErr error) *fakePr
 		}
 		if hang {
 			<-p.end
+			for _, l := range onInt {
+				if _, err := io.WriteString(pw, l+"\n"); err != nil {
+					return
+				}
+			}
 		}
 	}()
 	return p

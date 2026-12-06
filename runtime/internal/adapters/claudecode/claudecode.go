@@ -34,6 +34,14 @@ const DefaultGrace = 5 * time.Second
 // permission checks stay in force.
 var runArgs = []string{"-p", "--output-format", "stream-json", "--verbose"}
 
+// ErrInvalidSessionID is returned by Start for a session id that would be read
+// as a command-line flag.
+var ErrInvalidSessionID = errors.New("claudecode: invalid session id")
+
+// ErrSessionNotFound is returned by Start when the CLI has no conversation for
+// the session id being resumed. The caller can start fresh instead.
+var ErrSessionNotFound = errors.New("claudecode: session to resume not found")
+
 // Process is one running CLI invocation.
 type Process interface {
 	// Stdout is read to EOF before Wait is called.
@@ -87,10 +95,9 @@ func NewSystem() *Adapter {
 // Provider returns "claude_code".
 func (a *Adapter) Provider() string { return Provider }
 
-// Capabilities declares cancel, streaming and session listing. Resume is not
-// implemented, so it is not declared.
+// Capabilities declares resume, cancel, streaming and session listing.
 func (a *Adapter) Capabilities() adapters.Capabilities {
-	return adapters.Capabilities{SupportsCancel: true, SupportsStreaming: true, SupportsSessionList: true}
+	return adapters.Capabilities{SupportsResume: true, SupportsCancel: true, SupportsStreaming: true, SupportsSessionList: true}
 }
 
 // Detect reports the CLI as installed when claude is on PATH and runs
@@ -113,8 +120,11 @@ func (a *Adapter) Detect(ctx context.Context) (adapters.Detection, error) {
 	return adapters.Detection{Installed: true, Version: firstField(out), Path: path}, nil
 }
 
-// Start runs the message. Canceling ctx interrupts the CLI, kills it after the
-// grace period, and ends the execution with a canceled event.
+// Start runs the message. A non-empty in.SessionID resumes that session with
+// --resume; Start then waits for the CLI's first stream line so an unknown
+// session returns ErrSessionNotFound instead of a failed execution. Canceling
+// ctx interrupts the CLI, kills it after the grace period, and ends the
+// execution with a canceled event.
 func (a *Adapter) Start(ctx context.Context, in adapters.AgentInput) (adapters.ExecutionHandle, error) {
 	if in.MessageID == "" {
 		return nil, adapters.ErrMissingMessageID
@@ -122,8 +132,8 @@ func (a *Adapter) Start(ctx context.Context, in adapters.AgentInput) (adapters.E
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if in.SessionID != "" {
-		return nil, adapters.ErrResumeUnsupported
+	if strings.HasPrefix(in.SessionID, "-") {
+		return nil, ErrInvalidSessionID
 	}
 	path, err := a.runner.LookPath(Binary)
 	if err != nil {
@@ -137,18 +147,64 @@ func (a *Adapter) Start(ctx context.Context, in adapters.AgentInput) (adapters.E
 	if dir == "" {
 		dir = a.workDir
 	}
-	proc, err := a.runner.Start(path, runArgs, dir, strings.NewReader(in.Content))
+	args := runArgs
+	if in.SessionID != "" {
+		args = append(append([]string(nil), runArgs...), "--resume", in.SessionID)
+	}
+	proc, err := a.runner.Start(path, args, dir, strings.NewReader(in.Content))
 	if err != nil {
 		return nil, fmt.Errorf("claudecode: start %s: %w", Binary, err)
 	}
-	h := &handle{id: id, events: make(chan adapters.ExecutionEvent, 8)}
-	a.log.Info("claudecode run started", "execution_id", id, "message_id", in.MessageID, "delivery_id", in.DeliveryID)
-	go a.run(ctx, proc, h, in.MessageID, in.DeliveryID)
+	h := &handle{id: id, session: in.SessionID, events: make(chan adapters.ExecutionEvent, 8)}
+	done := make(chan struct{})
+	go a.stopOnCancel(ctx, proc, done)
+	reader := bufio.NewReader(proc.Stdout())
+	var pre [][]byte
+	if in.SessionID != "" {
+		var perr error
+		if pre, perr = peekFirst(ctx, proc, reader, done); perr != nil {
+			return nil, perr
+		}
+	}
+	a.log.Info("claudecode run started", "execution_id", id, "message_id", in.MessageID, "delivery_id", in.DeliveryID, "resume", in.SessionID != "")
+	go a.run(ctx, proc, h, reader, pre, done, in.MessageID, in.DeliveryID)
 	return h, nil
 }
 
-func (a *Adapter) run(ctx context.Context, p Process, h *handle, msgID, deliveryID string) {
-	r := &execution{h: h, msgID: msgID}
+// peekFirst reads stream lines until the CLI reports a session (init) or a
+// result, and returns them for the run to replay. A result that says the
+// resume target is missing becomes ErrSessionNotFound. The process is waited
+// on whenever an error is returned.
+func peekFirst(ctx context.Context, p Process, r *bufio.Reader, done chan struct{}) ([][]byte, error) {
+	var pre [][]byte
+	for {
+		line, readErr := r.ReadBytes('\n')
+		if len(line) > 0 {
+			pre = append(pre, line)
+			if ev, ok := decodeLine(line); ok {
+				if ev.resumeNotFound {
+					_ = p.Wait()
+					close(done)
+					return nil, ErrSessionNotFound
+				}
+				if ev.sessionID != "" || ev.result != nil {
+					return pre, nil
+				}
+			}
+		}
+		if readErr != nil {
+			if ctx.Err() != nil {
+				_ = p.Wait()
+				close(done)
+				return nil, ctx.Err()
+			}
+			return pre, nil
+		}
+	}
+}
+
+func (a *Adapter) run(ctx context.Context, p Process, h *handle, reader *bufio.Reader, pre [][]byte, done chan struct{}, msgID, deliveryID string) {
+	r := &execution{h: h, msgID: msgID, ctxErr: ctx.Err}
 	defer close(h.events)
 	began := time.Now()
 	defer func() {
@@ -156,11 +212,10 @@ func (a *Adapter) run(ctx context.Context, p Process, h *handle, msgID, delivery
 			"outcome", string(r.outcome), "events", r.seq, "duration", time.Since(began))
 	}()
 
-	done := make(chan struct{})
-	go a.stopOnCancel(ctx, p, done)
-
 	r.send(adapters.EventStarted, "", nil)
-	reader := bufio.NewReader(p.Stdout())
+	for _, line := range pre {
+		r.handleLine(line)
+	}
 	for {
 		line, readErr := reader.ReadBytes('\n')
 		if len(line) > 0 {
@@ -204,6 +259,7 @@ func (a *Adapter) stopOnCancel(ctx context.Context, p Process, done <-chan struc
 type execution struct {
 	h        *handle
 	msgID    string
+	ctxErr   func() error
 	seq      int
 	terminal bool
 	outcome  adapters.EventType
@@ -245,6 +301,8 @@ func (r *execution) handleLine(line []byte) {
 	if ev.result != nil {
 		if ev.result.success {
 			r.send(adapters.EventCompleted, "", nil)
+		} else if err := r.ctxErr(); err != nil {
+			r.send(adapters.EventCanceled, "", err)
 		} else {
 			r.send(adapters.EventFailed, "", errors.New("claudecode: run did not succeed"))
 		}
@@ -272,7 +330,9 @@ func (h *handle) Events() <-chan adapters.ExecutionEvent { return h.events }
 func (h *handle) setSession(id string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.session = id
+	if h.session == "" {
+		h.session = id
+	}
 }
 
 func newExecutionID() (string, error) {

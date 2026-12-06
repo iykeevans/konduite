@@ -13,6 +13,8 @@ type streamLine struct {
 	IsError   bool            `json:"is_error"`
 	SessionID string          `json:"session_id"`
 	Message   json.RawMessage `json:"message"`
+
+	StartupFailure string `json:"startup_failure_reason"`
 }
 
 type assistantMessage struct {
@@ -29,6 +31,8 @@ type mapped struct {
 	sessionID string
 	text      string
 	result    *resultOutcome
+
+	resumeNotFound bool
 }
 
 type resultOutcome struct {
@@ -52,6 +56,7 @@ func decodeLine(line []byte) (mapped, bool) {
 		out.text = assistantText(sl.Message)
 	case "result":
 		out.result = &resultOutcome{success: sl.Subtype == "success" && !sl.IsError}
+		out.resumeNotFound = sl.StartupFailure == "resume_target_not_found"
 	}
 	return out, true
 }
