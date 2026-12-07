@@ -73,6 +73,7 @@ func New(opts Options) *cobra.Command {
 		newSessionsCmd(configPath, client),
 		newStartCmd(configPath, client, opts.Getenv, opts.Version),
 		newMCPCmd(configPath, client, opts.Version),
+		newChatCmd(configPath, client),
 	)
 	return root
 }

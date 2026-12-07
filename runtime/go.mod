@@ -5,6 +5,7 @@ go 1.27
 require (
 	github.com/coder/websocket v1.8.15
 	github.com/google/uuid v1.6.0
+	github.com/iykeevans/konduite/packages/chat v0.0.0
 	github.com/iykeevans/konduite/packages/contracts v0.0.0
 	github.com/iykeevans/konduite/packages/mcp-server v0.0.0
 	github.com/spf13/cobra v1.10.2
@@ -49,3 +50,5 @@ require (
 replace github.com/iykeevans/konduite/packages/contracts => ../packages/contracts
 
 replace github.com/iykeevans/konduite/packages/mcp-server => ../packages/mcp-server
+
+replace github.com/iykeevans/konduite/packages/chat => ../packages/chat

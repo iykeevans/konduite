@@ -14,6 +14,7 @@ ENV CGO_ENABLED=0 GOFLAGS=-trimpath
 COPY go.work go.work.sum ./
 COPY runtime/go.mod runtime/go.sum runtime/
 COPY packages/contracts packages/contracts
+COPY packages/chat/go.mod packages/chat/go.sum packages/chat/
 COPY packages/mcp-server/go.mod packages/mcp-server/go.sum packages/mcp-server/
 COPY backend backend
 COPY tools/go.mod tools/go.sum tools/
