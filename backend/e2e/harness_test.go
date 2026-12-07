@@ -39,6 +39,7 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/platform/nats"
 	"github.com/iykeevans/konduite/backend/internal/platform/natstest"
 	"github.com/iykeevans/konduite/backend/internal/presence"
+	"github.com/iykeevans/konduite/backend/internal/realtime"
 	"github.com/iykeevans/konduite/backend/internal/runtimeauth"
 	"github.com/iykeevans/konduite/backend/internal/runtimes"
 	"github.com/iykeevans/konduite/backend/internal/store"
@@ -222,12 +223,20 @@ func newStackWith(t *testing.T, bus *natstest.Server, proxy *natstest.Proxy, fau
 	})
 	t.Cleanup(func() { _ = gw.Shutdown(context.Background()) })
 
+	dashboard, err := realtime.New(realtime.Config{Tickets: realtime.NewTickets(time.Minute), Authz: az, Subscriber: bus.Client})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dashboard.Shutdown(context.Background()) })
+	asOwner := runtimeauth.UserMiddleware(s.rts.VerifyActive)
+	conversationHandler := conversations.NewHandler(conversationService)
+
 	messageHandler := messages.NewHandler(messages.NewService(messages.NewPostgresRepository(app), conversationService))
 	asAgent := runtimeauth.Middleware(s.rts.VerifyActive, runtimeauth.StoreAgents(q))
 	s.srv = httptest.NewServer(api.NewRouter(api.Deps{
 		Authenticate: auth.Middleware(tokenVerifier{"alice": s.alice, "bob": s.bob}),
 		Routes: []func(chi.Router){
-			conversations.NewHandler(conversationService).Routes,
+			conversationHandler.Routes,
 			messageHandler.Routes,
 			executions.NewHandler(executionService).Routes,
 		},
@@ -237,7 +246,8 @@ func newStackWith(t *testing.T, bus *natstest.Server, proxy *natstest.Proxy, fau
 			tasks.NewHandler(tasks.NewService(tasks.NewPostgresRepository(app), az)).RuntimeRoutes(asAgent),
 			blockers.NewHandler(blockers.NewService(blockers.NewPostgresRepository(app), az)).RuntimeRoutes(asAgent),
 			decisions.NewHandler(decisions.NewService(decisions.NewPostgresRepository(app), az)).RuntimeRoutes(asAgent),
-			gw.Routes,
+			gw.Routes, dashboard.Routes, runtimeauth.MeRoutes(asOwner),
+			conversationHandler.OwnerRoutes(asOwner), messageHandler.OwnerRoutes(asOwner), dashboard.OwnerRoutes(asOwner),
 		},
 	}))
 	t.Cleanup(s.srv.Close)

@@ -144,6 +144,9 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	fields := map[string]string{}
 	in := ListInput{WorkspaceID: parseUUID(q.Get("workspace_id"), "workspace_id", fields), Limit: page.Limit}
+	if !q.Has("workspace_id") {
+		in.WorkspaceID = p.WorkspaceScope
+	}
 	if q.Has("project_id") {
 		if id := parseUUID(q.Get("project_id"), "project_id", fields); id != uuid.Nil {
 			in.ProjectID = &id

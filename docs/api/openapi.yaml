@@ -3754,6 +3754,54 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /v1/runtime/me:
+    get:
+      tags: [Owner routes]
+      summary: Who the runtime acts as ({user_id, workspace_id}).
+      description: &ownerRoute |
+        Owner route, authenticated with a runtime access token alone. The caller is the
+        person who registered the runtime, limited to the runtime's workspace: anything in
+        another workspace is 404, even if that person belongs to it. Their role still comes
+        from `authz.Can`. A revoked runtime gets 401.
+      security: [{ runtimeAuth: [] }]
+      responses: &ownerResponses
+        "2XX": { description: As the user route named in the summary. }
+        "401": { description: "Missing, invalid or revoked runtime access token.", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "404": { description: "Not visible to the owner, or outside the runtime's workspace.", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+  /v1/runtime/me/conversations:
+    get:
+      tags: [Owner routes]
+      summary: GET /api/v1/conversations; workspace_id defaults to the runtime's.
+      description: *ownerRoute
+      security: [{ runtimeAuth: [] }]
+      responses: *ownerResponses
+  /v1/runtime/me/conversations/{id}:
+    get:
+      tags: [Owner routes]
+      summary: GET /api/v1/conversations/{id}, with participants.
+      description: *ownerRoute
+      security: [{ runtimeAuth: [] }]
+      responses: *ownerResponses
+  /v1/runtime/me/conversations/{id}/messages:
+    get:
+      tags: [Owner routes]
+      summary: GET /api/v1/conversations/{id}/messages.
+      description: *ownerRoute
+      security: [{ runtimeAuth: [] }]
+      responses: *ownerResponses
+    post:
+      tags: [Owner routes]
+      summary: POST /api/v1/conversations/{id}/messages, with Idempotency-Key.
+      description: *ownerRoute
+      security: [{ runtimeAuth: [] }]
+      responses: *ownerResponses
+  /v1/runtime/me/ws/tickets:
+    post:
+      tags: [Owner routes]
+      summary: POST /api/v1/ws/tickets, for GET /api/v1/ws.
+      description: *ownerRoute
+      security: [{ runtimeAuth: [] }]
+      responses: *ownerResponses
   /v1/runtime/conversations/{id}/messages:
     post:
       tags: [Agent routes]

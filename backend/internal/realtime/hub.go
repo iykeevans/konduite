@@ -53,7 +53,9 @@ const (
 	defaultQueue        = 64
 	defaultDecisionTTL  = 15 * time.Second
 	maxFrameBytes       = 4 << 10
-	eventSubject        = "agenthub.>"
+
+	defaultScopedLifetime = 5 * time.Minute
+	eventSubject          = "agenthub.>"
 )
 
 // forwarded is the allow-list of event types a dashboard may receive. It is
@@ -115,6 +117,10 @@ type Config struct {
 	// connection per interval instead of one per event. It is also how long
 	// a removed member can keep receiving events. Default 15s.
 	DecisionTTL time.Duration
+	// ScopedLifetime closes a socket opened for a workspace-scoped principal
+	// (a runtime acting as its owner). A ticket is checked once, so this is
+	// how long a revoked runtime keeps receiving event ids. Default 5m.
+	ScopedLifetime time.Duration
 	// Queue is how many events may wait per connection before it is dropped
 	// with 1013. Default 64.
 	Queue int
@@ -149,6 +155,7 @@ func New(cfg Config) (*Hub, error) {
 	def(&cfg.PongTimeout, defaultPongTimeout)
 	def(&cfg.WriteTimeout, defaultWriteTimeout)
 	def(&cfg.DecisionTTL, defaultDecisionTTL)
+	def(&cfg.ScopedLifetime, defaultScopedLifetime)
 	if cfg.Queue <= 0 {
 		cfg.Queue = defaultQueue
 	}
@@ -159,6 +166,14 @@ func New(cfg Config) (*Hub, error) {
 	}
 	h.unsubscribe = unsub
 	return h, nil
+}
+
+// OwnerRoutes mounts the ticket route for a runtime acting as its owner,
+// outside the Supabase middleware (api.Deps.PublicRoutes).
+func (h *Hub) OwnerRoutes(owner func(http.Handler) http.Handler) func(chi.Router) {
+	return func(r chi.Router) {
+		r.With(owner).Post("/v1/runtime/me/ws/tickets", h.issueTicket)
+	}
 }
 
 // TicketRoutes mounts POST /ws/tickets for api.Deps.Routes, behind the

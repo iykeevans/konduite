@@ -126,6 +126,7 @@ func run() error {
 	conversationHandler := conversations.NewHandler(conversationService).WithIdempotency(idem)
 	messageRepo := messages.NewPostgresRepository(pool)
 	messageHandler := messages.NewHandler(messages.NewService(messageRepo, conversationService))
+	asOwner := runtimeauth.UserMiddleware(runtimeService.VerifyActive)
 	asAgent := runtimeauth.Middleware(runtimeService.VerifyActive, runtimeauth.StoreAgents(store.New(pool)))
 	executionService := executions.NewService(executions.NewPostgresRepository(pool), conversationService, messageRepo, az)
 	executionHandler := executions.NewHandler(executionService)
@@ -182,7 +183,7 @@ func run() error {
 	}
 
 	routes := []func(chi.Router){runtimeHandler.Routes, workspaceHandler.Routes, projectHandler.Routes, taskHandler.Routes, conversationHandler.Routes, messageHandler.Routes, memberHandler.Routes, projectMemberHandler.Routes, projectAgentHandler.Routes, activityHandler.Routes, dlqHandler.Routes, agentHandler.Routes, sessionHandler.Routes, blockerHandler.Routes, decisionHandler.Routes, approvalHandler.Routes, executionHandler.Routes, notificationHandler.Routes, dashboard.TicketRoutes, auditHandler.Routes}
-	publicRoutes := []func(chi.Router){runtimeHandler.TokenRoutes, agentHandler.RuntimeRoutes, sessionHandler.RuntimeRoutes, executionRuntimeHandler.RuntimeRoutes, messageHandler.RuntimeRoutes(asAgent), taskHandler.RuntimeRoutes(asAgent), blockerHandler.RuntimeRoutes(asAgent), decisionHandler.RuntimeRoutes(asAgent), approvalHandler.RuntimeRoutes(asAgent), runtimeGateway.Routes, dashboard.Routes}
+	publicRoutes := []func(chi.Router){runtimeHandler.TokenRoutes, agentHandler.RuntimeRoutes, sessionHandler.RuntimeRoutes, executionRuntimeHandler.RuntimeRoutes, messageHandler.RuntimeRoutes(asAgent), taskHandler.RuntimeRoutes(asAgent), blockerHandler.RuntimeRoutes(asAgent), decisionHandler.RuntimeRoutes(asAgent), approvalHandler.RuntimeRoutes(asAgent), runtimeGateway.Routes, dashboard.Routes, runtimeauth.MeRoutes(asOwner), conversationHandler.OwnerRoutes(asOwner), messageHandler.OwnerRoutes(asOwner), dashboard.OwnerRoutes(asOwner)}
 	if cfg.Slack.Enabled() {
 		cipher, err := integrations.NewCipher(cfg.Slack.EncryptionKey.Bytes())
 		if err != nil {
