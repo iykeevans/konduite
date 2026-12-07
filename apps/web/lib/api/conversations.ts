@@ -71,6 +71,13 @@ export function postMessage(
   });
 }
 
+export function addParticipant(conversationId: string, input: { type: "user" | "agent"; id: string }) {
+  return api<{ type: string; id: string; joined_at: string }>(
+    `/conversations/${encodeURIComponent(conversationId)}/participants`,
+    { method: "POST", body: input },
+  );
+}
+
 export function createTaskFromMessage(projectId: string, conversationId: string, title: string, description: string) {
   return api<{ id: string }>(`/projects/${encodeURIComponent(projectId)}/tasks`, {
     method: "POST",

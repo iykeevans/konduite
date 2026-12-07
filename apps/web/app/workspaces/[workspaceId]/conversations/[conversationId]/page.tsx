@@ -2,6 +2,8 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ConversationView } from "@/components/conversation/conversation-view";
+import { Participants } from "@/components/conversation/participants";
+import { listAgents } from "@/lib/api/agents";
 import { getConversation, listMessages } from "@/lib/api/conversations";
 import { createClient } from "@/lib/supabase/server";
 
@@ -22,7 +24,12 @@ export default function ConversationPage({
 async function Conversation({ workspaceId, id }: { workspaceId: string; id: string }) {
   const conversation = await getConversation(id);
   if (!conversation || conversation.workspace_id !== workspaceId) notFound();
-  const [page, claims] = await Promise.all([listMessages(id, {}), createClient().then((s) => s.auth.getClaims())]);
+  const [page, claims, agents] = await Promise.all([
+    listMessages(id, {}),
+    createClient().then((s) => s.auth.getClaims()),
+    listAgents(workspaceId),
+  ]);
+  const participants = conversation.participants ?? [];
 
   return (
     <div className="flex w-full max-w-2xl flex-col gap-6">
@@ -30,6 +37,12 @@ async function Conversation({ workspaceId, id }: { workspaceId: string; id: stri
         All conversations
       </Link>
       <h1 className="text-2xl font-semibold">{conversation.title || "Untitled conversation"}</h1>
+      <Participants
+        conversationId={id}
+        agents={agents}
+        joinedAgentIds={participants.filter((p) => p.type === "agent").map((p) => p.id)}
+        userCount={participants.filter((p) => p.type === "user").length}
+      />
       <ConversationView
         conversationId={id}
         projectId={conversation.project_id}
