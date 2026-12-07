@@ -1,7 +1,9 @@
 "use server";
 
+import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import {
+  addParticipant,
   createConversation,
   createDecisionFromMessage,
   createTaskFromMessage,
@@ -73,4 +75,15 @@ export async function promoteMessageAction(
         ? await raiseBlockerFromMessage(projectId, conversationId, title, description)
         : await createDecisionFromMessage(projectId, title, description);
   return res.ok ? { ok: true } : { ok: false, error: res.error.message };
+}
+
+export type AddAgentState = { error?: string };
+
+export async function addAgentAction(conversationId: string, _: AddAgentState, form: FormData): Promise<AddAgentState> {
+  const agentId = String(form.get("agent_id") ?? "");
+  if (!agentId) return { error: "Choose an agent" };
+  const res = await addParticipant(conversationId, { type: "agent", id: agentId });
+  if (!res.ok) return { error: res.error.message };
+  refresh();
+  return {};
 }
