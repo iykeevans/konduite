@@ -710,6 +710,16 @@ type MessageSender struct {
 	Type MessageCreatedSenderType `json:"type"`
 }
 
+// A notification row was written for a user. Carries ids only: consumers read the
+// notification by id.
+type NotificationCreated struct {
+	// NotificationID corresponds to the JSON schema field "notification_id".
+	NotificationID string `json:"notification_id"`
+
+	// UserID corresponds to the JSON schema field "user_id".
+	UserID string `json:"user_id"`
+}
+
 // A user cancelled a run a runtime may be running. Published on
 // agenthub.rt.<runtime_id>.deliver to wake that runtime's connection, which then
 // pushes the cancel as execution.cancel. Carries ids only; the connection loads

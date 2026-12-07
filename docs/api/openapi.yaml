@@ -3754,6 +3754,28 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /api/v1/push/vapid-key:
+    get:
+      summary: The VAPID public key a browser subscribes with. Absent (404) when web push is off.
+      responses:
+        "200": { description: "{public_key}" }
+  /api/v1/push/subscriptions:
+    post:
+      summary: Register the caller's browser for web push.
+      description: >-
+        Body {endpoint, keys: {p256dh, auth}}. Only the browsers' push services are accepted
+        as endpoints. Registering a known endpoint moves it to the caller.
+      responses:
+        "201": { description: "{id}" }
+        "422": { description: "Invalid subscription.", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+  /api/v1/push/subscriptions/{id}:
+    delete:
+      summary: Remove one of the caller's subscriptions.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204": { description: Removed. }
+        "404": { description: "Not one of the caller's subscriptions.", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
   /v1/runtime/me:
     get:
       tags: [Owner routes]

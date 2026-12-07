@@ -53,6 +53,7 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/runtimes"
 	"github.com/iykeevans/konduite/backend/internal/store"
 	"github.com/iykeevans/konduite/backend/internal/tasks"
+	"github.com/iykeevans/konduite/backend/internal/webpush"
 	"github.com/iykeevans/konduite/backend/internal/workspaces"
 	"github.com/iykeevans/konduite/packages/contracts"
 )
@@ -184,6 +185,10 @@ func run() error {
 
 	routes := []func(chi.Router){runtimeHandler.Routes, workspaceHandler.Routes, projectHandler.Routes, taskHandler.Routes, conversationHandler.Routes, messageHandler.Routes, memberHandler.Routes, projectMemberHandler.Routes, projectAgentHandler.Routes, activityHandler.Routes, dlqHandler.Routes, agentHandler.Routes, sessionHandler.Routes, blockerHandler.Routes, decisionHandler.Routes, approvalHandler.Routes, executionHandler.Routes, notificationHandler.Routes, dashboard.TicketRoutes, auditHandler.Routes}
 	publicRoutes := []func(chi.Router){runtimeHandler.TokenRoutes, agentHandler.RuntimeRoutes, sessionHandler.RuntimeRoutes, executionRuntimeHandler.RuntimeRoutes, messageHandler.RuntimeRoutes(asAgent), taskHandler.RuntimeRoutes(asAgent), blockerHandler.RuntimeRoutes(asAgent), decisionHandler.RuntimeRoutes(asAgent), approvalHandler.RuntimeRoutes(asAgent), runtimeGateway.Routes, dashboard.Routes, runtimeauth.MeRoutes(asOwner), conversationHandler.OwnerRoutes(asOwner), messageHandler.OwnerRoutes(asOwner), dashboard.OwnerRoutes(asOwner)}
+	if cfg.WebPush.Enabled() {
+		pushHandler := webpush.NewHandler(webpush.NewService(webpush.NewPostgresRepository(pool)), cfg.WebPush.PublicKey)
+		routes = append(routes, pushHandler.Routes)
+	}
 	if cfg.Slack.Enabled() {
 		cipher, err := integrations.NewCipher(cfg.Slack.EncryptionKey.Bytes())
 		if err != nil {

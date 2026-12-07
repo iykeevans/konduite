@@ -15,6 +15,6 @@ Built in COL-007 (#96), 2026-12-04. Code: `backend/internal/notifications`, `bac
 - **The dedupe is `UNIQUE (user_id, event_id)`** on the envelope id, which a DLQ replay keeps. Insert is `ON CONFLICT DO NOTHING`; rows for one event commit in one transaction. A redelivery writes nothing.
 - **Rows hold ids only.** No title or message text, so untrusted content never lands in the table; the reader loads `resource_id`. `kind` has no CHECK, so a new kind needs no migration.
 - **API is workspace-scoped for `authz.Can`, own-rows-only in SQL.** `GET /api/v1/notifications?workspace_id=`, `POST /notifications/{id}/read`, `POST /notifications/read-all`. Every query filters by the caller's `user_id`, and `ActionViewNotifications` (every role) checks membership. Someone else's id, a malformed id, and a workspace the caller left are all 404. Mark-read keeps the first `read_at`.
-- **No push yet.** The dashboard polls the list; a live push (websocket or SSE) is a later ticket.
+- **Each new row also enqueues `notification.created`** (ids only) in the same transaction, which the `webpush` consumer turns into a browser push (see [[web-push]]). The dashboard list itself still has no live update.
 
 Related: [[consumer-retry-and-dlq]], [[message-routing]], [[domain-handler-pattern]], [[workspace-authorization]]

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ConversationView } from "@/components/conversation/conversation-view";
 import { OpenIn } from "@/components/conversation/open-in";
+import { EnableNotifications } from "@/components/push/enable-notifications";
 import { getConversation, listMessages } from "@/lib/api/conversations";
 import { createClient } from "@/lib/supabase/server";
 
@@ -32,6 +33,7 @@ async function Conversation({ workspaceId, id }: { workspaceId: string; id: stri
       </Link>
       <h1 className="text-2xl font-semibold">{conversation.title || "Untitled conversation"}</h1>
       <OpenIn conversationId={id} title={conversation.title} />
+      <EnableNotifications />
       <ConversationView
         conversationId={id}
         projectId={conversation.project_id}

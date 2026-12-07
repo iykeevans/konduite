@@ -9,10 +9,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/iykeevans/konduite/backend/internal/events"
 	"github.com/iykeevans/konduite/backend/internal/platform/db"
 	"github.com/iykeevans/konduite/backend/internal/platform/log"
 	"github.com/iykeevans/konduite/backend/internal/platform/nats"
 	"github.com/iykeevans/konduite/backend/internal/store"
+	"github.com/iykeevans/konduite/packages/contracts"
 	"github.com/iykeevans/konduite/packages/contracts/validate"
 )
 
@@ -74,7 +76,7 @@ func (c *Consumer) Handle(ctx context.Context, d nats.Delivery) error {
 			return err
 		}
 		for _, dr := range drafts {
-			_, err := q.InsertNotification(ctx, store.InsertNotificationParams{
+			n, err := q.InsertNotification(ctx, store.InsertNotificationParams{
 				WorkspaceID: workspaceID, UserID: dr.UserID, EventID: eventID, EventType: env.Type,
 				Kind: dr.Kind, ResourceType: dr.ResourceType, ResourceID: dr.ResourceID,
 			})
@@ -83,6 +85,12 @@ func (c *Consumer) Handle(ctx context.Context, d nats.Delivery) error {
 			}
 			if err != nil {
 				return fmt.Errorf("insert notification: %w", err)
+			}
+			if _, err := events.Enqueue(ctx, q, events.Event{
+				Type: "notification.created", Version: 1, WorkspaceID: workspaceID, AggregateID: n.ID, CausationID: &eventID,
+				Data: contracts.NotificationCreated{NotificationID: n.ID.String(), UserID: dr.UserID.String()},
+			}); err != nil {
+				return err
 			}
 			created++
 		}

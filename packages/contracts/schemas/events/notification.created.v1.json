@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/iykeevans/konduite/packages/contracts/schemas/events/notification.created.v1.json",
+  "title": "NotificationCreated",
+  "description": "A notification row was written for a user. Carries ids only: consumers read the notification by id.",
+  "type": "object",
+  "required": ["notification_id", "user_id"],
+  "additionalProperties": false,
+  "properties": {
+    "notification_id": { "type": "string", "format": "uuid" },
+    "user_id": { "type": "string", "format": "uuid" }
+  }
+}

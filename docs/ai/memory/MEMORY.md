@@ -63,3 +63,6 @@ Read this index at task startup, then load the notes relevant to the work. Proje
 - [Generic approvals](generic-approvals.md) — approval requests for actions beyond runs (COL-005): kind registry, flat string payload that never grants, owner/admin decide via workspace.approvals.decide, lazy 24 h expiry, server never runs the action.
 - [Generic approvals](generic-approvals.md) — approval requests for actions beyond runs (COL-005): kind registry, flat string payload that never grants, owner/admin decide via workspace.approvals.decide, lazy 24 h expiry, server never runs the action; separate table kept (not rebuilt on SEC-006), owner/admin notified on request, metrics and logs.
 - [Execution output on the web](execution-output-on-web.md) — detail page reads the summary reply via messages?parent_id, succeeded runs only, plain text, heuristic match.
+- [Runtime owner principal](runtime-owner-principal.md) — /v1/runtime/me acts as the registering user, scoped to one workspace in authz.Can; scoped sockets close after 5 min.
+- [Chat clients](chat-clients.md) — CHAT epic: web PWA push is the hub, "Open in" Claude/Codex, agenthub chat; runtime acts as its owner; only Claude Code takes server push.
+- [Web push](web-push.md) — notification rows to browser push: endpoint allow-list (SSRF), authz re-check, one-hour limit, never log endpoints.
