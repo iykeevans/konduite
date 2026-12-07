@@ -36,6 +36,7 @@ type Config struct {
 
 	WebBaseURL string // WEB_BASE_URL: where the browser lands after an OAuth callback
 	Slack      Slack
+	WebPush    WebPush
 }
 
 // DeliverySweep tunes the worker's delivery sweeper.
@@ -127,6 +128,7 @@ func Load(getenv func(string) string) (Config, error) {
 	c.PlatformAdmins = userIDs(getenv("PLATFORM_ADMIN_USER_IDS"), "PLATFORM_ADMIN_USER_IDS", &problems)
 	c.WebBaseURL = or("WEB_BASE_URL", "http://localhost:3000")
 	c.Slack = slackSettings(getenv, &problems)
+	c.WebPush = webPushSettings(getenv, &problems)
 
 	if len(problems) > 0 {
 		return Config{}, fmt.Errorf("invalid configuration: %w", errors.Join(problems...))

@@ -24,6 +24,7 @@ const tokenLifetime = 10 * time.Minute
 
 func newMCPCmd(configPath func() (string, error), client func(*cobra.Command) auth.Client, ver version.Info) *cobra.Command {
 	var agentFlag string
+	var asMe bool
 	cmd := &cobra.Command{
 		Use:   "mcp",
 		Short: "Serve Konduite's agent tools over MCP on stdio",
@@ -31,11 +32,22 @@ func newMCPCmd(configPath func() (string, error), client func(*cobra.Command) au
 			"blockers and propose decisions in Konduite. Point the agent's MCP configuration at\n" +
 			"`agenthub mcp --agent <agent>`. It acts as that agent, using this runtime's credential\n" +
 			"from the OS keychain; the server decides what the agent may do. stdout carries only\n" +
-			"the protocol, so logs go to stderr.",
+			"the protocol, so logs go to stderr.\n\n" +
+			"With --as-me it serves chat tools instead and acts as you, not as an agent. New\n" +
+			"messages are also pushed to Claude Code as channel events.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if agentFlag == "" {
-				return errors.New("--agent is required: an agent id, or provider/name (see agenthub agents list)")
+			if asMe == (agentFlag != "") {
+				return errors.New("pass exactly one of --as-me, or --agent with an agent id or provider/name (see agenthub agents list)")
+			}
+			if asMe {
+				c, cfg, err := chatClient(cmd, configPath, client)
+				if err != nil {
+					return err
+				}
+				log := mcpLogger(cmd, cfg)
+				defer setupMetrics(cmd.Context(), log, cfg, ver)()
+				return mcpserver.ServeChat(cmd.Context(), c, ver.Version, cmd.InOrStdin(), cmd.OutOrStdout(), mcpserver.WithLogger(log))
 			}
 			path, err := configPath()
 			if err != nil {
@@ -56,19 +68,24 @@ func newMCPCmd(configPath func() (string, error), client func(*cobra.Command) au
 				return err
 			}
 			tokens := &tokenCache{fetch: func(ctx context.Context) (string, error) { return c.AccessToken(ctx, cfg) }}
-			var level slog.Level
-			if err := level.UnmarshalText([]byte(cfg.LogLevel)); err != nil {
-				level = slog.LevelInfo
-			}
-			log := slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), &slog.HandlerOptions{Level: level}))
+			log := mcpLogger(cmd, cfg)
 			defer setupMetrics(cmd.Context(), log, cfg, ver)()
 			return mcpserver.Serve(cmd.Context(), &mcpserver.Client{
 				BaseURL: cfg.ServerURL, AgentID: agentID, Token: tokens.get, HTTP: c.HTTP,
 			}, ver.Version, cmd.InOrStdin(), cmd.OutOrStdout(), mcpserver.WithLogger(log))
 		},
 	}
-	cmd.Flags().StringVar(&agentFlag, "agent", "", "agent to act as: an agent id, or provider/name (required)")
+	cmd.Flags().StringVar(&agentFlag, "agent", "", "agent to act as: an agent id, or provider/name")
+	cmd.Flags().BoolVar(&asMe, "as-me", false, "serve chat tools and act as the logged-in user")
 	return cmd
+}
+
+func mcpLogger(cmd *cobra.Command, cfg config.Config) *slog.Logger {
+	var level slog.Level
+	if err := level.UnmarshalText([]byte(cfg.LogLevel)); err != nil {
+		level = slog.LevelInfo
+	}
+	return slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), &slog.HandlerOptions{Level: level}))
 }
 
 // resolveAgent turns ref, an agent id or provider/name, into an agent id of

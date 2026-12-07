@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [backend, runtime, packages/contracts, packages/mcp-server]
+        module: [backend, runtime, packages/contracts, packages/chat, packages/mcp-server]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

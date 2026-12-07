@@ -31,6 +31,7 @@ import (
 	"github.com/iykeevans/konduite/backend/internal/platform/telemetry"
 	"github.com/iykeevans/konduite/backend/internal/presence"
 	"github.com/iykeevans/konduite/backend/internal/store"
+	"github.com/iykeevans/konduite/backend/internal/webpush"
 	"github.com/iykeevans/konduite/backend/internal/worker"
 )
 
@@ -156,6 +157,20 @@ func run() error {
 		}
 	} else {
 		slog.Info("Slack outbound disabled: SLACK_* settings not set")
+	}
+
+	if cfg.WebPush.Enabled() {
+		repo := webpush.NewPostgresRepository(pool)
+		sender := webpush.NewSender(repo, az, webpush.VAPIDPush(webpush.VAPID{
+			PublicKey: cfg.WebPush.PublicKey, PrivateKey: cfg.WebPush.PrivateKey.Value(), Subject: cfg.WebPush.Subject,
+		}), slog.Default())
+		if err := reg.Add("webpush", func(ctx context.Context) error {
+			return bus.Consume(ctx, webpush.ConsumerSpec(slog.Default()), sender.Handle)
+		}); err != nil {
+			return err
+		}
+	} else {
+		slog.Info("web push disabled: WEB_PUSH_* settings not set")
 	}
 
 	slog.Info("worker started", "env", cfg.Env)

@@ -1,5 +1,5 @@
 SHELL := /bin/bash
-GO_MODULES := backend runtime packages/contracts packages/mcp-server
+GO_MODULES := backend runtime packages/contracts packages/chat packages/mcp-server
 BIN := $(CURDIR)/bin
 
 .PHONY: help tools sqlc-check dev infra-up infra-down test test-integration load-test lint lint-go lint-web vet sqlc migrate contracts contracts-check web-dev tidy

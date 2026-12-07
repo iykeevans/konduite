@@ -19,6 +19,8 @@ Why the first frame and not a subprotocol header: a ticket in `Sec-WebSocket-Pro
 
 The `Origin` header must match the API's host or a pattern in `DASHBOARD_ORIGINS` (comma-separated host patterns such as `localhost:3000`), else the upgrade fails with 403.
 
+A runtime acting as its owner gets its ticket from `POST /v1/runtime/me/ws/tickets`. The socket only delivers events from the runtime's workspace and is closed after 5 minutes, so a revoked runtime stops receiving.
+
 ## Frames
 
 All frames are text JSON. Binary frames and frames over 4 KiB from the client are refused. These frames are specific to this socket and are not part of the runtime frame contract in `packages/contracts`.
@@ -45,7 +47,7 @@ Scoping is done on the server for every event, so a workspace the user joins aft
 | 1001 | Server shutting down. | Reconnect with a new ticket. |
 | 1008 | Invalid or disallowed frame (text only, nothing after `auth`). | A bug in the client. |
 | 1011 | Server error. | Reconnect with backoff. |
-| 1013 | The client read too slowly and its queue overflowed. | Reconnect and refetch. |
+| 1013 | The client read too slowly and its queue overflowed, or a runtime-owner socket reached its 5-minute lifetime. | Reconnect with a new ticket and refetch. |
 | 4001 | No `auth` frame within 5 seconds. | Reconnect with a new ticket. |
 | 4401 | First frame was not a valid `auth` frame, or the ticket is unknown, expired or used. | Request a new ticket. |
 

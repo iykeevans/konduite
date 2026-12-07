@@ -18,6 +18,7 @@ export type * from "./events.integration.health_changed.v1";
 export type * from "./events.message.acknowledged.v1";
 export type * from "./events.message.created.v1";
 export type * from "./events.message.delivery_failed.v1";
+export type * from "./events.notification.created.v1";
 export type * from "./events.runtime.cancel.v1";
 export type * from "./events.runtime.connected.v1";
 export type * from "./events.runtime.decision.v1";

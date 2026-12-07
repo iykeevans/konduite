@@ -1,0 +1,9 @@
+{
+  "name": "konduite",
+  "version": "0.1.0",
+  "description": "Chat with your Konduite team from Claude Code. Needs agenthub on PATH and agenthub login.",
+  "mcpServers": {
+    "konduite": { "command": "agenthub", "args": ["mcp", "--as-me"] }
+  },
+  "channels": [{ "server": "konduite" }]
+}

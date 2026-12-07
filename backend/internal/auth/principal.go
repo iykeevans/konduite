@@ -10,7 +10,8 @@ import (
 // Kind says what sort of caller a Principal is.
 type Kind string
 
-// KindUser is a person signed in through Supabase Auth.
+// KindUser is a person, signed in through Supabase Auth or acting through a
+// runtime they registered (runtimeauth.MintUser).
 const KindUser Kind = "user"
 
 // KindAgent is an agent. Only runtimeauth.MintAgent makes one, from a verified
@@ -26,6 +27,9 @@ type Principal struct {
 	// when the Supabase project requires email confirmation (local dev
 	// doesn't).
 	Email string
+	// WorkspaceScope limits the principal to one workspace, as when a runtime
+	// acts for its owner. authz.Can enforces it; uuid.Nil is no limit.
+	WorkspaceScope uuid.UUID
 }
 
 type principalKey struct{}

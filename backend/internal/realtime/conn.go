@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/google/uuid"
 
 	"github.com/iykeevans/konduite/backend/internal/auth"
 	"github.com/iykeevans/konduite/backend/internal/authz"
@@ -123,6 +124,12 @@ func (h *Hub) session(c *conn, frames <-chan []byte, readErr <-chan error) close
 
 	ping := time.NewTicker(h.cfg.PingInterval)
 	defer ping.Stop()
+	var expired <-chan time.Time
+	if p.WorkspaceScope != uuid.Nil {
+		lifetime := time.NewTimer(h.cfg.ScopedLifetime)
+		defer lifetime.Stop()
+		expired = lifetime.C
+	}
 	for {
 		select {
 		case ev := <-c.events:
@@ -139,6 +146,8 @@ func (h *Hub) session(c *conn, frames <-chan []byte, readErr <-chan error) close
 			if err := c.write(h.cfg.WriteTimeout, frame); err != nil {
 				return closeDecision{err: err}
 			}
+		case <-expired:
+			return closeDecision{code: websocket.StatusTryAgainLater, reason: "reconnect with a new ticket"}
 		case <-ping.C:
 			ctx, cancel := context.WithTimeout(c.ctx, h.cfg.PongTimeout)
 			err := c.ws.Ping(ctx)

@@ -183,6 +183,12 @@ func (a *Authorizer) Can(ctx context.Context, p auth.Principal, action Action, r
 	if p.ID == uuid.Nil {
 		return errs.Unauthenticated("authentication required")
 	}
+	if r.WorkspaceID != uuid.Nil && outsideScope(p, r.WorkspaceID) {
+		if r.ProjectID != uuid.Nil {
+			return projectNotFound()
+		}
+		return notFound()
+	}
 	if r.ConversationID != uuid.Nil {
 		return a.canConversation(ctx, p, action, r)
 	}
@@ -207,6 +213,10 @@ func (a *Authorizer) Can(ctx context.Context, p auth.Principal, action Action, r
 		}
 	}
 	return forbidden()
+}
+
+func outsideScope(p auth.Principal, workspaceID uuid.UUID) bool {
+	return p.WorkspaceScope != uuid.Nil && p.WorkspaceScope != workspaceID
 }
 
 func notFound() error { return errs.NotFound("workspace not found") }

@@ -3,7 +3,9 @@ module github.com/iykeevans/konduite/packages/mcp-server
 go 1.27
 
 require (
+	github.com/coder/websocket v1.8.15
 	github.com/google/uuid v1.6.0
+	github.com/iykeevans/konduite/packages/chat v0.0.0
 	github.com/modelcontextprotocol/go-sdk v1.9.0
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/metric v1.48.0
@@ -27,3 +29,5 @@ require (
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 )
+
+replace github.com/iykeevans/konduite/packages/chat => ../chat

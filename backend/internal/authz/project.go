@@ -135,7 +135,7 @@ func (a *Authorizer) canProject(ctx context.Context, p auth.Principal, action Ac
 	if err != nil {
 		return fmt.Errorf("authz: look up project role: %w", err)
 	}
-	if r.WorkspaceID != uuid.Nil && r.WorkspaceID != m.WorkspaceID {
+	if outsideScope(p, m.WorkspaceID) || (r.WorkspaceID != uuid.Nil && r.WorkspaceID != m.WorkspaceID) {
 		return projectNotFound()
 	}
 
